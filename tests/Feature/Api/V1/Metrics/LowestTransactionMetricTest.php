@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\Api\V1\Metrics;
 
+use App\Domains\Metrics\Metrics\LowestTransactionMetric;
 use App\Domains\Transaction\Models\Transaction;
 
 class LowestTransactionMetricTest extends MetricsTestCase
@@ -41,6 +42,15 @@ class LowestTransactionMetricTest extends MetricsTestCase
         $response->assertOk();
         $data = $response->json('data');
         $this->assertCount(2, $data);
+    }
+
+    public function test_values_are_numbers(): void
+    {
+        Transaction::factory()->create(['brand_id' => $this->expensesBrand->id, 'amount' => 100]);
+        Transaction::factory()->create(['brand_id' => $this->expensesBrand->id, 'amount' => 500]);
+
+        // Never the string MySQL returns for an aggregate over a decimal column
+        $this->assertIsFloat(collect((new LowestTransactionMetric())->calculate())->firstWhere('label', 'Food')['value']);
     }
 
     public function test_returns_empty_array_when_no_data(): void
