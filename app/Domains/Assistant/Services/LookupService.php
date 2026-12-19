@@ -3,6 +3,7 @@
 namespace App\Domains\Assistant\Services;
 
 use App\Domains\Brand\Models\Brand;
+use App\Domains\Brand\Services\BrandMatcher;
 use App\Domains\Budget\Models\Budget;
 use App\Domains\Budget\Services\BudgetService;
 use App\Domains\Home\Services\HomeService;
@@ -287,7 +288,7 @@ class LookupService
      */
     public function findBrand(string $name): array
     {
-        if ($brand = Brand::findForSms($name)) {
+        if ($brand = app(BrandMatcher::class)->match($name)) {
             return [$brand, []];
         }
 

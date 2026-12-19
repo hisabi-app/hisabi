@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\Api\V1;
 
+use App\Domains\Brand\Models\Brand;
 use App\Domains\Sms\Models\Sms;
 use App\Domains\Transaction\Models\Transaction;
 use App\Models\User;
@@ -248,6 +249,41 @@ class SmsSyncTest extends TestCase
         $this->assertEquals(2, Transaction::count());
     }
 
+    public function test_a_batch_reads_the_brands_once(): void
+    {
+        $books = Brand::factory()->create(['name' => 'Harbor Books']);
+        $brandListQueries = 0;
+
+        DB::listen(function ($query) use (&$brandListQueries) {
+            if (preg_match('/^select \* from "brands" order by "id" asc$/', $query->sql)) {
+                $brandListQueries++;
+            }
+        });
+
+        $this->sync([
+            $this->message('guid-1', self::PURCHASE),
+            $this->message('guid-2', $this->purchase('12.00', 'HARBOR BOOKS 4')),
+            $this->message('guid-3', $this->purchase('8.50', 'LANTERN GROCERY')),
+            $this->message('guid-4', $this->purchase('3.25', 'HARBOR BOOKS 9')),
+        ])->assertOk();
+
+        $this->assertEquals(1, $brandListQueries);
+        $this->assertEquals(4, Transaction::count());
+        $this->assertEquals(2, $books->transactions()->count());
+    }
+
+    public function test_a_brand_made_for_one_message_is_used_by_the_next_in_the_same_batch(): void
+    {
+        $this->sync([
+            $this->message('guid-1', self::PURCHASE),
+            $this->message('guid-2', $this->purchase('12.00', 'CORNER BAKERY LL')),
+        ])->assertOk();
+
+        $bakery = Brand::sole();
+        $this->assertEquals('CORNER BAKERY LL', $bakery->name);
+        $this->assertEquals(2, $bakery->transactions()->count());
+    }
+
     public function test_a_recognised_message_that_is_not_spending_creates_no_transaction(): void
     {
         $this->sync([$this->message('guid-1', self::OWN_ACCOUNT_TRANSFER)])
@@ -323,6 +359,12 @@ class SmsSyncTest extends TestCase
     private function sync(array $messages)
     {
         return $this->withToken($this->token)->postJson('/api/v1/sms/sync', ['messages' => $messages]);
+    }
+
+    // A purchase like PURCHASE, at another merchant or for another amount
+    private function purchase(string $amount, string $merchant): string
+    {
+        return "Purchase of AED {$amount} with Debit Card ending 4821 at {$merchant}, DUBAI. Avl Balance is AED 3,210.40.";
     }
 
     private function message(string $guid, string $text, ?string $sender = 'ExampleBank', string $receivedAt = '2026-11-15T13:30:00+04:00'): array

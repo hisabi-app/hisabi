@@ -3,6 +3,10 @@
 namespace App\Providers;
 
 use App\BusinessLogic\SmsParser;
+use App\Domains\Brand\Models\Brand;
+use App\Domains\Brand\Services\BrandMatcher;
+use Illuminate\Database\Events\TransactionRolledBack;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\ServiceProvider;
 use App\BusinessLogic\SmsTemplateDetector;
 use App\BusinessLogic\SmsTransactionProcessor;
@@ -22,6 +26,9 @@ class AppServiceProvider extends ServiceProvider
         $this->app->bind(SmsParserContract::class, SmsParser::class);
         $this->app->bind(SmsTemplateDetectorContract::class, SmsTemplateDetector::class);
         $this->app->bind(SmsTransactionProcessorContract::class, SmsTransactionProcessor::class);
+
+        // One per request or queue job, so a sync of many messages reads the brands once
+        $this->app->scoped(BrandMatcher::class);
     }
 
     /**
@@ -31,6 +38,11 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot()
     {
-        //
+        // A brand added, renamed, given new aliases or deleted is matched from the next SMS on
+        Brand::saved(fn () => $this->app->make(BrandMatcher::class)->forget());
+        Brand::deleted(fn () => $this->app->make(BrandMatcher::class)->forget());
+
+        // A brand made inside a rolled-back savepoint (a sync message that lost a race) no longer exists
+        Event::listen(TransactionRolledBack::class, fn () => $this->app->make(BrandMatcher::class)->forget());
     }
 }
