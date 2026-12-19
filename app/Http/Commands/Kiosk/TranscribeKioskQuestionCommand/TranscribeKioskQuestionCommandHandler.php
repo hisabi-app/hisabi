@@ -2,7 +2,7 @@
 
 namespace App\Http\Commands\Kiosk\TranscribeKioskQuestionCommand;
 
-use App\Domains\Assistant\Services\AssistantService;
+use App\Domains\AI\Services\AssistantService;
 use Throwable;
 
 class TranscribeKioskQuestionCommandHandler

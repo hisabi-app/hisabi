@@ -1,10 +1,10 @@
 <?php
 
-namespace App\Domains\Assistant\Services;
+namespace App\Domains\AI\Services;
 
-use App\Ai\Agents\FinanceAssistant;
-use App\Ai\AnswerCards;
-use App\Ai\Tools\Balance;
+use App\Domains\AI\Agents\FinanceAssistant;
+use App\Domains\AI\AnswerCards;
+use App\Domains\AI\Tools\Balance;
 use App\Domains\Brand\Models\Brand;
 use App\Domains\Budget\Models\Budget;
 use App\Domains\Home\Services\HomeService;

@@ -1,8 +1,8 @@
 <?php
 
-namespace App\Ai\Tools;
+namespace App\Domains\AI\Tools;
 
-use App\Ai\AnswerCards;
+use App\Domains\AI\AnswerCards;
 use App\Domains\Budget\Models\Budget;
 use App\Http\Resources\BudgetResource;
 use Illuminate\Contracts\JsonSchema\JsonSchema;

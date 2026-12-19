@@ -1,15 +1,15 @@
 <?php
 
-namespace App\Ai\Agents;
+namespace App\Domains\AI\Agents;
 
-use App\Ai\AnswerCards;
-use App\Ai\Tools\Balance;
-use App\Ai\Tools\Breakdown;
-use App\Ai\Tools\Budgets;
-use App\Ai\Tools\Spending;
-use App\Ai\Tools\Transactions;
-use App\Ai\Tools\Trend;
-use App\Domains\Assistant\Services\LookupService;
+use App\Domains\AI\AnswerCards;
+use App\Domains\AI\Tools\Balance;
+use App\Domains\AI\Tools\Breakdown;
+use App\Domains\AI\Tools\Budgets;
+use App\Domains\AI\Tools\Spending;
+use App\Domains\AI\Tools\Transactions;
+use App\Domains\AI\Tools\Trend;
+use App\Domains\AI\Services\LookupService;
 use Closure;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Laravel\Ai\Attributes\MaxSteps;
