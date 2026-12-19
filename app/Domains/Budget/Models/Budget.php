@@ -157,7 +157,7 @@ class Budget extends Model
             $ledger = app(Ledger::class);
 
             return $ledger->sum(
-                $ledger->inCategories($this->categories()->select('categories.id'))->whereBetween('created_at', [$startAt, $endAt])
+                $ledger->inPeriod($ledger->inCategories($this->categories()->select('categories.id')), $startAt, $endAt)
             );
         });
     }

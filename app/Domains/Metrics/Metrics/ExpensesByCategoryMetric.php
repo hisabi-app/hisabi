@@ -9,7 +9,7 @@ class ExpensesByCategoryMetric extends Metric
 {
     public function calculate(): array
     {
-        return $this->ledger()->byCategory(Category::EXPENSES, $this->getRawRange())
+        return $this->ledger()->byCategory(Category::EXPENSES, $this->getDayRange())
             ->map(fn (array $category) => ['label' => $category['name'], 'value' => $category['total']])
             ->all();
     }

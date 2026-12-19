@@ -48,20 +48,21 @@ abstract class Metric
         return [Carbon::parse($this->from)->startOfDay(), Carbon::parse($this->to)->endOfDay()];
     }
 
+    /**
+     * The same number of whole days just before the range, e.g. 1–30 Nov gives 2–31 Oct.
+     *
+     * @return array{0: Carbon, 1: Carbon}|null
+     */
     protected function getPreviousRange(): ?array
     {
         if (!$this->hasDateRange()) {
             return null;
         }
 
-        $from = Carbon::parse($this->from);
-        $to = Carbon::parse($this->to);
-        $daysDiff = $from->diffInDays($to) + 1;
+        [$from, $to] = $this->getDayRange();
+        $days = (int) $from->diffInDays($to->copy()->startOfDay()) + 1;
 
-        return [
-            'start' => $from->copy()->subDays($daysDiff)->format('Y-m-d'),
-            'end' => $from->copy()->subDay()->format('Y-m-d'),
-        ];
+        return [$from->copy()->subDays($days), $from->copy()->subDay()->endOfDay()];
     }
 
     protected function getDateFormat(string $format): string
@@ -73,13 +74,5 @@ abstract class Metric
     protected function ledger(): Ledger
     {
         return app(Ledger::class);
-    }
-
-    /**
-     * The range exactly as it was asked for, `to` included as given (a bare date reads as its first moment).
-     */
-    protected function getRawRange(): ?array
-    {
-        return $this->hasDateRange() ? [$this->getStartDate(), $this->getEndDate()] : null;
     }
 }

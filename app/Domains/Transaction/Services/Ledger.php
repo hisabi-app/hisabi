@@ -49,6 +49,15 @@ class Ledger
     }
 
     /**
+     * Transactions in a budget period: $start <= created_at < $end, so one at 00:00 on the day the next
+     * period starts (every SMS without a time) counts in that next period only.
+     */
+    public function inPeriod(Builder $transactions, Carbon $start, Carbon $end): Builder
+    {
+        return $transactions->where('transactions.created_at', '>=', $start)->where('transactions.created_at', '<', $end);
+    }
+
+    /**
      * The total of one category type, all time or within [from, to].
      */
     public function total(string $type, ?array $range = null): float

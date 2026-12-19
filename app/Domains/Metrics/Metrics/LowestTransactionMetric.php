@@ -18,7 +18,7 @@ class LowestTransactionMetric extends Metric
             ->orderBy('value', 'ASC');
 
         if ($this->hasDateRange()) {
-            $query->whereBetween('transactions.created_at', [$this->getStartDate(), $this->getEndDate()]);
+            $query->whereBetween('transactions.created_at', $this->getDayRange());
         }
 
         // MySQL returns an aggregate over a decimal column as a string

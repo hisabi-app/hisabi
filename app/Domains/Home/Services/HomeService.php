@@ -137,7 +137,7 @@ class HomeService
         [$startAt, $endAt] = $budget->currentWindow();
         $categoryIds = $budget->categories()->pluck('categories.id')->all();
 
-        $inWindow = fn (): Builder => $this->ledger->inCategories($categoryIds)->whereBetween('created_at', [$startAt, $endAt]);
+        $inWindow = fn (): Builder => $this->ledger->inPeriod($this->ledger->inCategories($categoryIds), $startAt, $endAt);
 
         return [
             'budget' => $budget,

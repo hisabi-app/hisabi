@@ -12,8 +12,8 @@ class TotalExpensesMetric extends Metric
         $previousRange = $this->getPreviousRange();
 
         return [
-            'value' => $this->ledger()->total(Category::EXPENSES, $this->getRawRange()),
-            'previous' => $previousRange ? $this->ledger()->total(Category::EXPENSES, [$previousRange['start'], $previousRange['end']]) : 0
+            'value' => $this->ledger()->total(Category::EXPENSES, $this->getDayRange()),
+            'previous' => $previousRange ? $this->ledger()->total(Category::EXPENSES, $previousRange) : 0
         ];
     }
 }

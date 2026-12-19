@@ -20,7 +20,7 @@ class BrandChangeRateMetric extends Metric
     {
         $transactions = Transaction::query()->where('brand_id', $this->brandId);
 
-        if ($range = $this->getRawRange()) {
+        if ($range = $this->getDayRange()) {
             $transactions->whereBetween('transactions.created_at', $range);
         }
 

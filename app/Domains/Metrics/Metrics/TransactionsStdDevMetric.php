@@ -21,7 +21,7 @@ class TransactionsStdDevMetric extends Metric
             ->whereHas('brand.category', fn($q) => $q->where('id', $this->categoryId));
 
         if ($this->hasDateRange()) {
-            $query->whereBetween('transactions.created_at', [$this->getStartDate(), $this->getEndDate()]);
+            $query->whereBetween('transactions.created_at', $this->getDayRange());
         }
 
         $amounts = $query->pluck('amount')->toArray();

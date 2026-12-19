@@ -34,6 +34,18 @@ class CategoryDailyTrendMetricTest extends MetricsTestCase
         $this->assertIsArray($data);
     }
 
+    public function test_the_last_day_counts_in_full(): void
+    {
+        $this->actingAs($this->user);
+
+        Transaction::factory()->create(['brand_id' => $this->expensesBrand->id, 'amount' => 40, 'created_at' => '2026-11-30 18:00:00']);
+
+        $response = $this->getJson('/api/v1/metrics/category-daily-trend?from=2026-11-01&to=2026-11-30&id=' . $this->expensesCategory->id);
+
+        $response->assertOk();
+        $this->assertEquals(['label' => '2026-11-30', 'value' => 40], $response->json('data.29'));
+    }
+
     public function test_fills_missing_days_with_zero(): void
     {
         $this->actingAs($this->user);

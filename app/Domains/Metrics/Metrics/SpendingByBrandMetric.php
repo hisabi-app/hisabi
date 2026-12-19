@@ -19,7 +19,7 @@ class SpendingByBrandMetric extends Metric
     {
         $transactions = $this->ledger()->inCategories([$this->categoryId]);
 
-        if ($range = $this->getRawRange()) {
+        if ($range = $this->getDayRange()) {
             $transactions->whereBetween('transactions.created_at', $range);
         }
 
