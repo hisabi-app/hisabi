@@ -14,7 +14,7 @@ class TransactionsByCategoryMetric extends Metric
             ->join('brands', 'brands.id', '=', 'transactions.brand_id')
             ->join('categories', 'categories.id', '=', 'brands.category_id')
             ->select("categories.name as label", DB::raw("count(transactions.id) as value"))
-            ->groupBy("categories.id")
+            ->groupBy("categories.id", "categories.name")
             ->orderBy('value', 'DESC');
 
         if ($this->hasDateRange()) {

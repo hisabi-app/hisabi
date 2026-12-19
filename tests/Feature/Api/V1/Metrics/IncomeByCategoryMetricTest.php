@@ -72,4 +72,22 @@ class IncomeByCategoryMetricTest extends MetricsTestCase
         $this->assertIsArray($response->json('data'));
         $this->assertEmpty($response->json('data'));
     }
+
+    public function test_keeps_two_categories_with_the_same_name_apart(): void
+    {
+        $this->actingAs($this->user);
+
+        $other = Category::factory()->create(['type' => Category::INCOME, 'name' => 'Salary']);
+        $otherBrand = Brand::factory()->create(['category_id' => $other->id, 'name' => 'Side Project']);
+
+        Transaction::factory()->create(['brand_id' => $this->incomeBrand->id, 'amount' => 5000]);
+        Transaction::factory()->create(['brand_id' => $otherBrand->id, 'amount' => 800]);
+
+        $response = $this->getJson('/api/v1/metrics/income-by-category?range=current-year');
+
+        $response->assertOk();
+        $data = $response->json('data');
+        $this->assertEquals(['Salary', 'Salary'], array_column($data, 'label'));
+        $this->assertEquals([5000.0, 800.0], array_map('floatval', array_column($data, 'value')));
+    }
 }

@@ -90,4 +90,22 @@ class ExpensesByCategoryMetricTest extends MetricsTestCase
         $this->assertIsArray($response->json('data'));
         $this->assertEmpty($response->json('data'));
     }
+
+    public function test_keeps_two_categories_with_the_same_name_apart(): void
+    {
+        $this->actingAs($this->user);
+
+        $other = Category::factory()->create(['type' => Category::EXPENSES, 'name' => 'Food']);
+        $otherBrand = Brand::factory()->create(['category_id' => $other->id, 'name' => 'Corner Kiosk']);
+
+        Transaction::factory()->create(['brand_id' => $this->expensesBrand->id, 'amount' => 300]);
+        Transaction::factory()->create(['brand_id' => $otherBrand->id, 'amount' => 40]);
+
+        $response = $this->getJson('/api/v1/metrics/expenses-by-category?range=current-year');
+
+        $response->assertOk();
+        $data = $response->json('data');
+        $this->assertEquals(['Food', 'Food'], array_column($data, 'label'));
+        $this->assertEquals([300.0, 40.0], array_map('floatval', array_column($data, 'value')));
+    }
 }
