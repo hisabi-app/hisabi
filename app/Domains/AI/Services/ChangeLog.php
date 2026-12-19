@@ -41,6 +41,12 @@ class ChangeLog
         'budget_category' => ['budget_id' => 'budgets', 'category_id' => 'categories'],
     ];
 
+    // A table whose rows aren't a model each: two rows with the same values in these columns count the
+    // same thing twice (no unique index stops it), so undo refuses to restore a row that would make a pair
+    private const SAME_ROW = [
+        'budget_category' => ['budget_id', 'category_id'],
+    ];
+
     /**
      * Runs one change in a transaction and records it as $summary, made by $app.
      * $write gets a ChangeRecorder to record each row it creates, updates or deletes.
@@ -208,6 +214,10 @@ class ChangeLog
         // otherwise fail the insert itself, with no reason to give
         $this->assertHaveParents($table, $rows);
 
+        // Also before the insert: restoring a row that repeats a pair already in the table would count
+        // that pair twice over, with no unique index to catch it
+        $this->assertRowIsUnique($table, $rows);
+
         DB::table($table)->insert($rows);
 
         return array_map(fn ($id) => ['table' => $table, 'id' => $id], $ids);
@@ -340,6 +350,33 @@ class ChangeLog
                         $this->tableName($parentTable).' '.$value.' has been deleted since, so '.$this->tableName($table).' '.$row['id']." can't come back."
                     );
                 }
+            }
+        }
+    }
+
+    /**
+     * Refuses when restoring one of $rows would repeat a SAME_ROW pair a row already in the table has:
+     * checked against the table itself, not the rows being restored together, so two of them don't refuse
+     * each other over a pair the change itself only ever wrote once.
+     *
+     * @param  array<int, array<string, mixed>>  $rows
+     */
+    private function assertRowIsUnique(string $table, array $rows): void
+    {
+        $columns = self::SAME_ROW[$table] ?? null;
+
+        if ($columns === null) {
+            return;
+        }
+
+        [$first, $second] = $columns;
+
+        foreach ($rows as $row) {
+            if (DB::table($table)->where($first, $row[$first])->where($second, $row[$second])->exists()) {
+                throw new CannotUndoChange(
+                    $this->tableName(self::PARENTS[$table][$first]).' '.$row[$first].' counts '
+                    .$this->tableName(self::PARENTS[$table][$second]).' '.$row[$second].' again since.'
+                );
             }
         }
     }

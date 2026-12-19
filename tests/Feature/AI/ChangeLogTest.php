@@ -3,6 +3,8 @@
 namespace Tests\Feature\AI;
 
 use App\Domains\AI\Exceptions\CannotUndoChange;
+use App\Domains\AI\Mcp\HisabiServer;
+use App\Domains\AI\Mcp\Tools\UpdateBudget;
 use App\Domains\AI\Services\ChangeLog;
 use App\Domains\AI\Services\ChangeRecorder;
 use App\Domains\Brand\Models\Brand;
@@ -12,10 +14,12 @@ use App\Domains\Transaction\Models\Transaction;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use RuntimeException;
+use Tests\Feature\AI\Mcp\ActsAsAnAiApp;
 use Tests\TestCase;
 
 class ChangeLogTest extends TestCase
 {
+    use ActsAsAnAiApp;
     use RefreshDatabase;
 
     private ChangeLog $changes;
@@ -472,6 +476,70 @@ class ChangeLogTest extends TestCase
         $this->expectExceptionMessage("Budget Category {$rows[0]['id']} is already back.");
 
         $this->changes->undo($this->lastGroup());
+    }
+
+    public function test_undo_refuses_to_put_back_a_plain_row_that_would_count_a_pair_already_counted(): void
+    {
+        [$budget, $rows] = $this->budgetWithCategories();
+
+        $this->changes->run('Changed a budget\'s categories', 'Claude', function (ChangeRecorder $change) use ($rows) {
+            DB::table('budget_category')->where('id', $rows[0]['id'])->delete();
+            $change->rowsDeleted('budget_category', [$rows[0]]);
+        });
+
+        // Groceries goes back onto the budget in the app since, as a new row
+        $newRowId = DB::table('budget_category')->insertGetId([
+            'budget_id' => $rows[0]['budget_id'],
+            'category_id' => $rows[0]['category_id'],
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        try {
+            $this->changes->undo($this->lastGroup());
+            $this->fail('Undo should have refused');
+        } catch (CannotUndoChange $e) {
+            $this->assertSame("Budget {$budget->id} counts Category {$rows[0]['category_id']} again since.", $e->getMessage());
+        }
+
+        // Nothing inserted: the old row is still gone, only the new one with the same pair is there
+        $this->assertNull(DB::table('budget_category')->where('id', $rows[0]['id'])->first());
+        $this->assertSame(2, DB::table('budget_category')->count());
+        $this->assertNotNull(DB::table('budget_category')->where('id', $newRowId)->first());
+        $this->assertNull($this->changes->latest(1)->first()->getProperty('undone_at'));
+    }
+
+    /**
+     * The bug this guards: undoing an older change that replaced a budget's categories could bring back a
+     * pivot row for a category a later change already re-added, double counting that category's spending.
+     */
+    public function test_undo_refuses_an_older_category_change_once_a_later_one_counts_the_same_pair(): void
+    {
+        $this->connect('Claude');
+        $groceries = Category::factory()->create(['name' => 'Groceries', 'type' => Category::EXPENSES]);
+        $dining = Category::factory()->create(['name' => 'Dining', 'type' => Category::EXPENSES]);
+        $budget = Budget::factory()->create(['name' => 'Food', 'reoccurrence' => Budget::MONTHLY, 'period' => 1, 'start_at' => '2026-12-01 00:00:00']);
+        $budget->categories()->attach($groceries->id);
+
+        // Change 1: Food counts Dining only now, so Groceries' row (5) is deleted and Dining's (9) created
+        $change1 = $this->value(
+            HisabiServer::tool(UpdateBudget::class, ['id' => $budget->id, 'categories' => ['Dining']])->assertOk(),
+            'change.group'
+        );
+
+        // Change 2: Food counts Dining and Groceries again, so a fresh row (10) is created for Groceries
+        HisabiServer::tool(UpdateBudget::class, ['id' => $budget->id, 'categories' => ['Dining', 'Groceries']])->assertOk();
+
+        try {
+            $this->changes->undo($change1);
+            $this->fail('Undo should have refused');
+        } catch (CannotUndoChange $e) {
+            $this->assertSame("Budget {$budget->id} counts Category {$groceries->id} again since.", $e->getMessage());
+        }
+
+        $pivot = DB::table('budget_category')->where('budget_id', $budget->id)->get();
+        $this->assertCount(2, $pivot);
+        $this->assertEqualsCanonicalizing([$groceries->id, $dining->id], $pivot->pluck('category_id')->all());
     }
 
     public function test_a_plain_row_is_recorded_with_its_id(): void
