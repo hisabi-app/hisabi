@@ -3,6 +3,7 @@
 namespace App\Domains\Budget\Models;
 
 use App\Domains\Category\Models\Category;
+use App\Domains\Transaction\Services\Ledger;
 use Carbon\Carbon;
 use Carbon\CarbonPeriod;
 use Illuminate\Database\Eloquent\Model;
@@ -151,11 +152,11 @@ class Budget extends Model
         return once(function () {
             [$startAt, $endAt] = $this->getCurrentWindowStartAndEndDates();
 
-            return $this->categories()
-                ->join('brands', 'categories.id', '=', 'brands.category_id')
-                ->join('transactions', 'brands.id', '=', 'transactions.brand_id')
-                ->whereBetween('transactions.created_at', [$startAt, $endAt])
-                ->sum('transactions.amount');
+            $ledger = app(Ledger::class);
+
+            return $ledger->sum(
+                $ledger->inCategories($this->categories()->select('categories.id'))->whereBetween('created_at', [$startAt, $endAt])
+            );
         });
     }
 

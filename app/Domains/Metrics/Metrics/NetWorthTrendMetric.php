@@ -2,8 +2,9 @@
 
 namespace App\Domains\Metrics\Metrics;
 
+use App\Domains\Category\Models\Category;
 use App\Domains\Metrics\Metric;
-use App\Domains\Transaction\Models\Transaction;
+use App\Domains\Transaction\Services\Ledger;
 use Carbon\Carbon;
 
 /**
@@ -21,18 +22,16 @@ class NetWorthTrendMetric extends Metric
     {
         $byDay = $this->by === 'day';
         $keyFormat = $byDay ? 'Y-m-d' : 'Y-m';
-        $period = $byDay ? 'DATE(created_at)' : $this->getDateFormat('%Y-%m');
         $range = $this->getDayRange();
         // Nothing dated after today counts yet
         $to = $range ? $range[1]->min(now()->endOfDay()) : now()->endOfDay();
 
-        $totals = fn ($query) => $query
-            ->where('created_at', '<=', $to)
-            ->selectRaw("{$period} as period, SUM(amount) as total")
-            ->groupBy('period')
-            ->pluck('total', 'period');
-        $income = $totals(Transaction::query()->income());
-        $expenses = $totals(Transaction::query()->expenses());
+        $totals = fn (string $type) => $this->ledger()->totalsByPeriod(
+            $this->ledger()->ofType($type)->where('created_at', '<=', $to),
+            $byDay ? Ledger::DAY : Ledger::MONTH
+        );
+        $income = $totals(Category::INCOME);
+        $expenses = $totals(Category::EXPENSES);
         $periods = $income->keys()->merge($expenses->keys())->unique();
 
         if ($periods->isEmpty()) {
@@ -42,7 +41,7 @@ class NetWorthTrendMetric extends Metric
         $from = Carbon::parse($periods->min() . ($byDay ? '' : '-01'));
         $from = $range ? $from->max($range[0]) : $from;
         $cursor = $byDay ? $from->copy()->startOfDay() : $from->copy()->startOfMonth();
-        $net = fn ($key) => (float) ($income[$key] ?? 0) - (float) ($expenses[$key] ?? 0);
+        $net = fn ($key) => ($income[$key] ?? 0) - ($expenses[$key] ?? 0);
 
         $first = $cursor->format($keyFormat);
         $running = $periods->filter(fn ($key) => $key < $first)->sum($net);

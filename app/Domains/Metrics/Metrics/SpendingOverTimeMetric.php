@@ -2,8 +2,9 @@
 
 namespace App\Domains\Metrics\Metrics;
 
+use App\Domains\Category\Models\Category;
 use App\Domains\Metrics\Metric;
-use App\Domains\Transaction\Models\Transaction;
+use App\Domains\Transaction\Services\Ledger;
 use Carbon\Carbon;
 
 /**
@@ -21,16 +22,13 @@ class SpendingOverTimeMetric extends Metric
         $byDay = $this->by === 'day';
         $range = $this->getDayRange();
 
-        $query = Transaction::query()
-            ->expenses()
-            ->selectRaw(($byDay ? 'DATE(created_at)' : $this->getDateFormat('%Y-%m')) . ' as period, SUM(amount) as total')
-            ->groupBy('period');
+        $spending = $this->ledger()->ofType(Category::EXPENSES);
 
         if ($range) {
-            $query->whereBetween('created_at', $range);
+            $spending->whereBetween('created_at', $range);
         }
 
-        $totals = $query->pluck('total', 'period');
+        $totals = $this->ledger()->totalsByPeriod($spending, $byDay ? Ledger::DAY : Ledger::MONTH);
 
         if ($totals->isEmpty() && ! $range) {
             return [];
@@ -44,7 +42,7 @@ class SpendingOverTimeMetric extends Metric
 
         while ($cursor->lte($last)) {
             $key = $cursor->format($byDay ? 'Y-m-d' : 'Y-m');
-            $series[] = ['period' => $key, 'total' => round((float) ($totals[$key] ?? 0), 2)];
+            $series[] = ['period' => $key, 'total' => round($totals[$key] ?? 0, 2)];
             $byDay ? $cursor->addDay() : $cursor->addMonthNoOverflow();
         }
 

@@ -4,7 +4,7 @@ namespace App\Domains\Metrics\Metrics;
 
 use App\Domains\Metrics\Metric;
 use App\Domains\Transaction\Models\Transaction;
-use Illuminate\Support\Facades\DB;
+use App\Domains\Transaction\Services\Ledger;
 
 class BrandChangeRateMetric extends Metric
 {
@@ -18,30 +18,23 @@ class BrandChangeRateMetric extends Metric
 
     public function calculate(): array
     {
-        $dateFormat = $this->getDateFormat('%Y-%m');
+        $transactions = Transaction::query()->where('brand_id', $this->brandId);
 
-        $query = Transaction::where('brand_id', $this->brandId)
-            ->selectRaw("{$dateFormat} as label, SUM(amount) as value")
-            ->groupBy(DB::raw("label"))
-            ->orderBy('label');
-
-        if ($this->hasDateRange()) {
-            $query->whereBetween('transactions.created_at', [$this->getStartDate(), $this->getEndDate()]);
+        if ($range = $this->getRawRange()) {
+            $transactions->whereBetween('transactions.created_at', $range);
         }
 
-        $data = $query->get();
-        $changeRates = [];
+        $previous = null;
 
-        $data->each(function ($item, $key) use ($data, &$changeRates) {
-            if ($key > 0) {
-                $previousAmount = $data[$key - 1]->value;
-                $changeRate = $previousAmount > 0 ? ($item->value - $previousAmount) / $previousAmount * 100 : 0;
-                $changeRates[] = ["label" => "$item->label ($item->value)", "value" => $changeRate];
-            } else {
-                $changeRates[] = ["label" => "$item->label ($item->value)", "value" => 0];
-            }
-        });
+        // Each month's change from the month before, in percent; the first month has nothing to compare with
+        return $this->ledger()->totalsByPeriod($transactions, Ledger::MONTH)
+            ->map(function (float $total, string $month) use (&$previous) {
+                $changeRate = $previous > 0 ? ($total - $previous) / $previous * 100 : 0;
+                $previous = $total;
 
-        return $changeRates;
+                return ['label' => "$month ($total)", 'value' => $changeRate];
+            })
+            ->values()
+            ->all();
     }
 }

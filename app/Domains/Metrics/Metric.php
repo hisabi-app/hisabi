@@ -3,8 +3,8 @@
 namespace App\Domains\Metrics;
 
 use App\Contracts\HasPreviousRange;
+use App\Domains\Transaction\Services\Ledger;
 use Carbon\Carbon;
-use Illuminate\Support\Facades\DB;
 
 abstract class Metric
 {
@@ -66,11 +66,20 @@ abstract class Metric
 
     protected function getDateFormat(string $format): string
     {
-        $driver = DB::connection()->getDriverName();
-        if ($driver === 'sqlite') {
-            $sqliteFormat = str_replace(['%Y', '%m', '%d'], ['%Y', '%m', '%d'], $format);
-            return "strftime('{$sqliteFormat}', created_at)";
-        }
-        return "date_format(created_at, '{$format}')";
+        return Ledger::dateFormat($format);
+    }
+
+    // Every total a metric shows comes from here
+    protected function ledger(): Ledger
+    {
+        return app(Ledger::class);
+    }
+
+    /**
+     * The range exactly as it was asked for, `to` included as given (a bare date reads as its first moment).
+     */
+    protected function getRawRange(): ?array
+    {
+        return $this->hasDateRange() ? [$this->getStartDate(), $this->getEndDate()] : null;
     }
 }

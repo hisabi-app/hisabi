@@ -78,7 +78,9 @@ Domain code lives in `app/Domains/<Domain>/{Models,Services}` (Transaction, Bran
 ### Data model
 Category (type: `INCOME` | `EXPENSES` | `SAVINGS` | `INVESTMENT`) → hasMany Brand → hasMany Transaction. A transaction's category is always derived through its brand. Sms optionally belongsTo Transaction. Budget belongsToMany Category. Models are global — there is no per-user scoping.
 
-### Metrics
+### Totals and metrics
+Every total comes from `App\Domains\Transaction\Services\Ledger`: by category type (only `EXPENSES` is spending), net worth (income − expenses), cash (also − savings − investment), and totals per day, month, brand or category, with the month's running totals. A transaction's type comes from its brand's category, so a brand without one counts in no type's total. New code reads totals from the Ledger instead of summing `transactions.amount` itself. The Assistant's `LookupService` still sums on its own until it moves over.
+
 Insights metrics are `App\Domains\Metrics\Metrics\*` (extend `App\Domains\Metrics\Metric`, constructed with `from`/`to`, implement `calculate(): array`), one route per metric under `/api/v1/metrics/*` (`MetricsController`). The Insights page uses `income-allocation`, `category-breakdown`, `top-brands`, `spending-over-time`, `net-worth` and `net-worth-trend`; the rest feed the older charts under "More charts". New metrics should use `getDayRange()` so the last day counts in full.
 
 ### SMS parsing pipeline
