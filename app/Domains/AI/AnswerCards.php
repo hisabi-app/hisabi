@@ -1,6 +1,6 @@
 <?php
 
-namespace App\Ai;
+namespace App\Domains\AI;
 
 /**
  * The cards one kiosk answer can show, staged by the tools as they look things up.

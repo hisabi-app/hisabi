@@ -1,6 +1,6 @@
 <?php
 
-namespace App\Domains\Assistant\Services;
+namespace App\Domains\AI\Services;
 
 use App\Domains\Brand\Models\Brand;
 use App\Domains\Brand\Services\BrandMatcher;

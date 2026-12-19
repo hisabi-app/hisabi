@@ -2,7 +2,7 @@
 
 namespace App\Http\Queries\Kiosk\GetKioskSpeechQuery;
 
-use App\Domains\Assistant\Services\AssistantService;
+use App\Domains\AI\Services\AssistantService;
 use Throwable;
 
 class GetKioskSpeechQueryHandler

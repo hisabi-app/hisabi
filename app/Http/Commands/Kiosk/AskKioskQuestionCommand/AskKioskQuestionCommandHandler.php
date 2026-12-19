@@ -2,7 +2,7 @@
 
 namespace App\Http\Commands\Kiosk\AskKioskQuestionCommand;
 
-use App\Domains\Assistant\Services\AssistantService;
+use App\Domains\AI\Services\AssistantService;
 use Illuminate\Support\Facades\Cache;
 use Throwable;
 

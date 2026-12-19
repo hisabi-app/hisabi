@@ -2,7 +2,7 @@
 
 namespace App\Http\Queries\Kiosk\GetKioskSummaryQuery;
 
-use App\Domains\Assistant\Services\AssistantService;
+use App\Domains\AI\Services\AssistantService;
 use App\Domains\Budget\Services\BudgetService;
 use App\Domains\Home\Services\HomeService;
 use App\Domains\Transaction\Models\Transaction;

@@ -141,7 +141,7 @@ Prove every blocker by reading the code. If proof needs a test run, ask the coor
    - **Dates.** `transactions.created_at` is the transaction date and the app timezone is UTC. SMS dates are the phone's local time, stored as they are. Ranges must count the last day in full (`getDayRange()`, end of day). Watch month boundaries, "the same point last month" across 28–31 day months, the first day of the month, and an empty month.
    - **Amounts.** `transactions.amount` is a `double`. Sum in SQL, round only for display, and don't decide "over budget" with float equality.
    - **MySQL vs SQLite.** Look for `selectRaw`/`whereRaw` using a function only one of them has (use `Metric::getDateFormat()`), a `GROUP BY` with non-aggregated columns (MySQL's `ONLY_FULL_GROUP_BY`), ordering without `ORDER BY`, and collation-dependent `LIKE` or `=` on names.
-   - **Kiosk answers.** Every number on screen comes from a card built from data (`App\Ai\AnswerCards`). Claude's `title` and `say` must not state a figure the cards don't back.
+   - **Kiosk answers.** Every number on screen comes from a card built from data (`App\Domains\AI\AnswerCards`). Claude's `title` and `say` must not state a figure the cards don't back.
    - **One figure in two places.** Spending is computed in `HomeService`, the kiosk queries, `LookupService` and the metrics. Copies that disagree show different totals for the same month on Home, Insights and the kiosk. The plan is one shared definition.
 4. **SMS parsing.**
    - **Templates.** Templates in `config/hisabi.php` are raw regex, multi-line ones are tried first, and the first match wins.
@@ -149,7 +149,7 @@ Prove every blocker by reading the code. If proof needs a test run, ask the coor
      - One without `{brand}` silently stops messages from becoming transactions.
      - `/ ( ) + * . ?` in the template text change the regex.
    - **Amounts.** Thousands separators, currency codes before or after the amount, and whether the message is a debit or a credit.
-   - **Brands.** `Brand::findForSms()` matches when the SMS merchant contains a brand's name or alias, and the longest match wins. A short or generic name or alias (`du`, `Max`, `Pay`) swallows unrelated merchants.
+   - **Brands.** `BrandMatcher::match()` matches when the SMS merchant contains a brand's name or alias, and the longest match wins. A short or generic name or alias (`du`, `Max`, `Pay`) swallows unrelated merchants.
    - **Tests.** A new template needs a `BankSmsTemplatesTest` case. The existing cases must still pass, since they prove nothing was stolen.
 5. **Paid calls and abuse.**
    - Every Anthropic or OpenAI call (ask, transcribe, speech) sits behind `throttle:kiosk-ask` and the one-question-at-a-time lock, and counts the attempt, not the success.
@@ -248,7 +248,7 @@ The report comes from the judge's last verdict.
   - auth, Sanctum and tokens
   - deletes of brands, categories, transactions or SMS
   - the SMS sync and dedupe path
-  - `app/Ai` and anything that calls a paid API
+  - `app/Domains/AI` and anything that calls a paid API
   - `tools/mac-sms-sync`
   - `install.sh`
   - `.github/`, `.claude/`, `AGENT.md`, `CLAUDE.md`. The gate never waves through a change to itself.

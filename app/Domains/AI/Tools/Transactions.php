@@ -1,8 +1,8 @@
 <?php
 
-namespace App\Ai\Tools;
+namespace App\Domains\AI\Tools;
 
-use App\Ai\AnswerCards;
+use App\Domains\AI\AnswerCards;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Laravel\Ai\Tools\Request;
 use Stringable;
