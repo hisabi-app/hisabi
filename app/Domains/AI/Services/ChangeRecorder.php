@@ -39,7 +39,9 @@ class ChangeRecorder
         }
 
         $this->log($model, 'updated', [
-            'old' => array_intersect_key($before, array_flip($changed)),
+            // Every changed column, even one $before didn't hold (a row made without it took the column's
+            // default, null): left out, undo would report success and leave that column changed
+            'old' => array_combine($changed, array_map(fn ($key) => $before[$key] ?? null, $changed)),
             'attributes' => array_intersect_key($after, array_flip($changed)),
         ]);
     }
@@ -72,6 +74,12 @@ class ChangeRecorder
     public function hasChanges(): bool
     {
         return $this->count > 0;
+    }
+
+    // The change's id, which list_changes and undo_change know it by, once it has written something
+    public function group(): ?string
+    {
+        return $this->hasChanges() ? $this->group : null;
     }
 
     // What the database actually stored, not what PHP sent: MySQL re-encodes JSON and rounds a

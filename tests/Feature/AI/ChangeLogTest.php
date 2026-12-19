@@ -118,6 +118,25 @@ class ChangeLogTest extends TestCase
         $this->assertSame('Lunch', $transaction->note);
     }
 
+    public function test_undo_puts_back_a_column_the_row_was_made_without(): void
+    {
+        // Made without a note, so the model's attributes from before the write hold no note at all
+        $transaction = Transaction::query()->create(['amount' => 45, 'brand_id' => Brand::factory()->create()->id, 'created_at' => '2026-12-03']);
+        $this->assertArrayNotHasKey('note', $transaction->getAttributes());
+        // Later, so updated_at changes too and undo has something to write back even without the note
+        $this->travel(1)->minutes();
+
+        $this->changes->run('Changed the note', 'Claude', function (ChangeRecorder $change) use ($transaction) {
+            $before = $transaction->getAttributes();
+            $transaction->update(['note' => 'Dinner']);
+            $change->updated($transaction->fresh(), $before);
+        });
+
+        $this->changes->undo($this->lastGroup());
+
+        $this->assertNull($transaction->fresh()->note);
+    }
+
     public function test_undo_changes_nothing_when_a_row_has_changed_since(): void
     {
         $transaction = Transaction::factory()->create(['amount' => 45]);
