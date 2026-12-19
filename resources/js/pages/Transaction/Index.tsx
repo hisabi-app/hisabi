@@ -13,7 +13,7 @@ import EmptyState from '@/components/Wallet/EmptyState';
 import AddButton from '@/components/Shell/AddButton';
 import PageHeader from '@/components/Wallet/PageHeader';
 import Tile from '@/components/Wallet/Tile';
-import { amount, money, toAmount } from '@/components/Wallet/format';
+import { amount, money } from '@/components/Wallet/format';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -22,6 +22,7 @@ import { getAllCategories } from '@/Api/categories';
 import { getHome } from '@/Api/home';
 import { useDataChanged } from '@/hooks/useDataChanged';
 import { cn } from '@/lib/utils';
+import { daySpent } from '@/Utils/transactions';
 
 const dayLabel = (date: string) => {
     const day = parseISO(date);
@@ -129,10 +130,11 @@ export default function Index({ auth }: { auth: any }) {
         const byDay = new Map<string, any[]>();
         transactions.forEach((transaction) => byDay.set(transaction.created_at, [...(byDay.get(transaction.created_at) ?? []), transaction]));
 
+        // Only EXPENSES counts as spending (the Ledger's rule); a brandless or categoryless row isn't a known expense.
         return [...byDay.entries()].map(([day, items]) => ({
             day,
             items,
-            spent: items.filter((item) => !item.brand.category || item.brand.category.type === 'EXPENSES').reduce((sum, item) => sum + toAmount(item.amount), 0),
+            spent: daySpent(items),
         }));
     }, [transactions]);
 
