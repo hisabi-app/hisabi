@@ -7,7 +7,7 @@ use App\Domains\Budget\Models\Budget;
 use App\Domains\Budget\Services\BudgetService;
 use App\Domains\Home\Services\HomeService;
 use App\Domains\Transaction\Models\Transaction;
-use App\Models\Category;
+use App\Domains\Category\Models\Category;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;

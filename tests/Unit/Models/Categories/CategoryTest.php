@@ -3,7 +3,7 @@
 namespace Tests\Unit\Models\Categories;
 
 use App\Domains\Brand\Models\Brand;
-use App\Models\Category;
+use App\Domains\Category\Models\Category;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 

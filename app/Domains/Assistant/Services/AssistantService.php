@@ -10,7 +10,7 @@ use App\Domains\Budget\Models\Budget;
 use App\Domains\Home\Services\HomeService;
 use App\Domains\Transaction\Services\TransactionService;
 use App\Http\Resources\BudgetResource;
-use App\Models\Category;
+use App\Domains\Category\Models\Category;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Str;

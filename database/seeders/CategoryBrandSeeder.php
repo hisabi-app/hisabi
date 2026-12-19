@@ -2,7 +2,7 @@
 
 namespace Database\Seeders;
 
-use App\Models\Category;
+use App\Domains\Category\Models\Category;
 use Illuminate\Database\Seeder;
 
 class CategoryBrandSeeder extends Seeder

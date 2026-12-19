@@ -2,7 +2,7 @@
 
 namespace Database\Factories;
 
-use App\Models\Category;
+use App\Domains\Category\Models\Category;
 use App\Domains\Brand\Models\Brand;
 use Illuminate\Database\Eloquent\Factories\Factory;
 

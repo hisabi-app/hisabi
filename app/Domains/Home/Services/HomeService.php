@@ -8,7 +8,7 @@ use App\Domains\Budget\Services\BudgetService;
 use App\Domains\Sms\Models\Sms;
 use App\Domains\Transaction\Models\Transaction;
 use App\Domains\Transaction\Services\TransactionService;
-use App\Models\Category;
+use App\Domains\Category\Models\Category;
 use App\Models\User;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Builder;

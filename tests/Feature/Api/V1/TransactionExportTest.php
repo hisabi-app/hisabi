@@ -4,7 +4,7 @@ namespace Tests\Feature\Api\V1;
 
 use App\Domains\Brand\Models\Brand;
 use App\Domains\Transaction\Models\Transaction;
-use App\Models\Category;
+use App\Domains\Category\Models\Category;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;

@@ -3,7 +3,7 @@
 namespace App\Ai\Tools;
 
 use App\Ai\AnswerCards;
-use App\Models\Category;
+use App\Domains\Category\Models\Category;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Laravel\Ai\Tools\Request;
 use Stringable;
