@@ -3,8 +3,7 @@
 namespace App\Domains\Metrics\Metrics;
 
 use App\Domains\Metrics\Metric;
-use App\Domains\Transaction\Models\Transaction;
-use Illuminate\Support\Facades\DB;
+use App\Domains\Transaction\Services\Ledger;
 
 class CategoryTrendMetric extends Metric
 {
@@ -18,18 +17,15 @@ class CategoryTrendMetric extends Metric
 
     public function calculate(): array
     {
-        $dateFormat = $this->getDateFormat('%Y-%m');
+        $transactions = $this->ledger()->inCategories([$this->categoryId]);
 
-        $query = Transaction::query()
-            ->whereHas('brand.category', fn($q) => $q->where('id', $this->categoryId))
-            ->select(DB::raw("{$dateFormat} as label, SUM(transactions.amount) as value"))
-            ->groupBy(DB::raw("label"))
-            ->orderBy('label');
-
-        if ($this->hasDateRange()) {
-            $query->whereBetween('transactions.created_at', [$this->getStartDate(), $this->getEndDate()]);
+        if ($range = $this->getRawRange()) {
+            $transactions->whereBetween('transactions.created_at', $range);
         }
 
-        return $query->get()->toArray();
+        return $this->ledger()->totalsByPeriod($transactions, Ledger::MONTH)
+            ->map(fn (float $total, string $month) => ['label' => $month, 'value' => $total])
+            ->values()
+            ->all();
     }
 }

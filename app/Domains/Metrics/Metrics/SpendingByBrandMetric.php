@@ -3,8 +3,7 @@
 namespace App\Domains\Metrics\Metrics;
 
 use App\Domains\Metrics\Metric;
-use App\Domains\Brand\Models\Brand;
-use Illuminate\Support\Facades\DB;
+use App\Domains\Transaction\Models\Transaction;
 
 class SpendingByBrandMetric extends Metric
 {
@@ -18,17 +17,16 @@ class SpendingByBrandMetric extends Metric
 
     public function calculate(): array
     {
-        $query = Brand::query()
-            ->where('category_id', $this->categoryId)
-            ->join('transactions', 'transactions.brand_id', '=', 'brands.id')
-            ->select("brands.name as label", DB::raw("SUM(transactions.amount) as value"))
-            ->groupBy("brands.id", "brands.name")
-            ->orderBy('value', 'DESC');
+        $transactions = $this->ledger()->inCategories([$this->categoryId]);
 
-        if ($this->hasDateRange()) {
-            $query->whereBetween('transactions.created_at', [$this->getStartDate(), $this->getEndDate()]);
+        if ($range = $this->getRawRange()) {
+            $transactions->whereBetween('transactions.created_at', $range);
         }
 
-        return $query->get()->toArray();
+        return $this->ledger()->byBrand($transactions)
+            ->with('brand:id,name')
+            ->get()
+            ->map(fn (Transaction $row) => ['label' => $row->brand?->name, 'value' => (float) $row->total])
+            ->all();
     }
 }

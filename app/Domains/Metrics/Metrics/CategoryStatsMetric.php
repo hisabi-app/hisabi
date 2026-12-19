@@ -25,19 +25,8 @@ class CategoryStatsMetric extends Metric
             ->orderBy('transaction_count', 'DESC')
             ->first();
 
-        $highestSpendingCategory = (clone $query)
-            ->select('categories.id', 'categories.name', DB::raw('SUM(transactions.amount) as total_amount'))
-            ->where('categories.type', Category::EXPENSES)
-            ->groupBy('categories.id', 'categories.name')
-            ->orderBy('total_amount', 'DESC')
-            ->first();
-
-        $highestIncomeCategory = (clone $query)
-            ->select('categories.id', 'categories.name', DB::raw('SUM(transactions.amount) as total_amount'))
-            ->where('categories.type', Category::INCOME)
-            ->groupBy('categories.id', 'categories.name')
-            ->orderBy('total_amount', 'DESC')
-            ->first();
+        $highestSpendingCategory = $this->ledger()->byCategory(Category::EXPENSES, $this->getRawRange())->first();
+        $highestIncomeCategory = $this->ledger()->byCategory(Category::INCOME, $this->getRawRange())->first();
 
         return [
             'mostUsedCategory' => $mostUsedCategory ? [
@@ -45,12 +34,12 @@ class CategoryStatsMetric extends Metric
                 'count' => $mostUsedCategory->transaction_count
             ] : null,
             'highestSpendingCategory' => $highestSpendingCategory ? [
-                'name' => $highestSpendingCategory->name,
-                'amount' => $highestSpendingCategory->total_amount
+                'name' => $highestSpendingCategory['name'],
+                'amount' => $highestSpendingCategory['total']
             ] : null,
             'highestIncomeCategory' => $highestIncomeCategory ? [
-                'name' => $highestIncomeCategory->name,
-                'amount' => $highestIncomeCategory->total_amount
+                'name' => $highestIncomeCategory['name'],
+                'amount' => $highestIncomeCategory['total']
             ] : null,
         ];
     }

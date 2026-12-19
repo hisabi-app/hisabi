@@ -3,7 +3,7 @@
 namespace App\Domains\Metrics\Metrics;
 
 use App\Domains\Metrics\Metric;
-use Illuminate\Support\Facades\DB;
+use App\Domains\Transaction\Models\Transaction;
 
 class CirclePackMetric extends Metric
 {
@@ -20,22 +20,30 @@ class CirclePackMetric extends Metric
             'gray' => '#94A4B8'
         ];
 
-        $transactions = DB::table('transactions')
-            ->join('brands', 'transactions.brand_id', '=', 'brands.id')
-            ->select('brands.name as brand_name', 'brands.category_id', DB::raw('sum(amount) as value'))
-            ->groupBy(['brand_name', 'brands.category_id']);
+        $transactions = Transaction::query();
 
-        if ($this->hasDateRange()) {
-            $transactions->whereBetween('transactions.created_at', [$this->getStartDate(), $this->getEndDate()]);
+        if ($range = $this->getRawRange()) {
+            $transactions->whereBetween('transactions.created_at', $range);
         }
 
-        $categories = DB::table('categories')
-            ->joinSub($transactions, 'children', function ($join) {
-                $join->on('categories.id', '=', 'children.category_id');
-            });
+        // Every brand's total under its category; brands without a category have nowhere to sit.
+        // Brands with the same name in the same category share one circle.
+        $brands = $this->ledger()->byBrand($transactions)
+            ->with('brand.category')
+            ->get()
+            ->filter(fn (Transaction $row) => $row->brand?->category)
+            ->groupBy(fn (Transaction $row) => $row->brand->category_id . '|' . $row->brand->name)
+            ->map(fn ($rows) => (object) [
+                'type' => $rows->first()->brand->category->type,
+                'name' => $rows->first()->brand->category->name,
+                'color' => $rows->first()->brand->category->color,
+                'brand_name' => $rows->first()->brand->name,
+                'value' => $rows->sum(fn (Transaction $row) => (float) $row->total),
+            ])
+            ->values();
 
         $rootLevel = ["children" => []];
-        foreach ($categories->get()->groupBy(['type', 'name']) as $key => $value) {
+        foreach ($brands->groupBy(['type', 'name']) as $key => $value) {
             $innerChildren = [];
             foreach ($value as $innerKey => $innerValue) {
                 $innerChildren[] = [

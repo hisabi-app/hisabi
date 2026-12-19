@@ -4,8 +4,7 @@ namespace App\Domains\Metrics\Metrics;
 
 use Carbon\Carbon;
 use App\Domains\Metrics\Metric;
-use App\Domains\Transaction\Models\Transaction;
-use Illuminate\Support\Facades\DB;
+use App\Domains\Transaction\Services\Ledger;
 
 class CategoryDailyTrendMetric extends Metric
 {
@@ -23,15 +22,10 @@ class CategoryDailyTrendMetric extends Metric
             return [];
         }
 
-        $dateFormat = $this->getDateFormat('%Y-%m-%d');
-
-        $transactions = Transaction::whereHas('brand.category', fn($q) => $q->where('id', $this->categoryId))
-            ->whereBetween('transactions.created_at', [$this->getStartDate(), $this->getEndDate()])
-            ->select(DB::raw("{$dateFormat} as label, SUM(transactions.amount) as value"))
-            ->groupBy(DB::raw("label"))
-            ->orderBy('label')
-            ->get()
-            ->keyBy('label');
+        $totals = $this->ledger()->totalsByPeriod(
+            $this->ledger()->inCategories([$this->categoryId])->whereBetween('transactions.created_at', $this->getRawRange()),
+            Ledger::DAY
+        );
 
         $startDate = Carbon::parse($this->getStartDate());
         $endDate = Carbon::parse($this->getEndDate());
@@ -42,7 +36,7 @@ class CategoryDailyTrendMetric extends Metric
             $date = $currentDate->format('Y-m-d');
             $results[] = [
                 'label' => $date,
-                'value' => $transactions->get($date)->value ?? 0,
+                'value' => $totals[$date] ?? 0,
             ];
             $currentDate->addDay();
         }

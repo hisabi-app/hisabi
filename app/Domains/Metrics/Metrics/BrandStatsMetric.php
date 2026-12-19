@@ -23,23 +23,8 @@ class BrandStatsMetric extends Metric
             ->orderBy('transaction_count', 'DESC')
             ->first();
 
-        $highestSpendingBrand = (clone $query)
-            ->select('brands.id', 'brands.name', DB::raw('SUM(transactions.amount) as total_amount'))
-            ->join('brands', 'transactions.brand_id', '=', 'brands.id')
-            ->join('categories', 'brands.category_id', '=', 'categories.id')
-            ->where('categories.type', Category::EXPENSES)
-            ->groupBy('brands.id', 'brands.name')
-            ->orderBy('total_amount', 'DESC')
-            ->first();
-
-        $highestIncomeBrand = (clone $query)
-            ->select('brands.id', 'brands.name', DB::raw('SUM(transactions.amount) as total_amount'))
-            ->join('brands', 'transactions.brand_id', '=', 'brands.id')
-            ->join('categories', 'brands.category_id', '=', 'categories.id')
-            ->where('categories.type', Category::INCOME)
-            ->groupBy('brands.id', 'brands.name')
-            ->orderBy('total_amount', 'DESC')
-            ->first();
+        $highestSpendingBrand = $this->topBrand(Category::EXPENSES);
+        $highestIncomeBrand = $this->topBrand(Category::INCOME);
 
         return [
             'mostUsedBrand' => $mostUsedBrand ? [
@@ -47,13 +32,24 @@ class BrandStatsMetric extends Metric
                 'count' => $mostUsedBrand->transaction_count
             ] : null,
             'highestSpendingBrand' => $highestSpendingBrand ? [
-                'name' => $highestSpendingBrand->name,
-                'amount' => $highestSpendingBrand->total_amount
+                'name' => $highestSpendingBrand->brand?->name,
+                'amount' => (float) $highestSpendingBrand->total
             ] : null,
             'highestIncomeBrand' => $highestIncomeBrand ? [
-                'name' => $highestIncomeBrand->name,
-                'amount' => $highestIncomeBrand->total_amount
+                'name' => $highestIncomeBrand->brand?->name,
+                'amount' => (float) $highestIncomeBrand->total
             ] : null,
         ];
+    }
+
+    private function topBrand(string $type): ?Transaction
+    {
+        $transactions = $this->ledger()->ofType($type);
+
+        if ($range = $this->getRawRange()) {
+            $transactions->whereBetween('transactions.created_at', $range);
+        }
+
+        return $this->ledger()->byBrand($transactions)->with('brand:id,name')->first();
     }
 }
