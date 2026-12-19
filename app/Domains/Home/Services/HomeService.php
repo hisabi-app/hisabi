@@ -104,6 +104,8 @@ class HomeService
                     ])
                     ->values(),
                 'unparsed_sms' => Sms::query()->whereNull('transaction_id')->count(),
+                // Their brand was deleted, so they count in no category until one is picked
+                'no_brand' => Transaction::query()->whereNull('brand_id')->count(),
             ],
             'month' => [
                 'spent' => $this->ledger->spending([$monthStart, $now]),

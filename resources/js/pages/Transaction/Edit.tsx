@@ -23,7 +23,8 @@ export default function Edit({ transaction, brands, onUpdate, onDelete, onClose 
         if (!transaction) return;
 
         setAmount(transaction.amount);
-        setBrand(transaction.brand);
+        // A transaction whose brand was deleted has none until one is picked
+        setBrand(transaction.brand?.id ? transaction.brand : null);
         setCreatedAt(transaction.created_at);
         setNote(transaction.note ?? '');
     }, [transaction]);
@@ -99,6 +100,7 @@ export default function Edit({ transaction, brands, onUpdate, onDelete, onClose 
                                 displayInputValue={(item) => item ? `${item.name} (${item.category?.name ?? 'N/A'})` : ''}
                                 displayOptionValue={(item) => item ? `${item.name} (${item.category?.name ?? 'N/A'})` : ''}
                             />
+                            {!brand && <p className="mt-1.5 text-[12.5px] text-muted-foreground">Its brand was deleted. Pick one to save.</p>}
                         </div>
 
                         <div>
@@ -118,7 +120,7 @@ export default function Edit({ transaction, brands, onUpdate, onDelete, onClose 
                             <LongPressButton onLongPress={handleDelete}>
                                 Hold to Delete
                             </LongPressButton>
-                            <Button onClick={handleUpdate}>
+                            <Button onClick={handleUpdate} disabled={!brand}>
                                 Save
                             </Button>
                         </div>

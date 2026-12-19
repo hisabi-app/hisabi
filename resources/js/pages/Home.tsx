@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Head, router } from '@inertiajs/react';
-import { ChatCircleTextIcon } from '@phosphor-icons/react';
+import { ChatCircleTextIcon, ReceiptIcon } from '@phosphor-icons/react';
 
 import Authenticated from '@/Layouts/Authenticated';
 import BudgetRings from '@/components/Home/BudgetRings';
@@ -48,7 +48,7 @@ export default function Home({ auth }: { auth: any }) {
     const needsYou = useMemo<NeedsYouItem[]>(() => {
         if (!data) return [];
 
-        const { brands, budgets, unparsed_sms: unparsedSms } = data.needs_you;
+        const { brands, budgets, unparsed_sms: unparsedSms, no_brand: noBrand } = data.needs_you;
         const budgetLook = (id: number) => data.budgets.find((budget) => budget.id === id);
         const items: NeedsYouItem[] = [];
 
@@ -74,6 +74,21 @@ export default function Home({ auth }: { auth: any }) {
                 onAction: () => setDetail({ kind: 'budget', id: budget.id }),
             });
         });
+
+        if (noBrand > 0) {
+            items.push({
+                key: 'no-brand',
+                tile: (
+                    <span className="grid size-9 place-items-center rounded-[10px] bg-secondary text-muted-foreground ring-1 ring-border ring-inset">
+                        <ReceiptIcon size={18} weight="bold" aria-hidden="true" />
+                    </span>
+                ),
+                title: noBrand === 1 ? '1 transaction has no brand' : `${noBrand} transactions have no brand`,
+                detail: 'Pick a brand so they count in your totals',
+                action: 'Review',
+                onAction: () => router.visit('/transactions?brand=none'),
+            });
+        }
 
         if (unparsedSms > 0) {
             items.push({

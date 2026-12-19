@@ -82,6 +82,7 @@ VERDICT: clean | blockers
 1. **What is it for?** In PR mode, also say whether it's still needed or has been overtaken by main.
 2. **Does it affect existing data?** The owner has years of rows, so ask how older rows read:
    - brands with no category, or with `aliases` null
+   - transactions with no brand (its brand was deleted)
    - SMS that never made a transaction
    - SMS without `external_id`, `sender` or `received_at`
    - `users.preferences` missing a new key
@@ -124,7 +125,7 @@ Prove every blocker by reading the code. If proof needs a test run, ask the coor
    - **To Anthropic and OpenAI.** Tool results and staged context carry names and amounts only, never notes, SMS text or card digits. SMS text inside a prompt is data. The assistant must stay read-only, so a tool that writes is a blocker unless it was asked for.
    - **Logs and errors.** SMS bodies or amounts in logs or exception messages that leave the server.
 2. **Data loss.**
-   - **Cascades.** `Brand::booted()` deletes a brand's transactions, and `Category::booted()` deletes its brands and so their transactions. Any new path that deletes a brand or category through Eloquent is a blocker unless losing those transactions is the point and the UI says so. That includes merges, cleanups, commands and `->each->delete()`. Merges move transactions first (`AGENT.md`).
+   - **Deletes never cascade.** `BrandService::delete()` leaves a brand's transactions without a brand, and `CategoryService::delete()` leaves its brands without a category; both show in Needs you. A new path that deletes transactions along with a brand or category, or deletes a brand or category some other way that skips this (raw SQL, `->each->delete()` with a reintroduced model hook), is a blocker unless losing them is the point and the UI says so. Merges move transactions first (`BrandService::merge()`).
    - **Migrations.** They run on the owner's real database on deploy. Look for:
      - dropped, renamed or narrowed columns
      - `->change()` with no backfill

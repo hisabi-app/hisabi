@@ -14,8 +14,8 @@ class DeleteCategoryCommandHandler
     public function handle(DeleteCategoryCommand $command): DeleteCategoryCommandResponse
     {
         return DB::transaction(function () use ($command) {
-            $category = $this->categoryService->delete($command->id);
-            return new DeleteCategoryCommandResponse($category);
+            $deleted = $this->categoryService->delete($command->id);
+            return new DeleteCategoryCommandResponse($deleted['category']);
         });
     }
 }

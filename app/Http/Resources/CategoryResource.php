@@ -16,6 +16,7 @@ class CategoryResource extends JsonResource
             'color' => $this->color,
             'icon' => $this->icon,
             'transactionsCount' => $this->transactions_count ?? 0,
+            'brandsCount' => $this->brands_count ?? 0,
         ];
     }
 }

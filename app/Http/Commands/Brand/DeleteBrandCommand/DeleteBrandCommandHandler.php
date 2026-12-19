@@ -14,8 +14,8 @@ class DeleteBrandCommandHandler
     public function handle(DeleteBrandCommand $command): DeleteBrandCommandResponse
     {
         return DB::transaction(function () use ($command) {
-            $brand = $this->brandService->delete($command->id);
-            return new DeleteBrandCommandResponse($brand);
+            $deleted = $this->brandService->delete($command->id);
+            return new DeleteBrandCommandResponse($deleted['brand']);
         });
     }
 }

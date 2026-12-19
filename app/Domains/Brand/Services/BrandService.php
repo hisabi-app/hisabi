@@ -86,11 +86,28 @@ class BrandService
         return $brand;
     }
 
-    public function delete(int $id): Brand
+    /**
+     * Delete a brand. Its transactions stay, without a brand, until one is picked for them
+     * (they show in Needs you). Returns what changed, so a caller can log it or put it back.
+     *
+     * @return array{brand: Brand, transaction_ids: int[]}
+     */
+    public function delete(int $id): array
     {
-        $brand = Brand::findOrFail($id);
-        $brand->delete();
-        return $brand;
+        return DB::transaction(function () use ($id) {
+            $brand = Brand::lockForUpdate()->findOrFail($id);
+
+            $transactionIds = Transaction::where('brand_id', $id)->orderBy('id')->pluck('id')->all();
+            Transaction::where('brand_id', $id)->update(['brand_id' => null]);
+
+            // Through Eloquent, so the matcher drops the brand from its list
+            $brand->delete();
+
+            return [
+                'brand' => $brand,
+                'transaction_ids' => $transactionIds,
+            ];
+        });
     }
 
     /**
@@ -137,7 +154,7 @@ class BrandService
             $movedIds = Transaction::whereIn('brand_id', $otherIds)->orderBy('id')->pluck('id')->all();
             Transaction::whereIn('brand_id', $otherIds)->update(['brand_id' => $keep->id]);
 
-            // A plain query, not $brand->delete(), so Brand::booted()'s cascade to transactions never runs
+            // Their transactions have moved, so the emptied brands go with one plain query
             Brand::query()->whereKey($otherIds)->toBase()->delete();
 
             // That delete fires no model events, so drop the matcher's list or it keeps matching the removed brands

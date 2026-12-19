@@ -2,8 +2,10 @@
 
 namespace App\Domains\Category\Services;
 
+use App\Domains\Brand\Models\Brand;
 use App\Domains\Category\Models\Category;
 use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Support\Facades\DB;
 use Spatie\QueryBuilder\QueryBuilder;
 use Spatie\QueryBuilder\AllowedFilter;
 
@@ -20,7 +22,7 @@ class CategoryService
             ])
             ->allowedSorts(['id', 'name', 'type'])
             ->defaultSort('-id')
-            ->withCount('transactions')
+            ->withCount(['transactions', 'brands'])
             ->get();
     }
 
@@ -51,10 +53,40 @@ class CategoryService
         return $category;
     }
 
-    public function delete(int $id): Category
+    /**
+     * Delete a category. Its brands stay, without a category, until one is picked for them
+     * (they show in Needs you), and budgets stop counting it. Returns what changed, so a
+     * caller can log it or put it back.
+     *
+     * @return array{category: Category, brand_ids: int[], budget_ids: int[], budget_category: array[]}
+     */
+    public function delete(int $id): array
     {
-        $category = Category::findOrFail($id);
-        $category->delete();
-        return $category;
+        return DB::transaction(function () use ($id) {
+            $category = Category::lockForUpdate()->findOrFail($id);
+
+            $brandIds = Brand::where('category_id', $id)->orderBy('id')->pluck('id')->all();
+            Brand::where('category_id', $id)->update(['category_id' => null]);
+
+            // Read the pivot rows whole (not just budget_id) so an undo can re-insert them exactly as they were.
+            $budgetCategoryRows = DB::table('budget_category')->where('category_id', $id)->orderBy('budget_id')->get();
+            $budgetIds = $budgetCategoryRows->pluck('budget_id')->all();
+            DB::table('budget_category')->where('category_id', $id)->delete();
+
+            $category->delete();
+
+            return [
+                'category' => $category,
+                'brand_ids' => $brandIds,
+                'budget_ids' => $budgetIds,
+                'budget_category' => $budgetCategoryRows->map(fn ($row) => [
+                    'id' => $row->id,
+                    'budget_id' => $row->budget_id,
+                    'category_id' => $row->category_id,
+                    'created_at' => $row->created_at,
+                    'updated_at' => $row->updated_at,
+                ])->all(),
+            ];
+        });
     }
 }

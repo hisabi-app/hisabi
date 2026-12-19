@@ -1,3 +1,5 @@
+import { Link } from '@inertiajs/react';
+
 import Tile from '@/components/Wallet/Tile';
 import { amount } from '@/components/Wallet/format';
 import { cn } from '@/lib/utils';
@@ -20,7 +22,12 @@ export default function TransactionRow({ transaction, hideCategory, onChooseCate
             <Tile color={category?.color} icon={category?.icon} className="row-span-2" label={category?.name ?? 'No category'} />
             <p className="truncate font-semibold">{transaction.brand.name}</p>
             <p className="col-start-2 truncate text-[12.5px] text-muted-foreground">
-                {category || hideCategory ? (
+                {transaction.brand.id === null && !hideCategory ? (
+                    // Its brand was deleted: the Transactions page lists these to pick one
+                    <Link href="/transactions?brand=none" className="font-semibold text-info hover:underline">
+                        Choose a brand
+                    </Link>
+                ) : category || hideCategory ? (
                     <>{hideCategory ? shortDate(transaction.created_at) : `${category?.name} · ${shortDate(transaction.created_at)}`}</>
                 ) : onChooseCategory ? (
                     <button type="button" onClick={onChooseCategory} className="font-semibold text-info hover:underline">

@@ -37,6 +37,15 @@ export default function Edit({ categories, brand, onUpdate, onDelete, onClose }:
 
     const valid = name.trim() !== '' && category !== null;
 
+    // From the brands list (transactionsCount) or Needs you (transactions)
+    const transactionCount: number = brand?.transactionsCount ?? brand?.transactions ?? 0;
+    const deleteNote =
+        transactionCount === 1
+            ? 'Deleting it leaves its transaction with no brand until you pick one.'
+            : transactionCount > 1
+              ? `Deleting it leaves its ${transactionCount} transactions with no brand until you pick one.`
+              : null;
+
     const submit = (event: React.FormEvent) => {
         event.preventDefault();
         if (!brand || !category || !valid || saving) return;
@@ -107,6 +116,8 @@ export default function Edit({ categories, brand, onUpdate, onDelete, onClose }:
                     </div>
 
                     {error && <p className="text-sm text-red-700 dark:text-red-400">{error}</p>}
+
+                    {deleteNote && <p className="text-[12.5px] text-muted-foreground">{deleteNote}</p>}
 
                     <DialogFooter className="sm:justify-between">
                         <LongPressButton type="button" onLongPress={handleDelete}>
