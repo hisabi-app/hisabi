@@ -14,7 +14,13 @@ class UpdateUserProfileCommandHandler
     public function handle(UpdateUserProfileCommand $command): UpdateUserProfileCommandResponse
     {
         return DB::transaction(function () use ($command) {
-            $user = $this->userService->updateProfile($command->userId, $command->data);
+            $user = $this->userService->updateProfile(
+                $command->userId,
+                name: $command->data['name'] ?? null,
+                email: $command->data['email'] ?? null,
+                password: $command->data['password'] ?? null,
+                currentPassword: $command->data['currentPassword'] ?? null,
+            );
             return new UpdateUserProfileCommandResponse($user);
         });
     }

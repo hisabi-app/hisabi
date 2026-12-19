@@ -759,6 +759,25 @@ class TransactionControllerTest extends TestCase
         ]);
     }
 
+    public function test_update_without_a_note_keeps_it(): void
+    {
+        $transaction = Transaction::factory()->create(['note' => 'Old note']);
+
+        $this->actingAs($this->user)
+            ->putJson("/api/v1/transactions/{$transaction->id}", [
+                'amount' => 200.75,
+                'brand_id' => $transaction->brand_id,
+                'created_at' => now()->format('Y-m-d'),
+            ])
+            ->assertStatus(200);
+
+        $this->assertDatabaseHas('transactions', [
+            'id' => $transaction->id,
+            'amount' => 200.75,
+            'note' => 'Old note',
+        ]);
+    }
+
     public function test_update_validates_note_max_length(): void
     {
         $transaction = Transaction::factory()->create();

@@ -14,7 +14,13 @@ class UpdateCategoryCommandHandler
     public function handle(UpdateCategoryCommand $command): UpdateCategoryCommandResponse
     {
         return DB::transaction(function () use ($command) {
-            $category = $this->categoryService->update($command->id, $command->data);
+            $category = $this->categoryService->update(
+                $command->id,
+                name: $command->data['name'] ?? null,
+                type: $command->data['type'] ?? null,
+                color: $command->data['color'] ?? null,
+                icon: $command->data['icon'] ?? null,
+            );
             return new UpdateCategoryCommandResponse($category);
         });
     }

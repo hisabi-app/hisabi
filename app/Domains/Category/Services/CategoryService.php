@@ -24,15 +24,30 @@ class CategoryService
             ->get();
     }
 
-    public function create(array $data): Category
+    public function create(string $name, string $type, string $color, string $icon): Category
     {
-        return Category::create($data);
+        return Category::create([
+            'name' => $name,
+            'type' => $type,
+            'color' => $color,
+            'icon' => $icon,
+        ]);
     }
 
-    public function update(int $id, array $data): Category
+    /**
+     * Changes only what's given: null leaves a field as it is.
+     */
+    public function update(int $id, ?string $name = null, ?string $type = null, ?string $color = null, ?string $icon = null): Category
     {
         $category = Category::findOrFail($id);
-        $category->update($data);
+
+        $category->update(array_filter([
+            'name' => $name,
+            'type' => $type,
+            'color' => $color,
+            'icon' => $icon,
+        ], fn ($value) => $value !== null));
+
         return $category;
     }
 
