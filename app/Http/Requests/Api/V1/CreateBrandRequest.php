@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests\Api\V1;
 
+use App\Domains\Brand\Models\Brand;
 use Illuminate\Foundation\Http\FormRequest;
 
 class CreateBrandRequest extends FormRequest
@@ -16,8 +17,9 @@ class CreateBrandRequest extends FormRequest
         return [
             'name' => 'required|string|max:255',
             'category_id' => 'required|integer|exists:categories,id',
-            'aliases' => 'sometimes|nullable|array|max:20',
-            'aliases.*' => 'nullable|string|max:100',
+            // Matches Brand::MAX_ALIASES/MAX_ALIAS_LENGTH, what merge() is held to as well
+            'aliases' => 'sometimes|nullable|array|max:' . Brand::MAX_ALIASES,
+            'aliases.*' => 'nullable|string|max:' . Brand::MAX_ALIAS_LENGTH,
         ];
     }
 
