@@ -8,7 +8,7 @@ use App\Domains\AI\Tools\Balance;
 use App\Domains\Brand\Models\Brand;
 use App\Domains\Budget\Models\Budget;
 use App\Domains\Home\Services\HomeService;
-use App\Domains\Transaction\Services\TransactionService;
+use App\Domains\Transaction\Services\Ledger;
 use App\Http\Resources\BudgetResource;
 use App\Domains\Category\Models\Category;
 use Illuminate\Http\UploadedFile;
@@ -35,7 +35,7 @@ class AssistantService
     public function __construct(
         private readonly LookupService $lookup,
         private readonly HomeService $homeService,
-        private readonly TransactionService $transactionService
+        private readonly Ledger $ledger
     ) {}
 
     /**
@@ -162,7 +162,7 @@ class AssistantService
         // The day-to-day category people keep coming back to, rather than rent
         $topCategory = $this->lookup->breakdown($now->copy()->startOfMonth(), $now, 'category', 'expenses', null, 50)->sortByDesc('count')->first();
         [$lastMonthStart] = $this->homeService->sameTimeLastMonth($now);
-        $lastMonthSpent = $this->transactionService->getExpensesTotal($lastMonthStart, $lastMonthStart->copy()->endOfMonth());
+        $lastMonthSpent = $this->ledger->spending([$lastMonthStart, $lastMonthStart->copy()->endOfMonth()]);
 
         return array_values(array_filter([
             Budget::query()->exists() ? 'How are the budgets?' : null,

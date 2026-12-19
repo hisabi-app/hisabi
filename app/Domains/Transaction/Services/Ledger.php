@@ -25,6 +25,17 @@ class Ledger
     public const DAY = 'day';
     public const MONTH = 'month';
 
+    /**
+     * What each balance adds and takes away, by category type: net worth is income less spending (money saved or
+     * invested is still yours), cash is also less what went to savings and investment. netWorth() and cash() add up the same.
+     */
+    public const BALANCES = [
+        'net_worth' => [Category::INCOME => 1, Category::EXPENSES => -1],
+        'cash' => [Category::INCOME => 1, Category::EXPENSES => -1, Category::SAVINGS => -1, Category::INVESTMENT => -1],
+        'savings' => [Category::SAVINGS => 1],
+        'investment' => [Category::INVESTMENT => 1],
+    ];
+
     private const TYPE_SCOPES = [
         Category::EXPENSES => 'expenses',
         Category::INCOME => 'income',
@@ -38,6 +49,14 @@ class Ledger
     public function ofType(string $type): Builder
     {
         return Transaction::query()->{self::TYPE_SCOPES[$type]}();
+    }
+
+    /**
+     * One brand's transactions, whether or not the brand has a category.
+     */
+    public function ofBrand(int $brandId): Builder
+    {
+        return Transaction::query()->where('transactions.brand_id', $brandId);
     }
 
     /**

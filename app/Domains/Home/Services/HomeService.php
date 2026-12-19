@@ -72,7 +72,7 @@ class HomeService
         $stage = $this->getStage();
         $budgets = $this->budgetService->getCurrent();
         $firstTransactionDate = $this->budgetService->getFirstTransactionDate();
-        $lastMonthDaily = $this->getCumulativeDailyExpenses($lastMonthStart, $lastMonthEnd);
+        $lastMonthDaily = $this->ledger->runningDaily($lastMonthStart, $lastMonthEnd);
 
         return [
             'stage' => $stage,
@@ -114,7 +114,7 @@ class HomeService
                 'has_last_month' => end($lastMonthDaily) > 0,
                 // Set while the first month is still being filled in, e.g. "since 8 Nov"
                 'started_at' => $firstTransactionDate?->gte($monthStart) ? $firstTransactionDate->format('Y-m-d') : null,
-                'daily' => $this->getCumulativeDailyExpenses($monthStart, $now),
+                'daily' => $this->ledger->runningDaily($monthStart, $now),
                 'last_month_daily' => $lastMonthDaily,
             ],
             'insights' => $stage === self::STAGE_FULL ? $this->getInsights($monthStart, $now, $lastMonthStart, $sameTimeLastMonth) : [],
@@ -176,15 +176,6 @@ class HomeService
         $sameTimeLastMonth = $now->copy()->subMonthNoOverflow();
 
         return [$sameTimeLastMonth->copy()->startOfMonth(), $sameTimeLastMonth];
-    }
-
-    /**
-     * Running total of spending per day from $from to $to, one entry per day.
-     * $transactions narrows it (to a category, a brand, or income instead of spending).
-     */
-    public function getCumulativeDailyExpenses(Carbon $from, Carbon $to, ?Builder $transactions = null): array
-    {
-        return $this->ledger->runningDaily($from, $to, $transactions);
     }
 
     /**
@@ -272,20 +263,11 @@ class HomeService
     }
 
     /**
-     * Spending per category from $from to $to, biggest first, with what's needed to draw each one.
-     */
-    public function getExpensesByCategory(Carbon $from, Carbon $to): SupportCollection
-    {
-        return $this->ledger->byCategory(Category::EXPENSES, [$from, $to])
-            ->map(fn (array $category) => collect($category)->except('count')->all());
-    }
-
-    /**
      * @return SupportCollection<int, float> category id => total spent
      */
     private function expensesByCategory(Carbon $from, Carbon $to): SupportCollection
     {
-        return $this->getExpensesByCategory($from, $to)->pluck('total', 'id');
+        return $this->ledger->byCategory(Category::EXPENSES, [$from, $to])->pluck('total', 'id');
     }
 
     private function categorySummary(?Category $category): ?array

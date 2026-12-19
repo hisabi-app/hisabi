@@ -3,7 +3,6 @@
 namespace App\Domains\Transaction\Services;
 
 use App\Domains\Transaction\Models\Transaction;
-use Carbon\Carbon;
 use DateTimeInterface;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Support\LazyCollection;
@@ -100,12 +99,6 @@ class TransactionService
         $transaction = Transaction::query()->findOrFail($id);
         $transaction->delete();
         return $transaction;
-    }
-
-    // The Assistant still asks here; new code reads totals from the Ledger
-    public function getExpensesTotal(Carbon $from, Carbon $to): float
-    {
-        return app(Ledger::class)->spending([$from, $to]);
     }
 }
 
