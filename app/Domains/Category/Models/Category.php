@@ -22,7 +22,7 @@ class Category extends Model implements Searchable
     const SAVINGS = "SAVINGS";
     const INVESTMENT = "INVESTMENT";
 
-    protected $guarded = [];
+    protected $fillable = ['name', 'type', 'color', 'icon'];
 
     protected static function newFactory(): Factory
     {

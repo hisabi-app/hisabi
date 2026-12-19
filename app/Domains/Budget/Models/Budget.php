@@ -23,7 +23,7 @@ class Budget extends Model
     // Mirrors PACE_TOLERANCE in resources/js/Utils/budgets.ts.
     const PACE_TOLERANCE = 3;
 
-    protected $guarded = [];
+    protected $fillable = ['name', 'amount', 'reoccurrence', 'period', 'saving', 'start_at', 'end_at'];
 
     // Set by BudgetService when it loads many budgets at once, to skip one query per budget
     protected ?float $preloadedTotal = null;
