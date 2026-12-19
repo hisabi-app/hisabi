@@ -87,4 +87,21 @@ class SpendingByBrandMetricTest extends MetricsTestCase
         $this->assertIsArray($response->json('data'));
         $this->assertEmpty($response->json('data'));
     }
+
+    public function test_keeps_two_brands_with_the_same_name_apart(): void
+    {
+        $this->actingAs($this->user);
+
+        $other = Brand::factory()->create(['category_id' => $this->expensesCategory->id, 'name' => 'Restaurant']);
+
+        Transaction::factory()->create(['brand_id' => $this->expensesBrand->id, 'amount' => 250]);
+        Transaction::factory()->create(['brand_id' => $other->id, 'amount' => 75]);
+
+        $response = $this->getJson('/api/v1/metrics/spending-by-brand?range=current-year&category_id=' . $this->expensesCategory->id);
+
+        $response->assertOk();
+        $data = $response->json('data');
+        $this->assertEquals(['Restaurant', 'Restaurant'], array_column($data, 'label'));
+        $this->assertEquals([250.0, 75.0], array_map('floatval', array_column($data, 'value')));
+    }
 }

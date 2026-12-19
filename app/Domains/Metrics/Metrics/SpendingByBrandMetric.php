@@ -22,7 +22,7 @@ class SpendingByBrandMetric extends Metric
             ->where('category_id', $this->categoryId)
             ->join('transactions', 'transactions.brand_id', '=', 'brands.id')
             ->select("brands.name as label", DB::raw("SUM(transactions.amount) as value"))
-            ->groupBy("brands.id")
+            ->groupBy("brands.id", "brands.name")
             ->orderBy('value', 'DESC');
 
         if ($this->hasDateRange()) {

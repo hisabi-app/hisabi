@@ -15,7 +15,7 @@ class ExpensesByCategoryMetric extends Metric
             ->join('brands', 'brands.category_id', '=', 'categories.id')
             ->join('transactions', 'transactions.brand_id', '=', 'brands.id')
             ->select("categories.name as label", DB::raw("SUM(transactions.amount) as value"))
-            ->groupBy("categories.id")
+            ->groupBy("categories.id", "categories.name")
             ->orderBy('value', 'DESC');
 
         if ($this->hasDateRange()) {

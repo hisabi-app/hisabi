@@ -72,4 +72,21 @@ class TransactionsByBrandMetricTest extends MetricsTestCase
         $this->assertIsArray($response->json('data'));
         $this->assertEmpty($response->json('data'));
     }
+
+    public function test_keeps_two_brands_with_the_same_name_apart(): void
+    {
+        $this->actingAs($this->user);
+
+        $other = Brand::factory()->create(['category_id' => $this->expensesCategory->id, 'name' => 'Restaurant']);
+
+        Transaction::factory()->count(2)->create(['brand_id' => $this->expensesBrand->id, 'amount' => 100]);
+        Transaction::factory()->create(['brand_id' => $other->id, 'amount' => 100]);
+
+        $response = $this->getJson('/api/v1/metrics/transactions-by-brand?range=current-year&id=' . $this->expensesCategory->id);
+
+        $response->assertOk();
+        $data = $response->json('data');
+        $this->assertEquals(['Restaurant', 'Restaurant'], array_column($data, 'label'));
+        $this->assertEquals([2, 1], array_column($data, 'value'));
+    }
 }

@@ -69,4 +69,22 @@ class TransactionsByCategoryMetricTest extends MetricsTestCase
         $this->assertIsArray($response->json('data'));
         $this->assertEmpty($response->json('data'));
     }
+
+    public function test_keeps_two_categories_with_the_same_name_apart(): void
+    {
+        $this->actingAs($this->user);
+
+        $other = Category::factory()->create(['type' => Category::EXPENSES, 'name' => 'Food']);
+        $otherBrand = Brand::factory()->create(['category_id' => $other->id, 'name' => 'Corner Kiosk']);
+
+        Transaction::factory()->count(2)->create(['brand_id' => $this->expensesBrand->id, 'amount' => 100]);
+        Transaction::factory()->create(['brand_id' => $otherBrand->id, 'amount' => 100]);
+
+        $response = $this->getJson('/api/v1/metrics/transactions-by-category?range=current-year');
+
+        $response->assertOk();
+        $data = $response->json('data');
+        $this->assertEquals(['Food', 'Food'], array_column($data, 'label'));
+        $this->assertEquals([2, 1], array_column($data, 'value'));
+    }
 }
