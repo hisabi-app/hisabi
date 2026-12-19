@@ -19,9 +19,11 @@ use Laravel\Mcp\Server\Tools\Annotations\IsDestructive;
 #[Name('update_transaction')]
 #[Title('Change a transaction')]
 #[Description(
-    'Changes a transaction\'s amount, brand, day or note, by its id (find_transactions gives ids); what isn\'t given stays as it is, '
-    . 'and an empty note clears it. The brand is matched like an SMS merchant, or made new without a category, as in add_transaction. '
-    . 'The change is logged and can be undone with undo_change.'
+    'Changes a transaction\'s amount, brand, day, category or note, by its id (find_transactions gives ids); what isn\'t given stays '
+    . 'as it is, and an empty note clears it. The brand is matched like an SMS merchant, or made new without a category, as in '
+    . 'add_transaction: a new name too short, wildcard-shaped, or close enough to an existing brand to later catch unrelated SMS '
+    . 'merchants is refused instead. Give category with brand when its name (like "Others") exists in more than one category, so '
+    . 'Hisabi knows which one; category alone, with no brand, is refused. The change is logged and can be undone with undo_change.'
 )]
 #[IsDestructive(false)]
 class UpdateTransaction extends WriteTool
@@ -38,6 +40,7 @@ class UpdateTransaction extends WriteTool
             'amount' => $schema->number()->description('The new amount, a positive number.'),
             'brand' => $schema->string()->description('The new brand (merchant) in plain words.'),
             'date' => $schema->string()->description('The new day, YYYY-MM-DD. Not in the future.'),
+            'category' => $schema->string()->description('A category name, to pick the right brand when its name (like "Others") exists in more than one category. Needs brand too.'),
             'note' => $schema->string()->description('The new note; an empty one clears it.'),
         ];
     }
@@ -48,6 +51,7 @@ class UpdateTransaction extends WriteTool
             'id' => ['required', 'integer', 'min:1'],
             'amount' => ['nullable', 'numeric', 'gt:0', 'max:' . AddTransaction::MAX_AMOUNT],
             'brand' => ['nullable', 'string', 'max:255'],
+            'category' => ['nullable', 'string', 'max:255'],
             'note' => ['nullable', 'string', 'max:1000'],
         ], [
             'id.required' => 'Give the transaction\'s id, from find_transactions.',
@@ -57,6 +61,7 @@ class UpdateTransaction extends WriteTool
             'amount.gt' => 'The amount is a positive number, like 45.5: spending or income comes from the brand\'s category.',
             'amount.max' => 'The amount is too large.',
             'brand.max' => 'The brand name is too long; 255 characters at most.',
+            'category.max' => 'The category name is too long; 255 characters at most.',
             'note.max' => 'The note is too long; 1000 characters at most.',
         ]);
 
@@ -66,17 +71,22 @@ class UpdateTransaction extends WriteTool
         $date = $this->day($request);
         // Not given (or null) leaves the note; an empty one clears it, as in the app
         $note = $request->get('note') !== null ? $request->string('note')->trim()->value() : null;
+        $category = $this->category($request);
+
+        if ($category && $name === null) {
+            throw ValidationException::withMessages(['brand' => 'Give the brand with the category.']);
+        }
 
         if ($amount === null && $name === null && $date === null && $note === null) {
             throw ValidationException::withMessages(['id' => 'Give at least one of amount, brand, date or note to change.']);
         }
 
-        $result = $this->changes->run(fn (array $result) => $result['summary'], $this->app($request), function (ChangeRecorder $change) use ($id, $amount, $name, $date, $note) {
+        $result = $this->changes->run(fn (array $result) => $result['summary'], $this->app($request), function (ChangeRecorder $change) use ($id, $amount, $name, $date, $category, $note) {
             $transaction = Transaction::query()->with('brand')->find($id)
                 ?? throw ValidationException::withMessages(['id' => "No transaction has id {$id}. find_transactions gives the ids."]);
             $before = $transaction->getAttributes();
 
-            [$brand, $isNew] = $name !== null ? $this->brandNamed($name) : [null, false];
+            [$brand, $isNew] = $name !== null ? $this->brandNamed($name, $category) : [null, false];
 
             if ($isNew) {
                 $change->created($brand);

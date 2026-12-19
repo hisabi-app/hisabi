@@ -17,9 +17,12 @@ use Laravel\Mcp\Server\Tools\Annotations\IsDestructive;
 #[Title('Add a transaction')]
 #[Description(
     'Records money that moved, the way adding one by hand in Hisabi does: a positive amount, the brand (merchant) in plain words, '
-    . 'the day and an optional note. Whether it is spending or income comes from the brand\'s category. The brand is matched '
-    . 'like an SMS merchant (a brand whose name or alias appears in what you write); when none matches, a new brand with that name '
-    . 'is made, without a category. The change is logged and can be undone with undo_change.'
+    . 'the day it happened in the owner\'s local calendar (YYYY-MM-DD, required: Hisabi has no other way to know which day was meant) '
+    . 'and an optional category and note. Whether it is spending or income comes from the brand\'s category. The brand is matched like '
+    . 'an SMS merchant (a brand whose name or alias appears in what you write); give category too when a name like "Others" exists in '
+    . 'more than one category, so Hisabi knows which one. When none matches, a new brand with that name is made, without a category, '
+    . 'unless the name is too short, wildcard-shaped, or close enough to an existing brand that it would go on to catch unrelated SMS '
+    . 'merchants later, which is refused instead. The change is logged and can be undone with undo_change.'
 )]
 #[IsDestructive(false)]
 class AddTransaction extends WriteTool
@@ -37,7 +40,10 @@ class AddTransaction extends WriteTool
         return [
             'amount' => $schema->number()->description('How much, a positive number in the owner\'s currency, like 45.5.')->required(),
             'brand' => $schema->string()->description('The brand (merchant) in plain words, like "Corner Shop".')->required(),
-            'date' => $schema->string()->description('The day it happened, YYYY-MM-DD, today by default. Not in the future.'),
+            'date' => $schema->string()
+                ->description('The day it happened, YYYY-MM-DD, in the owner\'s local calendar. Not in the future. Required: Hisabi records a day, never a moment, and has no other way to know which one was meant.')
+                ->required(),
+            'category' => $schema->string()->description('A category name, to pick the right brand when its name (like "Others") exists in more than one category.'),
             'note' => $schema->string()->description('A note, if any.'),
         ];
     }
@@ -47,6 +53,8 @@ class AddTransaction extends WriteTool
         $request->validate([
             'amount' => ['required', 'numeric', 'gt:0', 'max:' . self::MAX_AMOUNT],
             'brand' => ['required', 'string', 'max:255'],
+            'date' => ['required', 'string', 'date_format:Y-m-d'],
+            'category' => ['nullable', 'string', 'max:255'],
             'note' => ['nullable', 'string', 'max:1000'],
         ], [
             'amount.required' => 'Give the amount, a positive number like 45.5.',
@@ -55,16 +63,21 @@ class AddTransaction extends WriteTool
             'amount.max' => 'The amount is too large.',
             'brand.required' => 'Give the brand (merchant) in plain words, like "Corner Shop".',
             'brand.max' => 'The brand name is too long; 255 characters at most.',
+            'date.required' => 'Give the day it happened, YYYY-MM-DD, in the owner\'s local calendar.',
+            'date.date_format' => 'Dates must be YYYY-MM-DD, like 2026-01-31.',
+            'category.max' => 'The category name is too long; 255 characters at most.',
             'note.max' => 'The note is too long; 1000 characters at most.',
         ]);
 
         $amount = (float) $request->get('amount');
         $name = trim($request->string('brand')->value());
-        $date = $this->day($request) ?? now()->format('Y-m-d');
+        // Validated above as required and YYYY-MM-DD; day() also refuses one in the future
+        $date = $this->day($request);
+        $category = $this->category($request);
         $note = $request->string('note')->trim()->value() ?: null;
 
-        $result = $this->changes->run(fn (array $result) => $result['summary'], $this->app($request), function (ChangeRecorder $change) use ($amount, $name, $date, $note) {
-            [$brand, $isNew] = $this->brandNamed($name);
+        $result = $this->changes->run(fn (array $result) => $result['summary'], $this->app($request), function (ChangeRecorder $change) use ($amount, $name, $date, $category, $note) {
+            [$brand, $isNew] = $this->brandNamed($name, $category);
 
             if ($isNew) {
                 $change->created($brand);

@@ -44,10 +44,10 @@ class ChangeToolsTest extends TestCase
 
     public function test_list_changes_newest_first_with_the_app_and_when_each_was_undone(): void
     {
-        $first = $this->value(HisabiServer::tool(AddTransaction::class, ['amount' => 40, 'brand' => 'Corner Shop'])->assertOk(), 'change.group');
+        $first = $this->value(HisabiServer::tool(AddTransaction::class, ['amount' => 40, 'brand' => 'Corner Shop', 'date' => '2026-12-20'])->assertOk(), 'change.group');
         $this->travel(1)->minutes();
         $this->connect('ChatGPT');
-        HisabiServer::tool(AddTransaction::class, ['amount' => 50, 'brand' => 'Corner Shop'])->assertOk();
+        HisabiServer::tool(AddTransaction::class, ['amount' => 50, 'brand' => 'Corner Shop', 'date' => '2026-12-20'])->assertOk();
         HisabiServer::tool(UndoChange::class, ['group' => $first])->assertOk();
 
         // Reading the log needs only "See only"
@@ -93,7 +93,7 @@ class ChangeToolsTest extends TestCase
 
     public function test_undo_change_says_why_it_cannot_undo_and_changes_nothing(): void
     {
-        $group = $this->value(HisabiServer::tool(AddTransaction::class, ['amount' => 40, 'brand' => 'Corner Shop'])->assertOk(), 'change.group');
+        $group = $this->value(HisabiServer::tool(AddTransaction::class, ['amount' => 40, 'brand' => 'Corner Shop', 'date' => '2026-12-20'])->assertOk(), 'change.group');
         $transaction = Transaction::sole();
 
         // Edited in the app afterwards
@@ -108,7 +108,7 @@ class ChangeToolsTest extends TestCase
 
     public function test_a_change_is_undone_once(): void
     {
-        $group = $this->value(HisabiServer::tool(AddTransaction::class, ['amount' => 40, 'brand' => 'Corner Shop'])->assertOk(), 'change.group');
+        $group = $this->value(HisabiServer::tool(AddTransaction::class, ['amount' => 40, 'brand' => 'Corner Shop', 'date' => '2026-12-20'])->assertOk(), 'change.group');
 
         HisabiServer::tool(UndoChange::class, ['group' => $group])
             ->assertOk()

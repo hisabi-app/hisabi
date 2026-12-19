@@ -125,7 +125,7 @@ class ApprovalTest extends TestCase
             'jsonrpc' => '2.0',
             'id' => 1,
             'method' => 'tools/call',
-            'params' => ['name' => 'add_transaction', 'arguments' => ['amount' => 45, 'brand' => 'Corner Shop']],
+            'params' => ['name' => 'add_transaction', 'arguments' => ['amount' => 45, 'brand' => 'Corner Shop', 'date' => '2020-01-01']],
         ], ['Accept' => 'application/json, text/event-stream', 'Authorization' => "Bearer {$token}"])
             ->assertOk()
             ->assertJsonPath('result.isError', false)

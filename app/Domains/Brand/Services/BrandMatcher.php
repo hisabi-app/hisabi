@@ -61,6 +61,26 @@ class BrandMatcher
         $this->brands = null;
     }
 
+    /**
+     * The existing brands whose name or alias $name would be found within, the way match() finds a brand
+     * name within an SMS merchant. Used before naming a new brand: a name caught here would, once made a
+     * brand, go on to catch these brands' own future SMS merchants too (and any merchant resembling them).
+     *
+     * @return Collection<int, Brand>
+     */
+    public function caughtBy(string $name): Collection
+    {
+        return $this->brands()->filter(function (Brand $brand) use ($name) {
+            foreach ([$brand->name, ...($brand->aliases ?? [])] as $candidate) {
+                if (static::matchLength($name, (string) $candidate) > 0) {
+                    return true;
+                }
+            }
+
+            return false;
+        })->values();
+    }
+
     private function brands(): Collection
     {
         return $this->brands ??= Brand::query()->orderBy('id')->get();

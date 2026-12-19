@@ -4,8 +4,12 @@ namespace App\Domains\AI\Mcp\Tools;
 
 use App\Domains\AI\Mcp\Tools\Concerns\DescribesTransactions;
 use App\Domains\AI\Services\ChangeLog;
+use App\Domains\AI\Services\LookupService;
 use App\Domains\Brand\Models\Brand;
 use App\Domains\Brand\Services\BrandMatcher;
+use App\Domains\Category\Models\Category;
+use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 use Laravel\Mcp\Request;
 use Laravel\Mcp\Response;
 use Laravel\Mcp\ResponseFactory;
@@ -53,17 +57,115 @@ abstract class WriteTool extends Tool
      * in it), or a new one with that name and no category. Asked of the matcher first rather than trusting
      * wasRecentlyCreated, which a brand the matcher made earlier in the same process still carries.
      *
+     * With a category, its own brands are tried first (so "Others" in Transport picks Transport's own
+     * catch-all rather than whichever "Others" happens to be oldest). A match found outside the category
+     * (no category given, or none of its own brands has that name) is refused when the name also belongs
+     * to brands in other categories: Hisabi can't tell which one was meant, and picking one would silently
+     * count the amount, and its budget, in the wrong place.
+     *
      * @return array{0: Brand, 1: bool} the brand, and whether it's new
      */
-    protected function brandNamed(string $name): array
+    protected function brandNamed(string $name, ?Category $category = null): array
     {
         $matcher = app(BrandMatcher::class);
 
-        if ($brand = $matcher->match($name)) {
+        if ($category && $brand = $this->categoryOwnBrand($category, $name)) {
             return [$brand, false];
         }
 
+        if ($brand = $matcher->match($name)) {
+            $this->refuseIfShared($brand);
+
+            return [$brand, false];
+        }
+
+        $this->refuseUnsafeNewName($name, $matcher);
+
         return [$matcher->matchOrCreate($name), true];
+    }
+
+    /**
+     * The category named in plain words, or null when none was given; refused with the closest names
+     * when it isn't clear, the way AskTool::category reads one.
+     */
+    protected function category(Request $request): ?Category
+    {
+        if (blank($name = $request->get('category'))) {
+            return null;
+        }
+
+        [$category, $closest] = app(LookupService::class)->findCategory((string) $name);
+
+        if ($category) {
+            return $category;
+        }
+
+        $message = "No category matches \"{$name}\".";
+
+        throw ValidationException::withMessages([
+            'category' => $closest === [] ? $message : "{$message} The closest: " . implode(', ', $closest) . '.',
+        ]);
+    }
+
+    // An exact, case-insensitive name or alias match among one category's own brands
+    private function categoryOwnBrand(Category $category, string $name): ?Brand
+    {
+        $needle = Str::lower(trim($name));
+
+        return Brand::query()->where('category_id', $category->id)->get()
+            ->first(fn (Brand $brand) => Str::lower($brand->name) === $needle
+                || collect($brand->aliases ?? [])->contains(fn ($alias) => Str::lower((string) $alias) === $needle));
+    }
+
+    // Refused when more than one category has a brand of this name ("Others" is in every category)
+    private function refuseIfShared(Brand $brand): void
+    {
+        $needle = Str::lower(trim($brand->name));
+
+        $categories = Category::query()->with('brands')->get()
+            ->filter(fn (Category $category) => $category->brands->contains(fn (Brand $candidate) => Str::lower(trim($candidate->name)) === $needle))
+            ->pluck('name')
+            ->sort()
+            ->values();
+
+        if ($categories->count() > 1) {
+            throw ValidationException::withMessages([
+                'brand' => "{$brand->name} is in " . $categories->join(', ', ' and ') . '; give the category.',
+            ]);
+        }
+    }
+
+    /**
+     * Guards a name nothing matched (so brandNamed is about to make it a new brand): short, wildcard-shaped,
+     * or close enough to an existing brand's name or alias all risk the new brand catching merchants it was
+     * never meant for once the SMS pipeline starts matching against it too, with no way to undo the SMS it
+     * then swallows. Existing brands keep matching whatever their length.
+     */
+    private function refuseUnsafeNewName(string $name, BrandMatcher $matcher): void
+    {
+        $trimmed = trim($name);
+
+        if (mb_strlen($trimmed) < 3) {
+            throw ValidationException::withMessages([
+                'brand' => "\"{$trimmed}\" is too short for a new brand; give the merchant's full name, or an existing brand.",
+            ]);
+        }
+
+        if (str_contains($trimmed, '*')) {
+            throw ValidationException::withMessages([
+                'brand' => 'A brand name can\'t contain "*"; give the merchant\'s full name, or an existing brand.',
+            ]);
+        }
+
+        $caught = $matcher->caughtBy($trimmed);
+
+        if ($caught->isNotEmpty()) {
+            $names = $caught->pluck('name')->take(5)->join(', ', ' or ');
+
+            throw ValidationException::withMessages([
+                'brand' => "Did you mean {$names}? \"{$trimmed}\" would also match other merchants later; give the merchant's full name, or an existing brand.",
+            ]);
+        }
     }
 
     // Said with every new brand: it has no category yet, like one a new SMS merchant makes

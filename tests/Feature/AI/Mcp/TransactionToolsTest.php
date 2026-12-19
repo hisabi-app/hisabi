@@ -81,7 +81,7 @@ class TransactionToolsTest extends TestCase
 
     public function test_a_brand_it_does_not_know_is_made_new_without_a_category(): void
     {
-        HisabiServer::tool(AddTransaction::class, ['amount' => 1234.5, 'brand' => 'Sunrise Florist'])
+        HisabiServer::tool(AddTransaction::class, ['amount' => 1234.5, 'brand' => 'Sunrise Florist', 'date' => '2026-12-03'])
             ->assertOk()
             ->assertStructuredContentPaths([
                 'transaction.brand' => 'Sunrise Florist',
@@ -98,11 +98,11 @@ class TransactionToolsTest extends TestCase
         $this->assertSame('Added 1,234.50 at Sunrise Florist', $this->lastChange()->description);
     }
 
-    public function test_the_day_is_today_by_default_and_never_in_the_future(): void
+    public function test_the_day_is_required_and_never_in_the_future(): void
     {
+        // Omitting it would land the transaction on the server's UTC day, not the owner's: refused instead
         HisabiServer::tool(AddTransaction::class, ['amount' => 10, 'brand' => 'Corner Shop'])
-            ->assertOk()
-            ->assertStructuredContentPath('transaction.date', '2026-12-20');
+            ->assertHasErrors(["Give the day it happened, YYYY-MM-DD, in the owner's local calendar."]);
 
         HisabiServer::tool(AddTransaction::class, ['amount' => 10, 'brand' => 'Corner Shop', 'date' => '2026-12-22'])
             ->assertHasErrors(['2026-12-22 is in the future.']);
@@ -114,7 +114,70 @@ class TransactionToolsTest extends TestCase
             ->assertOk()
             ->assertStructuredContentPath('transaction.date', '2026-12-21');
 
-        $this->assertSame(2, Transaction::count());
+        $this->assertSame(1, Transaction::count());
+    }
+
+    public function test_a_brand_name_shared_by_several_categories_picks_the_given_categorys_own(): void
+    {
+        $transport = Category::factory()->create(['name' => 'Transport', 'type' => Category::EXPENSES]);
+        Brand::factory()->create(['name' => 'Others', 'category_id' => $this->groceries->id]);
+        $transportOthers = Brand::factory()->create(['name' => 'Others', 'category_id' => $transport->id]);
+
+        HisabiServer::tool(AddTransaction::class, ['amount' => 30, 'brand' => 'Others', 'category' => 'Transport', 'date' => '2026-12-03'])
+            ->assertOk()
+            ->assertStructuredContentPaths(['transaction.brand' => 'Others', 'transaction.category' => 'Transport']);
+
+        $this->assertSame($transportOthers->id, (int) Transaction::sole()->brand_id);
+    }
+
+    public function test_a_brand_name_shared_by_several_categories_is_refused_without_a_category(): void
+    {
+        // Groceries' Others is older than Transport's: without a category the oldest would silently win
+        Brand::factory()->create(['name' => 'Others', 'category_id' => $this->groceries->id]);
+        $transport = Category::factory()->create(['name' => 'Transport', 'type' => Category::EXPENSES]);
+        Brand::factory()->create(['name' => 'Others', 'category_id' => $transport->id]);
+
+        HisabiServer::tool(AddTransaction::class, ['amount' => 30, 'brand' => 'Others', 'date' => '2026-12-03'])
+            ->assertHasErrors(['Others is in Groceries and Transport']);
+
+        $this->assertSame(0, Transaction::count());
+    }
+
+    public function test_a_new_brand_too_short_wildcard_shaped_or_close_to_an_existing_one_is_refused(): void
+    {
+        Brand::factory()->create(['name' => 'du Telecom']);
+        Brand::factory()->create(['name' => 'SPAR EXPRESS MARINA']);
+
+        // Too short to safely name a new brand at all, regardless of "du Telecom"
+        HisabiServer::tool(AddTransaction::class, ['amount' => 20, 'brand' => 'du', 'date' => '2026-12-03'])
+            ->assertHasErrors(['too short']);
+        HisabiServer::tool(AddTransaction::class, ['amount' => 20, 'brand' => 'Spa', 'date' => '2026-12-03'])
+            ->assertHasErrors(['SPAR EXPRESS MARINA']);
+        HisabiServer::tool(AddTransaction::class, ['amount' => 20, 'brand' => 'Corner * Shop', 'date' => '2026-12-03'])
+            ->assertHasErrors(['brand name']);
+
+        $this->assertSame(0, Transaction::count());
+        $this->assertSame(4, Brand::count());
+    }
+
+    public function test_a_safe_new_brand_name_is_still_made(): void
+    {
+        HisabiServer::tool(AddTransaction::class, ['amount' => 20, 'brand' => 'KFC', 'date' => '2026-12-03'])
+            ->assertOk()
+            ->assertStructuredContentPaths(['transaction.brand' => 'KFC', 'new_brand' => true]);
+
+        $this->assertSame(3, Brand::count());
+    }
+
+    public function test_an_existing_short_brand_still_matches(): void
+    {
+        $du = Brand::factory()->create(['name' => 'du']);
+
+        HisabiServer::tool(AddTransaction::class, ['amount' => 20, 'brand' => 'du', 'date' => '2026-12-03'])
+            ->assertOk()
+            ->assertStructuredContentPath('new_brand', false);
+
+        $this->assertSame($du->id, (int) Transaction::sole()->brand_id);
     }
 
     public function test_add_transaction_refuses_what_it_cannot_record(): void
@@ -127,9 +190,10 @@ class TransactionToolsTest extends TestCase
             [['amount' => 45], 'Give the brand'],
             [['amount' => 45, 'brand' => '   '], 'Give the brand'],
             [['amount' => 45, 'brand' => Str::repeat('A', 256)], 'The brand name is too long'],
+            [['amount' => 45, 'brand' => 'Corner Shop'], 'Give the day it happened'],
             [['amount' => 45, 'brand' => 'Corner Shop', 'date' => '2026/12/03'], 'Dates must be YYYY-MM-DD'],
             [['amount' => 45, 'brand' => 'Corner Shop', 'date' => '2026-02-30'], 'Dates must be YYYY-MM-DD'],
-            [['amount' => 45, 'brand' => 'Corner Shop', 'note' => Str::repeat('a', 1001)], 'The note is too long'],
+            [['amount' => 45, 'brand' => 'Corner Shop', 'date' => '2026-12-03', 'note' => Str::repeat('a', 1001)], 'The note is too long'],
         ] as [$arguments, $error]) {
             HisabiServer::tool(AddTransaction::class, $arguments)->assertHasErrors([$error]);
         }
@@ -143,7 +207,7 @@ class TransactionToolsTest extends TestCase
     {
         $before = $this->snapshot();
 
-        $group = $this->value(HisabiServer::tool(AddTransaction::class, ['amount' => 12.5, 'brand' => 'Sunrise Florist'])->assertOk(), 'change.group');
+        $group = $this->value(HisabiServer::tool(AddTransaction::class, ['amount' => 12.5, 'brand' => 'Sunrise Florist', 'date' => '2026-12-03'])->assertOk(), 'change.group');
 
         $this->assertSame(1, Transaction::count());
         $this->assertSame(3, Brand::count());
@@ -186,6 +250,56 @@ class TransactionToolsTest extends TestCase
             ->assertStructuredContentPaths(['transaction.brand' => 'Green Bakery', 'change.summary' => 'Moved 45.00 from Corner Shop to Green Bakery']);
 
         $this->assertSame($this->greenBakery->id, (int) $transaction->fresh()->brand_id);
+    }
+
+    public function test_moving_to_a_brand_name_shared_by_several_categories_picks_the_given_categorys_own(): void
+    {
+        $transport = Category::factory()->create(['name' => 'Transport', 'type' => Category::EXPENSES]);
+        Brand::factory()->create(['name' => 'Others', 'category_id' => $this->groceries->id]);
+        $transportOthers = Brand::factory()->create(['name' => 'Others', 'category_id' => $transport->id]);
+        $transaction = $this->transaction($this->cornerShop, 45);
+
+        HisabiServer::tool(UpdateTransaction::class, ['id' => $transaction->id, 'brand' => 'Others', 'category' => 'Transport'])
+            ->assertOk()
+            ->assertStructuredContentPaths(['transaction.brand' => 'Others', 'transaction.category' => 'Transport']);
+
+        $this->assertSame($transportOthers->id, (int) $transaction->fresh()->brand_id);
+    }
+
+    public function test_moving_to_a_brand_name_shared_by_several_categories_is_refused_without_a_category(): void
+    {
+        Brand::factory()->create(['name' => 'Others', 'category_id' => $this->groceries->id]);
+        $transport = Category::factory()->create(['name' => 'Transport', 'type' => Category::EXPENSES]);
+        Brand::factory()->create(['name' => 'Others', 'category_id' => $transport->id]);
+        $transaction = $this->transaction($this->cornerShop, 45);
+
+        HisabiServer::tool(UpdateTransaction::class, ['id' => $transaction->id, 'brand' => 'Others'])
+            ->assertHasErrors(['Others is in Groceries and Transport']);
+
+        $this->assertSame($this->cornerShop->id, (int) $transaction->fresh()->brand_id);
+    }
+
+    public function test_a_category_without_a_brand_is_refused(): void
+    {
+        $transaction = $this->transaction($this->cornerShop, 45);
+
+        HisabiServer::tool(UpdateTransaction::class, ['id' => $transaction->id, 'category' => 'Groceries'])
+            ->assertHasErrors(['Give the brand with the category.']);
+
+        $this->assertSame($this->cornerShop->id, (int) $transaction->fresh()->brand_id);
+        $this->assertNull($this->lastChange());
+    }
+
+    public function test_update_transaction_applies_the_same_new_brand_guard(): void
+    {
+        Brand::factory()->create(['name' => 'SPAR EXPRESS MARINA']);
+        $transaction = $this->transaction($this->cornerShop, 45);
+
+        HisabiServer::tool(UpdateTransaction::class, ['id' => $transaction->id, 'brand' => 'Spa'])
+            ->assertHasErrors(['SPAR EXPRESS MARINA']);
+
+        $this->assertSame($this->cornerShop->id, (int) $transaction->fresh()->brand_id);
+        $this->assertSame(3, Brand::count());
     }
 
     public function test_changing_and_clearing_the_note(): void
