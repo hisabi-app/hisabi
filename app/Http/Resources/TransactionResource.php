@@ -19,7 +19,18 @@ class TransactionResource extends JsonResource
             'amount' => $this->amount,
             'note' => $this->note,
             'created_at' => $this->created_at?->format('Y-m-d'),
-            'brand' => $this->whenLoaded('brand', function () {
+            // when() rather than whenLoaded(), which sends null for a loaded relation that's empty
+            'brand' => $this->when($this->relationLoaded('brand'), function () {
+                // A transaction whose brand was deleted keeps this shape, so screens (and the wall
+                // kiosk's JS until its 4am reload) that read brand.name and brand.category still work
+                if (! $this->brand) {
+                    return [
+                        'id' => null,
+                        'name' => 'No brand',
+                        'category' => null,
+                    ];
+                }
+
                 return [
                     'id' => $this->brand->id,
                     'name' => $this->brand->name,

@@ -25,7 +25,10 @@ class TransactionService
                             });
                     });
                 }),
-                AllowedFilter::exact('brand_id'),
+                // "none" lists the transactions whose brand was deleted
+                AllowedFilter::callback('brand_id', function ($query, $value) {
+                    $value === 'none' ? $query->whereNull('brand_id') : $query->whereIn('brand_id', (array) $value);
+                }),
                 AllowedFilter::callback('category_id', function ($query, $value) {
                     $query->whereHas('brand', function($builder) use($value) {
                         $builder->where('category_id', $value);

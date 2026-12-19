@@ -32,13 +32,6 @@ class Brand extends Model
         return BrandFactory::new();
     }
 
-    protected static function booted()
-    {
-        static::deleted(function ($brand) {
-            $brand->transactions()->delete();
-        });
-    }
-
     public function category()
     {
         return $this->belongsTo(Category::class);

@@ -70,6 +70,15 @@ class TransactionExportTest extends TestCase
         $this->assertSame(['2026-12-01', '12.00', 'NEW MERCHANT', '', '', ''], $rows[1]);
     }
 
+    public function test_a_transaction_without_a_brand_leaves_brand_category_and_type_empty(): void
+    {
+        Transaction::factory()->create(['brand_id' => null, 'amount' => 9, 'note' => null, 'created_at' => '2026-12-02']);
+
+        $rows = $this->rows($this->actingAs($this->user)->get('/api/v1/transactions/export')->streamedContent());
+
+        $this->assertSame(['2026-12-02', '9.00', '', '', '', ''], $rows[1]);
+    }
+
     public function test_text_that_looks_like_a_formula_stays_text(): void
     {
         $brand = Brand::factory()->create(['name' => '=HYPERLINK("x")']);

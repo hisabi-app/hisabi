@@ -29,13 +29,6 @@ class Category extends Model implements Searchable
         return CategoryFactory::new();
     }
 
-    protected static function booted(): void
-    {
-        static::deleted(function ($category) {
-            $category->brands->each->delete();
-        });
-    }
-
     public function brands(): HasMany
     {
         return $this->hasMany(Brand::class);
