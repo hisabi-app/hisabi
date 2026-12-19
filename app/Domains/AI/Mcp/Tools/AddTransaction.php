@@ -1,0 +1,105 @@
+<?php
+
+namespace App\Domains\AI\Mcp\Tools;
+
+use App\Domains\AI\Services\ChangeLog;
+use App\Domains\AI\Services\ChangeRecorder;
+use App\Domains\Transaction\Services\TransactionService;
+use Illuminate\Contracts\JsonSchema\JsonSchema;
+use Laravel\Mcp\Request;
+use Laravel\Mcp\ResponseFactory;
+use Laravel\Mcp\Server\Attributes\Description;
+use Laravel\Mcp\Server\Attributes\Name;
+use Laravel\Mcp\Server\Attributes\Title;
+use Laravel\Mcp\Server\Tools\Annotations\IsDestructive;
+
+#[Name('add_transaction')]
+#[Title('Add a transaction')]
+#[Description(
+    'Records money that moved, the way adding one by hand in Hisabi does: a positive amount, the brand (merchant) in plain words, '
+    . 'the day it happened in the owner\'s local calendar (YYYY-MM-DD, required: Hisabi has no other way to know which day was meant) '
+    . 'and an optional category and note. Whether it is spending or income comes from the brand\'s category. The brand is matched like '
+    . 'an SMS merchant (a brand whose name or alias appears in what you write); give category too when a name like "Others" exists in '
+    . 'more than one category, so Hisabi knows which one. When none matches, a new brand with that name is made, without a category, '
+    . 'unless the name is too short, wildcard-shaped, or close enough to an existing brand that it would go on to catch unrelated SMS '
+    . 'merchants later, which is refused instead. The change is logged and can be undone with undo_change.'
+)]
+#[IsDestructive(false)]
+class AddTransaction extends WriteTool
+{
+    // transactions.amount is decimal(15,3)
+    public const MAX_AMOUNT = 999999999999;
+
+    public function __construct(ChangeLog $changes, private readonly TransactionService $transactions)
+    {
+        parent::__construct($changes);
+    }
+
+    public function schema(JsonSchema $schema): array
+    {
+        return [
+            'amount' => $schema->number()->description('How much, a positive number in the owner\'s currency, like 45.5.')->required(),
+            'brand' => $schema->string()->description('The brand (merchant) in plain words, like "Corner Shop".')->required(),
+            'date' => $schema->string()
+                ->description('The day it happened, YYYY-MM-DD, in the owner\'s local calendar. Not in the future. Required: Hisabi records a day, never a moment, and has no other way to know which one was meant.')
+                ->required(),
+            'category' => $schema->string()->description('A category name, to pick the right brand when its name (like "Others") exists in more than one category.'),
+            'note' => $schema->string()->description('A note, if any.'),
+        ];
+    }
+
+    public function handle(Request $request): ResponseFactory
+    {
+        $request->validate([
+            'amount' => ['required', 'numeric', 'gt:0', 'max:' . self::MAX_AMOUNT],
+            'brand' => ['required', 'string', 'max:255'],
+            'date' => ['required', 'string', 'date_format:Y-m-d'],
+            'category' => ['nullable', 'string', 'max:255'],
+            'note' => ['nullable', 'string', 'max:1000'],
+        ], [
+            'amount.required' => 'Give the amount, a positive number like 45.5.',
+            'amount.numeric' => 'The amount is a positive number, like 45.5.',
+            'amount.gt' => 'The amount is a positive number, like 45.5: spending or income comes from the brand\'s category.',
+            'amount.max' => 'The amount is too large.',
+            'brand.required' => 'Give the brand (merchant) in plain words, like "Corner Shop".',
+            'brand.max' => 'The brand name is too long; 255 characters at most.',
+            'date.required' => 'Give the day it happened, YYYY-MM-DD, in the owner\'s local calendar.',
+            'date.date_format' => 'Dates must be YYYY-MM-DD, like 2026-01-31.',
+            'category.max' => 'The category name is too long; 255 characters at most.',
+            'note.max' => 'The note is too long; 1000 characters at most.',
+        ]);
+
+        $amount = (float) $request->get('amount');
+        $name = trim($request->string('brand')->value());
+        // Validated above as required and YYYY-MM-DD; day() also refuses one in the future
+        $date = $this->day($request);
+        $category = $this->category($request);
+        $note = $request->string('note')->trim()->value() ?: null;
+
+        $result = $this->changes->run(fn (array $result) => $result['summary'], $this->app($request), function (ChangeRecorder $change) use ($amount, $name, $date, $category, $note) {
+            [$brand, $isNew] = $this->brandNamed($name, $category);
+
+            if ($isNew) {
+                $change->created($brand);
+            }
+
+            $transaction = $this->transactions->create(amount: $amount, brandId: $brand->id, createdAt: $date, note: $note);
+            $change->created($transaction);
+            $transaction->setRelation('brand', $brand->loadMissing('category'));
+
+            return [
+                'transaction' => $transaction,
+                'new_brand' => $isNew,
+                'summary' => 'Added ' . $this->money($transaction->amount) . ' ' . $this->at($brand),
+                'group' => $change->group(),
+            ];
+        });
+
+        return $this->answer(array_filter([
+            'transaction' => $this->row($result['transaction']),
+            'new_brand' => $result['new_brand'],
+            'new_brand_note' => $result['new_brand'] ? $this->newBrandNote($result['transaction']->brand) : null,
+            'change' => $this->change($result['group'], $result['summary']),
+        ], fn ($value) => $value !== null));
+    }
+}

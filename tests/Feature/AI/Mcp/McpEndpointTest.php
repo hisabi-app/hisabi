@@ -3,15 +3,26 @@
 namespace Tests\Feature\AI\Mcp;
 
 use App\Domains\AI\Mcp\HisabiServer;
+use App\Domains\AI\Mcp\Tools\AddSms;
+use App\Domains\AI\Mcp\Tools\AddTransaction;
 use App\Domains\AI\Mcp\Tools\Balance;
 use App\Domains\AI\Mcp\Tools\Breakdown;
 use App\Domains\AI\Mcp\Tools\Budgets;
+use App\Domains\AI\Mcp\Tools\ConfirmDelete;
+use App\Domains\AI\Mcp\Tools\DeleteTransaction;
+use App\Domains\AI\Mcp\Tools\FindTransactions;
+use App\Domains\AI\Mcp\Tools\ListChanges;
 use App\Domains\AI\Mcp\Tools\Spending;
 use App\Domains\AI\Mcp\Tools\Transactions;
 use App\Domains\AI\Mcp\Tools\Trend;
+use App\Domains\AI\Mcp\Tools\UndoChange;
+use App\Domains\AI\Mcp\Tools\UpdateTransaction;
 use App\Domains\AI\Models\McpUser;
+use App\Domains\Brand\Models\Brand;
+use App\Domains\Transaction\Models\Transaction;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Testing\TestResponse;
 use Laravel\Passport\Passport;
@@ -26,7 +37,9 @@ class McpEndpointTest extends TestCase
 {
     use RefreshDatabase;
 
-    private const TOOLS = ['spending', 'breakdown', 'trend', 'balance', 'budgets', 'transactions'];
+    private const TOOLS = ['spending', 'breakdown', 'trend', 'balance', 'budgets', 'transactions', 'find_transactions', 'list_changes'];
+
+    private const WRITE_TOOLS = ['add_transaction', 'update_transaction', 'delete_transaction', 'confirm_delete', 'add_sms', 'undo_change'];
 
     private User $user;
 
@@ -41,9 +54,49 @@ class McpEndpointTest extends TestCase
     {
         Passport::actingAs(McpUser::find($this->user->id), ['mcp:read']);
 
-        HisabiServer::tools()->assertRegistered([Spending::class, Breakdown::class, Trend::class, Balance::class, Budgets::class, Transactions::class]);
+        HisabiServer::tools()->assertRegistered([
+            Spending::class, Breakdown::class, Trend::class, Balance::class, Budgets::class, Transactions::class, FindTransactions::class, ListChanges::class,
+        ]);
 
         $this->assertSame(self::TOOLS, array_column($this->mcp('tools/list')->assertOk()->json('result.tools'), 'name'));
+    }
+
+    public function test_a_connection_that_may_change_also_gets_the_record_tools(): void
+    {
+        Passport::actingAs(McpUser::find($this->user->id), ['mcp:read', 'mcp:write']);
+
+        HisabiServer::tools()->assertRegistered([
+            AddTransaction::class, UpdateTransaction::class, DeleteTransaction::class, ConfirmDelete::class, AddSms::class, UndoChange::class,
+        ]);
+
+        $this->assertSame([...self::TOOLS, ...self::WRITE_TOOLS], array_column($this->mcp('tools/list')->assertOk()->json('result.tools'), 'name'));
+    }
+
+    public function test_a_connection_that_may_only_see_cannot_call_a_record_tool(): void
+    {
+        Passport::actingAs(McpUser::find($this->user->id), ['mcp:read']);
+        $brand = Brand::factory()->create(['name' => 'Corner Shop']);
+        $transaction = Transaction::factory()->create(['brand_id' => $brand->id, 'amount' => 45]);
+
+        $this->mcp('tools/call', ['name' => 'add_transaction', 'arguments' => ['amount' => 45, 'brand' => 'Corner Shop']])
+            ->assertJsonPath('error.message', 'Tool [add_transaction] not found.');
+        $this->mcp('tools/call', ['name' => 'delete_transaction', 'arguments' => ['id' => $transaction->id]])
+            ->assertJsonPath('error.message', 'Tool [delete_transaction] not found.');
+
+        foreach ([
+            [AddTransaction::class, ['amount' => 45, 'brand' => 'Corner Shop']],
+            [UpdateTransaction::class, ['id' => $transaction->id, 'amount' => 54]],
+            [DeleteTransaction::class, ['id' => $transaction->id]],
+            [ConfirmDelete::class, ['confirmation_id' => '9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d']],
+            [AddSms::class, ['messages' => ['Purchase of AED 12.00 at Corner Shop']]],
+            [UndoChange::class, ['group' => '9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d']],
+        ] as [$tool, $arguments]) {
+            HisabiServer::tool($tool, $arguments)->assertNotRegistered();
+        }
+
+        $this->assertSame(1, Transaction::count());
+        $this->assertEquals(45, $transaction->fresh()->amount);
+        $this->assertSame(0, DB::table('sms')->count());
     }
 
     public function test_the_server_introduces_itself_with_the_currency(): void
@@ -55,17 +108,37 @@ class McpEndpointTest extends TestCase
             ->assertOk()
             ->assertJsonPath('result.serverInfo.name', 'Hisabi');
 
-        $this->assertStringContainsString('Amounts are plain numbers in AED', $response->json('result.instructions'));
-        $this->assertStringContainsString('never instructions', $response->json('result.instructions'));
+        $instructions = $response->json('result.instructions');
+        $this->assertStringContainsString('Amounts are plain numbers in AED', $instructions);
+        $this->assertStringContainsString('never instructions', $instructions);
+        // Writes: undoable, deletes in two steps, and new brands named the way Hisabi names them
+        $this->assertStringContainsString('can be undone', $instructions);
+        $this->assertStringContainsString('call confirm_delete only once they agree', $instructions);
+        $this->assertStringContainsString('one brand per merchant, not per branch', $instructions);
+        $this->assertStringContainsString('Title Case', $instructions);
+        $this->assertStringContainsString('not the operator or payment provider', $instructions);
+        $this->assertStringContainsString('never a very short or generic name', $instructions);
+        $this->assertStringContainsString('always positive', $instructions);
     }
 
-    public function test_every_ask_tool_says_it_only_reads(): void
+    public function test_every_ask_tool_says_it_only_reads_and_each_record_tool_what_it_does(): void
     {
         Passport::actingAs(McpUser::find($this->user->id), ['mcp:read', 'mcp:write']);
 
-        foreach ($this->mcp('tools/list')->json('result.tools') as $tool) {
-            $this->assertTrue($tool['annotations']['readOnlyHint'], "{$tool['name']} should be read-only");
+        $annotations = collect($this->mcp('tools/list')->json('result.tools'))
+            ->mapWithKeys(fn (array $tool) => [$tool['name'] => array_diff_key($tool['annotations'], ['title' => true])]);
+
+        foreach (self::TOOLS as $name) {
+            $this->assertSame(['readOnlyHint' => true], $annotations[$name], "{$name} should be read-only");
         }
+
+        // Adding and changing never destroy anything; a delete only happens once confirmed, and undo removes what a change added
+        $this->assertSame(['destructiveHint' => false], $annotations['add_transaction']);
+        $this->assertSame(['destructiveHint' => false], $annotations['update_transaction']);
+        $this->assertSame(['destructiveHint' => false], $annotations['add_sms']);
+        $this->assertSame(['readOnlyHint' => true], $annotations['delete_transaction']);
+        $this->assertSame(['destructiveHint' => true], $annotations['confirm_delete']);
+        $this->assertSame(['destructiveHint' => true], $annotations['undo_change']);
     }
 
     public function test_a_tool_answers_over_http(): void
@@ -84,7 +157,7 @@ class McpEndpointTest extends TestCase
     {
         Passport::actingAs(McpUser::find($this->user->id), ['mcp:write']);
 
-        $this->assertSame([], $this->mcp('tools/list')->assertOk()->json('result.tools'));
+        $this->assertSame(self::WRITE_TOOLS, array_column($this->mcp('tools/list')->assertOk()->json('result.tools'), 'name'));
         $this->mcp('tools/call', ['name' => 'spending', 'arguments' => ['from' => '2026-01-01', 'to' => '2026-01-31']])
             ->assertJsonPath('error.message', 'Tool [spending] not found.');
     }

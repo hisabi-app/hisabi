@@ -43,8 +43,10 @@ class ChangeLog
     /**
      * Runs one change in a transaction and records it as $summary, made by $app.
      * $write gets a ChangeRecorder to record each row it creates, updates or deletes.
+     * $summary may be a closure, given what $write returned, when it depends on what was written
+     * ("Added 2 SMS, 1 transaction").
      */
-    public function run(string $summary, string $app, Closure $write): mixed
+    public function run(string|Closure $summary, string $app, Closure $write): mixed
     {
         return DB::transaction(function () use ($summary, $app, $write) {
             $group = (string) Str::uuid();
@@ -55,7 +57,7 @@ class ChangeLog
                 activity(self::LOG)
                     ->event('change')
                     ->withProperties(['group' => $group, 'app' => $app])
-                    ->log($summary);
+                    ->log($summary instanceof Closure ? $summary($result) : $summary);
             }
 
             return $result;

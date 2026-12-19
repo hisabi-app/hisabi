@@ -2,6 +2,8 @@
 
 namespace Tests\Feature\AI\Mcp;
 
+use App\Domains\AI\Services\ChangeLog;
+use App\Domains\Brand\Models\Brand;
 use App\Http\Controllers\OAuth\ApproveAuthorizationController;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -87,7 +89,7 @@ class ApprovalTest extends TestCase
         // The token works on /mcp, and nowhere Sanctum guards
         $this->postJson('/mcp', ['jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/list'], ['Accept' => 'application/json, text/event-stream', 'Authorization' => "Bearer {$token}"])
             ->assertOk()
-            ->assertJsonCount(6, 'result.tools');
+            ->assertJsonPath('result.tools.*.name', ['spending', 'breakdown', 'trend', 'balance', 'budgets', 'transactions', 'find_transactions', 'list_changes']);
         $this->postJson('/api/v1/sms/sync', ['messages' => []], ['Authorization' => "Bearer {$token}"])->assertUnauthorized();
     }
 
@@ -112,6 +114,26 @@ class ApprovalTest extends TestCase
         $this->connect('mcp:read mcp:write', ['mcp:read', 'mcp:write']);
 
         $this->assertSame(['mcp:read', 'mcp:write'], Token::sole()->scopes);
+    }
+
+    public function test_a_change_made_with_the_token_is_logged_under_the_apps_name(): void
+    {
+        $token = $this->connect('mcp:read mcp:write', ['mcp:read', 'mcp:write'])['access_token'];
+        Brand::factory()->create(['name' => 'Corner Shop']);
+
+        $this->postJson('/mcp', [
+            'jsonrpc' => '2.0',
+            'id' => 1,
+            'method' => 'tools/call',
+            'params' => ['name' => 'add_transaction', 'arguments' => ['amount' => 45, 'brand' => 'Corner Shop', 'date' => '2020-01-01']],
+        ], ['Accept' => 'application/json, text/event-stream', 'Authorization' => "Bearer {$token}"])
+            ->assertOk()
+            ->assertJsonPath('result.isError', false)
+            ->assertJsonPath('result.structuredContent.change.summary', 'Added 45.00 at Corner Shop');
+
+        $change = app(ChangeLog::class)->latest(1)->sole();
+        $this->assertSame('Added 45.00 at Corner Shop', $change->description);
+        $this->assertSame('Corner Shop Assistant', $change->getProperty('app'));
     }
 
     public function test_an_app_asking_only_for_mcp_use_is_offered_both(): void
