@@ -13,7 +13,9 @@ interface ConfirmsDelete
     /**
      * Deletes row $id, if it's still what $what says (what the person agreed to), recording on $change every
      * row that goes. Refuses with a ValidationException under confirmation_id when it's gone or has changed.
-     * Runs inside ChangeLog::run(), so a refusal leaves nothing behind.
+     * Runs inside ChangeLog::run(), so a refusal leaves nothing behind. ConfirmDelete also passes what the tool
+     * held with the delete (PendingDeletes::hold()'s $with) as a fourth argument, which a tool that needs it
+     * (merge_brands, for the brands it folds in) declares as an optional `array $with = []`.
      *
      * @return array{deleted: string, summary: string}
      */

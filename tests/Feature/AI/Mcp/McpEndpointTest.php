@@ -8,18 +8,26 @@ use App\Domains\AI\Mcp\Tools\AddTransaction;
 use App\Domains\AI\Mcp\Tools\Balance;
 use App\Domains\AI\Mcp\Tools\Breakdown;
 use App\Domains\AI\Mcp\Tools\Budgets;
+use App\Domains\AI\Mcp\Tools\CategorizeBrands;
 use App\Domains\AI\Mcp\Tools\ConfirmDelete;
 use App\Domains\AI\Mcp\Tools\CreateBudget;
+use App\Domains\AI\Mcp\Tools\CreateCategory;
+use App\Domains\AI\Mcp\Tools\DeleteBrand;
 use App\Domains\AI\Mcp\Tools\DeleteBudget;
+use App\Domains\AI\Mcp\Tools\DeleteCategory;
 use App\Domains\AI\Mcp\Tools\DeleteTransaction;
 use App\Domains\AI\Mcp\Tools\FindTransactions;
+use App\Domains\AI\Mcp\Tools\ListBrands;
 use App\Domains\AI\Mcp\Tools\ListCategories;
 use App\Domains\AI\Mcp\Tools\ListChanges;
+use App\Domains\AI\Mcp\Tools\MergeBrands;
 use App\Domains\AI\Mcp\Tools\Spending;
 use App\Domains\AI\Mcp\Tools\Transactions;
 use App\Domains\AI\Mcp\Tools\Trend;
 use App\Domains\AI\Mcp\Tools\UndoChange;
+use App\Domains\AI\Mcp\Tools\UpdateBrand;
 use App\Domains\AI\Mcp\Tools\UpdateBudget;
+use App\Domains\AI\Mcp\Tools\UpdateCategory;
 use App\Domains\AI\Mcp\Tools\UpdateTransaction;
 use App\Domains\AI\Models\McpUser;
 use App\Domains\Brand\Models\Brand;
@@ -43,11 +51,13 @@ class McpEndpointTest extends TestCase
 {
     use RefreshDatabase;
 
-    private const TOOLS = ['spending', 'breakdown', 'trend', 'balance', 'budgets', 'transactions', 'find_transactions', 'list_categories', 'list_changes'];
+    private const TOOLS = ['spending', 'breakdown', 'trend', 'balance', 'budgets', 'transactions', 'find_transactions', 'list_brands', 'list_categories', 'list_changes'];
 
     private const WRITE_TOOLS = [
         'add_transaction', 'update_transaction', 'delete_transaction', 'confirm_delete', 'add_sms',
-        'create_budget', 'update_budget', 'delete_budget', 'undo_change',
+        'create_budget', 'update_budget', 'delete_budget',
+        'categorize_brands', 'update_brand', 'merge_brands', 'delete_brand', 'create_category', 'update_category', 'delete_category',
+        'undo_change',
     ];
 
     private User $user;
@@ -65,7 +75,7 @@ class McpEndpointTest extends TestCase
 
         HisabiServer::tools()->assertRegistered([
             Spending::class, Breakdown::class, Trend::class, Balance::class, Budgets::class, Transactions::class, FindTransactions::class,
-            ListCategories::class, ListChanges::class,
+            ListBrands::class, ListCategories::class, ListChanges::class,
         ]);
 
         $this->assertSame(self::TOOLS, array_column($this->mcp('tools/list')->assertOk()->json('result.tools'), 'name'));
@@ -78,6 +88,8 @@ class McpEndpointTest extends TestCase
         HisabiServer::tools()->assertRegistered([
             AddTransaction::class, UpdateTransaction::class, DeleteTransaction::class, ConfirmDelete::class, AddSms::class,
             CreateBudget::class, UpdateBudget::class, DeleteBudget::class, UndoChange::class,
+            CategorizeBrands::class, UpdateBrand::class, MergeBrands::class, DeleteBrand::class,
+            CreateCategory::class, UpdateCategory::class, DeleteCategory::class,
         ]);
 
         $this->assertSame([...self::TOOLS, ...self::WRITE_TOOLS], array_column($this->mcp('tools/list')->assertOk()->json('result.tools'), 'name'));
@@ -109,6 +121,13 @@ class McpEndpointTest extends TestCase
             [UpdateBudget::class, ['id' => $budget->id, 'amount' => 600]],
             [DeleteBudget::class, ['id' => $budget->id]],
             [UndoChange::class, ['group' => '9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d']],
+            [CategorizeBrands::class, ['category' => 'Groceries', 'ids' => [$brand->id]]],
+            [UpdateBrand::class, ['id' => $brand->id, 'name' => 'Corner Shop Deira']],
+            [MergeBrands::class, ['keep_id' => $brand->id, 'ids' => [$brand->id]]],
+            [DeleteBrand::class, ['id' => $brand->id]],
+            [CreateCategory::class, ['name' => 'Pets', 'type' => 'expenses']],
+            [UpdateCategory::class, ['id' => $groceries->id, 'name' => 'Food']],
+            [DeleteCategory::class, ['id' => $groceries->id]],
         ] as [$tool, $arguments]) {
             HisabiServer::tool($tool, $arguments)->assertNotRegistered();
         }
@@ -140,6 +159,9 @@ class McpEndpointTest extends TestCase
         $this->assertStringContainsString('Title Case', $instructions);
         $this->assertStringContainsString('not the operator or payment provider', $instructions);
         $this->assertStringContainsString('never a very short or generic name', $instructions);
+        // Tidying: the same rules, merges in two steps too, and never the catch-all brands
+        $this->assertStringContainsString('Deletes and merges take two steps', $instructions);
+        $this->assertStringContainsString('never merge or delete a category\'s "Others" brand', $instructions);
         $this->assertStringContainsString('always positive', $instructions);
     }
 
@@ -162,6 +184,14 @@ class McpEndpointTest extends TestCase
         $this->assertSame(['destructiveHint' => false], $annotations['update_budget']);
         $this->assertSame(['readOnlyHint' => true], $annotations['delete_transaction']);
         $this->assertSame(['readOnlyHint' => true], $annotations['delete_budget']);
+        $this->assertSame(['destructiveHint' => false], $annotations['categorize_brands']);
+        $this->assertSame(['destructiveHint' => false], $annotations['update_brand']);
+        $this->assertSame(['destructiveHint' => false], $annotations['create_category']);
+        $this->assertSame(['destructiveHint' => false], $annotations['update_category']);
+        // Merges and deletes only happen once confirmed
+        $this->assertSame(['readOnlyHint' => true], $annotations['merge_brands']);
+        $this->assertSame(['readOnlyHint' => true], $annotations['delete_brand']);
+        $this->assertSame(['readOnlyHint' => true], $annotations['delete_category']);
         $this->assertSame(['destructiveHint' => true], $annotations['confirm_delete']);
         $this->assertSame(['destructiveHint' => true], $annotations['undo_change']);
     }
