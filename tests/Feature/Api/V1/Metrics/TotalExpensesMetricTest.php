@@ -38,18 +38,33 @@ class TotalExpensesMetricTest extends MetricsTestCase
         $this->assertEquals(500, $response->json('data.value'));
     }
 
-    public function test_range_ends_at_the_start_of_the_to_day(): void
+    public function test_the_to_day_counts_in_full(): void
     {
         $this->actingAs($this->user);
 
         Transaction::factory()->create(['brand_id' => $this->expensesBrand->id, 'amount' => 100, 'created_at' => '2026-11-01 09:00:00']);
-        // The older charts compare `to` as a bare date, so the `to` day after midnight isn't counted (unlike the Insights page)
-        Transaction::factory()->create(['brand_id' => $this->expensesBrand->id, 'amount' => 7, 'created_at' => '2026-11-30 12:00:00']);
+        Transaction::factory()->create(['brand_id' => $this->expensesBrand->id, 'amount' => 7, 'created_at' => '2026-11-30 18:00:00']);
+        Transaction::factory()->create(['brand_id' => $this->expensesBrand->id, 'amount' => 50, 'created_at' => '2026-12-01 00:00:00']);
 
         $response = $this->getJson('/api/v1/metrics/total-expenses?from=2026-11-01&to=2026-11-30');
 
         $response->assertOk();
-        $this->assertEquals(100, $response->json('data.value'));
+        $this->assertEquals(107, $response->json('data.value'));
+    }
+
+    public function test_previous_is_the_same_number_of_whole_days_before(): void
+    {
+        $this->actingAs($this->user);
+
+        // 1–30 Nov is compared with 2–31 Oct, the 31st counted in full
+        Transaction::factory()->create(['brand_id' => $this->expensesBrand->id, 'amount' => 20, 'created_at' => '2026-10-01 12:00:00']);
+        Transaction::factory()->create(['brand_id' => $this->expensesBrand->id, 'amount' => 30, 'created_at' => '2026-10-02 00:00:00']);
+        Transaction::factory()->create(['brand_id' => $this->expensesBrand->id, 'amount' => 4, 'created_at' => '2026-10-31 21:00:00']);
+
+        $response = $this->getJson('/api/v1/metrics/total-expenses?from=2026-11-01&to=2026-11-30');
+
+        $response->assertOk();
+        $this->assertEquals(34, $response->json('data.previous'));
     }
 
     public function test_returns_zero_when_no_data(): void

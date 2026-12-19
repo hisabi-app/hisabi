@@ -26,7 +26,7 @@ class TransactionsByBrandMetric extends Metric
             ->orderBy('value', 'DESC');
 
         if ($this->hasDateRange()) {
-            $query->whereBetween('transactions.created_at', [$this->getStartDate(), $this->getEndDate()]);
+            $query->whereBetween('transactions.created_at', $this->getDayRange());
         }
 
         return $query->get()->toArray();

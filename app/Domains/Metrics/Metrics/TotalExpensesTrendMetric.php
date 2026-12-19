@@ -12,7 +12,7 @@ class TotalExpensesTrendMetric extends Metric
     {
         $transactions = $this->ledger()->ofType(Category::EXPENSES);
 
-        if ($range = $this->getRawRange()) {
+        if ($range = $this->getDayRange()) {
             $transactions->whereBetween('transactions.created_at', $range);
         }
 

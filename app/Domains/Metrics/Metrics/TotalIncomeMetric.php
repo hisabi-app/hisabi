@@ -12,8 +12,8 @@ class TotalIncomeMetric extends Metric
         $previousRange = $this->getPreviousRange();
 
         return [
-            'value' => $this->ledger()->total(Category::INCOME, $this->getRawRange()),
-            'previous' => $previousRange ? $this->ledger()->total(Category::INCOME, [$previousRange['start'], $previousRange['end']]) : 0
+            'value' => $this->ledger()->total(Category::INCOME, $this->getDayRange()),
+            'previous' => $previousRange ? $this->ledger()->total(Category::INCOME, $previousRange) : 0
         ];
     }
 }

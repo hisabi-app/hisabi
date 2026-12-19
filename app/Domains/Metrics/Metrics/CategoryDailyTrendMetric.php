@@ -23,7 +23,7 @@ class CategoryDailyTrendMetric extends Metric
         }
 
         $totals = $this->ledger()->totalsByPeriod(
-            $this->ledger()->inCategories([$this->categoryId])->whereBetween('transactions.created_at', $this->getRawRange()),
+            $this->ledger()->inCategories([$this->categoryId])->whereBetween('transactions.created_at', $this->getDayRange()),
             Ledger::DAY
         );
 

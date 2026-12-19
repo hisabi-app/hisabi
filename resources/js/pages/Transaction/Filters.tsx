@@ -6,6 +6,7 @@ import { FunnelIcon } from '@phosphor-icons/react';
 import { DatePickerWithRange } from '@/components/ui/date-picker-with-range';
 import { DateRange } from 'react-day-picker';
 import Combobox from '@/components/Global/Combobox';
+import { toLocalDate } from '@/Utils/dates';
 
 interface FilterProps {
     brands: any[];
@@ -41,8 +42,8 @@ export default function TransactionFilters({ brands, categories, onApply, active
         if (dateRange?.from && dateRange?.to) {
             const updatedFilters = {
                 ...activeFilters,
-                dateFrom: dateRange.from.toISOString().split('T')[0],
-                dateTo: dateRange.to.toISOString().split('T')[0],
+                dateFrom: toLocalDate(dateRange.from) ?? '',
+                dateTo: toLocalDate(dateRange.to) ?? '',
             };
             onApply(updatedFilters);
         } else if (!dateRange) {

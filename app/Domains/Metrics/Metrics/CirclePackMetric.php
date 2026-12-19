@@ -22,7 +22,7 @@ class CirclePackMetric extends Metric
 
         $transactions = Transaction::query();
 
-        if ($range = $this->getRawRange()) {
+        if ($range = $this->getDayRange()) {
             $transactions->whereBetween('transactions.created_at', $range);
         }
 

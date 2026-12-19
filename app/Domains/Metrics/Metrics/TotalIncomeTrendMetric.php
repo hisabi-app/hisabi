@@ -12,7 +12,7 @@ class TotalIncomeTrendMetric extends Metric
     {
         $transactions = $this->ledger()->ofType(Category::INCOME);
 
-        if ($range = $this->getRawRange()) {
+        if ($range = $this->getDayRange()) {
             $transactions->whereBetween('transactions.created_at', $range);
         }
 

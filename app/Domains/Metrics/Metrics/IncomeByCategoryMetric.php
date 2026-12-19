@@ -9,7 +9,7 @@ class IncomeByCategoryMetric extends Metric
 {
     public function calculate(): array
     {
-        return $this->ledger()->byCategory(Category::INCOME, $this->getRawRange())
+        return $this->ledger()->byCategory(Category::INCOME, $this->getDayRange())
             ->map(fn (array $category) => ['label' => $category['name'], 'value' => $category['total']])
             ->all();
     }

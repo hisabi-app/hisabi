@@ -1,8 +1,4 @@
-const formatDate = (date) => {
-    if (!date) return null;
-    const d = new Date(date);
-    return d.toISOString().split('T')[0];
-};
+import { toLocalDate as formatDate } from '../Utils/dates';
 
 const getMetric = async (endpoint, params = {}) => {
     const filteredParams = Object.fromEntries(

@@ -13,7 +13,7 @@ class BrandStatsMetric extends Metric
     {
         $query = Transaction::query();
         if ($this->hasDateRange()) {
-            $query->whereBetween('transactions.created_at', [$this->getStartDate(), $this->getEndDate()]);
+            $query->whereBetween('transactions.created_at', $this->getDayRange());
         }
 
         $mostUsedBrand = (clone $query)
@@ -46,7 +46,7 @@ class BrandStatsMetric extends Metric
     {
         $transactions = $this->ledger()->ofType($type);
 
-        if ($range = $this->getRawRange()) {
+        if ($range = $this->getDayRange()) {
             $transactions->whereBetween('transactions.created_at', $range);
         }
 

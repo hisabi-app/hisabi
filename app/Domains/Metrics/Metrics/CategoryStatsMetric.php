@@ -16,7 +16,7 @@ class CategoryStatsMetric extends Metric
             ->join('categories', 'brands.category_id', '=', 'categories.id');
 
         if ($this->hasDateRange()) {
-            $query->whereBetween('transactions.created_at', [$this->getStartDate(), $this->getEndDate()]);
+            $query->whereBetween('transactions.created_at', $this->getDayRange());
         }
 
         $mostUsedCategory = (clone $query)
@@ -25,8 +25,8 @@ class CategoryStatsMetric extends Metric
             ->orderBy('transaction_count', 'DESC')
             ->first();
 
-        $highestSpendingCategory = $this->ledger()->byCategory(Category::EXPENSES, $this->getRawRange())->first();
-        $highestIncomeCategory = $this->ledger()->byCategory(Category::INCOME, $this->getRawRange())->first();
+        $highestSpendingCategory = $this->ledger()->byCategory(Category::EXPENSES, $this->getDayRange())->first();
+        $highestIncomeCategory = $this->ledger()->byCategory(Category::INCOME, $this->getDayRange())->first();
 
         return [
             'mostUsedCategory' => $mostUsedCategory ? [
