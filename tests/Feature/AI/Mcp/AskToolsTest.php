@@ -279,6 +279,35 @@ class AskToolsTest extends TestCase
             ->assertHasErrors(['limit']);
     }
 
+    public function test_a_catch_all_brand_is_matched_within_the_category_asked_for(): void
+    {
+        Carbon::setTestNow('2026-12-20 18:00:00');
+
+        $transport = Category::factory()->create(['name' => 'Transport', 'type' => Category::EXPENSES]);
+        // Groceries' "Others" is older, so a plain brand-matcher tie would pick it over Transport's
+        $groceriesOthers = Brand::factory()->create(['name' => 'Others', 'category_id' => $this->groceries->id]);
+        $transportOthers = Brand::factory()->create(['name' => 'Others', 'category_id' => $transport->id]);
+        $this->add($groceriesOthers, 80, '2026-12-05 10:00:00');
+        $this->add($transportOthers, 240, '2026-12-10 10:00:00');
+
+        HisabiServer::tool(Spending::class, ['from' => '2026-12-01', 'to' => '2026-12-20', 'category' => 'Transport', 'brand' => 'Others'])
+            ->assertOk()
+            ->assertStructuredContentPaths(['category' => 'Transport', 'brand' => 'Others', 'type' => 'expenses', 'total' => 240]);
+
+        HisabiServer::tool(Transactions::class, ['from' => '2026-12-01', 'to' => '2026-12-20', 'category' => 'Transport', 'brand' => 'Others'])
+            ->assertOk()
+            ->assertStructuredContentPaths(['category' => 'Transport', 'brand' => 'Others', 'count' => 1, 'total' => 240]);
+
+        HisabiServer::tool(Balance::class, ['category' => 'Transport', 'brand' => 'Others'])
+            ->assertOk()
+            ->assertStructuredContentPaths(['category' => 'Transport', 'brand' => 'Others', 'balance' => 240]);
+
+        // Without a category, the brand matcher's tie-break still picks the oldest "Others" (Groceries'), labelled with its own category
+        HisabiServer::tool(Spending::class, ['from' => '2026-12-01', 'to' => '2026-12-20', 'brand' => 'Others'])
+            ->assertOk()
+            ->assertStructuredContentPaths(['category' => 'Groceries', 'brand' => 'Others', 'type' => 'expenses', 'total' => 80]);
+    }
+
     private function add(?Brand $brand, float $amount, string $date, ?string $note = null): void
     {
         Transaction::factory()->create(['brand_id' => $brand?->id, 'amount' => $amount, 'created_at' => $date, 'note' => $note]);

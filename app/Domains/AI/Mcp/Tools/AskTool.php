@@ -106,7 +106,8 @@ abstract class AskTool extends Tool
             return null;
         }
 
-        [$brand, $closest] = $this->lookup->findBrand((string) $name);
+        // Resolve the category too, so "Others" in Transport doesn't pick Groceries' older one
+        [$brand, $closest] = $this->lookup->findBrand((string) $name, $this->category($request));
 
         return $brand ?? $this->notFound('brand', $name, $closest);
     }
@@ -119,7 +120,8 @@ abstract class AskTool extends Tool
      */
     protected function subject(?string $type, ?Category $category, ?Brand $brand): array
     {
-        $own = $brand ? $brand->category : $category;
+        // The category asked for wins when both are given, since the total is filtered to it
+        $own = $category ?? $brand?->category;
 
         return array_filter([
             'brand' => $brand?->name,

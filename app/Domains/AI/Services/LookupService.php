@@ -149,6 +149,8 @@ class LookupService
 
         // A category or brand adds up as it is; a balance adds and takes away by kind of money
         $parts = match (true) {
+            // With a category too, the brand counts only while it's in that category, same as transactions()
+            $brand !== null && $category !== null => [[fn () => $this->ledger->ofBrand($brand->id)->whereHas('brand', fn (Builder $query) => $query->where('category_id', $category->id)), 1]],
             // Only while the brand has a category, as a balance has always counted it
             $brand !== null => [[fn () => $this->ledger->ofBrand($brand->id)->whereHas('brand.category'), 1]],
             $category !== null => [[fn () => $this->ledger->inCategories([$category->id]), 1]],
@@ -279,18 +281,36 @@ class LookupService
     }
 
     /**
-     * The brand meant by $name, or the closest names when it isn't clear. A brand name or alias
-     * inside what was said wins, as it does for an SMS merchant ("Carrefour Mall of the Emirates").
+     * The brand meant by $name, or the closest names when it isn't clear. With a category given, its
+     * own brands are tried first by exact name or alias, so "Others" in Transport picks Transport's
+     * own catch-all rather than whichever "Others" is oldest; otherwise a brand name or alias inside
+     * what was said wins, as it does for an SMS merchant ("Carrefour Mall of the Emirates").
      *
      * @return array{0: ?Brand, 1: array<int, string>}
      */
-    public function findBrand(string $name): array
+    public function findBrand(string $name, ?Category $category = null): array
     {
+        if ($category && $brand = $this->findBrandInCategory($name, $category)) {
+            return [$brand, []];
+        }
+
         if ($brand = app(BrandMatcher::class)->match($name)) {
             return [$brand, []];
         }
 
         return $this->closest($name, Brand::query()->has('transactions')->get());
+    }
+
+    /**
+     * An exact, case-insensitive name or alias match among one category's own brands.
+     */
+    private function findBrandInCategory(string $name, Category $category): ?Brand
+    {
+        $needle = Str::lower(trim($name));
+
+        return Brand::query()->where('category_id', $category->id)->get()
+            ->first(fn (Brand $brand) => Str::lower($brand->name) === $needle
+                || collect($brand->aliases ?? [])->contains(fn ($alias) => Str::lower((string) $alias) === $needle));
     }
 
     /**
