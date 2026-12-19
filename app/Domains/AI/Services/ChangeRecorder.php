@@ -3,6 +3,7 @@
 namespace App\Domains\AI\Services;
 
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Facades\DB;
 
 /**
  * Records, row by row, what one change made through an AI app wrote, so ChangeLog can undo it.
@@ -19,13 +20,13 @@ class ChangeRecorder
     // Call it with the row as it ended up, after everything this change wrote to it
     public function created(Model $model): void
     {
-        $this->log($model, 'created', ['attributes' => $model->getAttributes()]);
+        $this->log($model, 'created', ['attributes' => $this->stored($model)]);
     }
 
     // $before is the row's getAttributes() from before the write
     public function updated(Model $model, array $before): void
     {
-        $after = $model->getAttributes();
+        $after = $this->stored($model);
         $changed = array_keys(array_filter(
             $after,
             fn ($value, $key) => ! ChangeLog::same($before[$key] ?? null, $value),
@@ -71,6 +72,14 @@ class ChangeRecorder
     public function hasChanges(): bool
     {
         return $this->count > 0;
+    }
+
+    // What the database actually stored, not what PHP sent: MySQL re-encodes JSON and rounds a
+    // decimal beyond its column's scale, so logging PHP's own values can make undo see a change
+    // that never happened
+    private function stored(Model $model): array
+    {
+        return (array) DB::table($model->getTable())->where($model->getKeyName(), $model->getKey())->first();
     }
 
     private function log(Model $model, string $event, array $changes): void

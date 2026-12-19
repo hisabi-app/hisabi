@@ -236,4 +236,96 @@ class ChangeLogTest extends TestCase
         $this->assertNotNull(Brand::find($brand->id));
         $this->assertSame(1, Transaction::where('brand_id', $brand->id)->count());
     }
+
+    public function test_undo_refuses_to_bring_back_a_transaction_once_its_brand_is_deleted(): void
+    {
+        $brand = Brand::factory()->create(['name' => 'Corner Shop']);
+        $transaction = Transaction::factory()->create(['brand_id' => $brand->id, 'amount' => 20]);
+
+        $this->changes->run('Deleted a transaction', 'Claude', function (ChangeRecorder $change) use ($transaction) {
+            $change->deleted($transaction);
+            DB::table('transactions')->where('id', $transaction->id)->delete();
+        });
+
+        // The owner deletes the brand on the Brands page afterwards
+        DB::table('brands')->where('id', $brand->id)->delete();
+
+        try {
+            $this->changes->undo($this->lastGroup());
+            $this->fail('Undo should have refused');
+        } catch (CannotUndoChange $e) {
+            $this->assertStringContainsString('deleted since', $e->getMessage());
+        }
+
+        $this->assertNull(Transaction::find($transaction->id));
+    }
+
+    public function test_undo_refuses_a_brand_recategorization_once_the_old_category_is_deleted(): void
+    {
+        $coffee = Category::factory()->create(['name' => 'Coffee']);
+        $dining = Category::factory()->create(['name' => 'Dining']);
+        $brand = Brand::factory()->create(['name' => 'Corner Shop', 'category_id' => $coffee->id]);
+
+        $this->changes->run('Recategorized a brand', 'Claude', function (ChangeRecorder $change) use ($brand, $dining) {
+            $before = $brand->getAttributes();
+            $brand->update(['category_id' => $dining->id]);
+            $change->updated($brand->fresh(), $before);
+        });
+
+        // Coffee is now empty, so the owner deletes it
+        DB::table('categories')->where('id', $coffee->id)->delete();
+
+        try {
+            $this->changes->undo($this->lastGroup());
+            $this->fail('Undo should have refused');
+        } catch (CannotUndoChange $e) {
+            $this->assertStringContainsString('deleted since', $e->getMessage());
+        }
+
+        $this->assertSame($dining->id, (int) $brand->fresh()->category_id);
+    }
+
+    public function test_undo_still_works_for_a_merge_recorded_as_delete_brand_before_move_transactions(): void
+    {
+        $category = Category::factory()->create(['name' => 'Coffee']);
+        $kept = Brand::factory()->create(['name' => 'Keepers', 'category_id' => $category->id]);
+        $duplicate = Brand::factory()->create(['name' => 'Corner Shop', 'category_id' => $category->id]);
+        $transaction = Transaction::factory()->create(['brand_id' => $duplicate->id]);
+
+        $this->changes->run('Merged two brands', 'Claude', function (ChangeRecorder $change) use ($duplicate, $kept, $transaction) {
+            $change->deleted($duplicate);
+            DB::table('brands')->where('id', $duplicate->id)->delete();
+
+            Transaction::whereKey($transaction->id)->update(['brand_id' => $kept->id]);
+            $change->columnChanged(Transaction::class, 'brand_id', [$transaction->id => $duplicate->id], $kept->id);
+        });
+
+        $this->changes->undo($this->lastGroup());
+
+        $this->assertSame($duplicate->id, (int) $transaction->fresh()->brand_id);
+        $this->assertSame('Corner Shop', Brand::find($duplicate->id)?->name);
+    }
+
+    public function test_same_treats_differently_formatted_json_as_equal(): void
+    {
+        $this->assertTrue(ChangeLog::same('["A", "B"]', '["A","B"]'));
+        $this->assertTrue(ChangeLog::same('{"b": 1, "a": 2}', '{"a":2,"b":1}'));
+    }
+
+    public function test_undo_removes_a_created_brand_even_when_mysql_reformats_its_aliases(): void
+    {
+        $brand = $this->changes->run('Added a brand', 'Claude', function (ChangeRecorder $change) {
+            $brand = Brand::factory()->create(['name' => 'Corner Shop', 'aliases' => ['CORNER SHP', 'CRNR SHOP']]);
+            $change->created($brand);
+
+            return $brand;
+        });
+
+        // MySQL stores JSON in normal form (a space after each comma); fake that here since SQLite keeps it verbatim
+        DB::table('brands')->where('id', $brand->id)->update(['aliases' => '["CORNER SHP", "CRNR SHOP"]']);
+
+        $this->changes->undo($this->lastGroup());
+
+        $this->assertNull(Brand::find($brand->id));
+    }
 }

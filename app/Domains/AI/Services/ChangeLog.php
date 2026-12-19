@@ -31,6 +31,15 @@ class ChangeLog
     // Rows a change created are removed children first, so their parents are free to go
     private const REMOVAL_ORDER = ['sms', 'budget_category', 'transactions', 'budgets', 'brands', 'categories'];
 
+    // What each table's rows point at: undo refuses rather than bring a row back, or leave one,
+    // pointing at a parent that's gone (no foreign key enforces this at the database level)
+    private const PARENTS = [
+        'transactions' => ['brand_id' => 'brands'],
+        'brands' => ['category_id' => 'categories'],
+        'sms' => ['transaction_id' => 'transactions'],
+        'budget_category' => ['budget_id' => 'budgets', 'category_id' => 'categories'],
+    ];
+
     /**
      * Runs one change in a transaction and records it as $summary, made by $app.
      * $write gets a ChangeRecorder to record each row it creates, updates or deletes.
@@ -86,15 +95,20 @@ class ChangeLog
                 ->get();
 
             // Updates, deletes and column changes go back in reverse order, then created rows are removed
+            $written = [];
             foreach ($rows->where('event', '!=', 'created') as $row) {
-                match ($row->event) {
+                $written = array_merge($written, match ($row->event) {
                     'updated' => $this->undoUpdate($row),
                     'deleted' => $this->undoDelete($row),
                     'column-changed' => $this->undoColumnChange($row),
-                };
+                });
             }
 
             $this->removeCreated($rows->where('event', 'created'));
+
+            // Checked once everything is written, not per step: a merge that restores a deleted brand
+            // and moves transactions back to it must pass whichever of those two was recorded first
+            $this->assertParentsExist($written);
 
             $summary->properties = $summary->properties->put('undone_at', now()->toIso8601String());
             $summary->save();
@@ -118,10 +132,22 @@ class ChangeLog
             return abs((float) $a - (float) $b) < 0.000001;
         }
 
+        // MySQL re-encodes JSON in its own normal form (e.g. a space after each comma), so two JSON
+        // values that decode the same were never really changed, whatever text the database kept
+        if (is_string($a) && is_string($b)) {
+            $decodedA = json_decode($a, true);
+            $decodedB = json_decode($b, true);
+
+            if (is_array($decodedA) && is_array($decodedB)) {
+                return $decodedA == $decodedB;
+            }
+        }
+
         return (string) $a === (string) $b;
     }
 
-    private function undoUpdate(Activity $row): void
+    // Returns the rows it wrote, as ['table' => ..., 'id' => ...], for assertParentsExist()
+    private function undoUpdate(Activity $row): array
     {
         $model = $this->model($row->subject_type);
         $current = $this->current($model, $row->subject_id);
@@ -135,9 +161,11 @@ class ChangeLog
         DB::table($model->getTable())
             ->where($model->getKeyName(), $row->subject_id)
             ->update($row->attribute_changes->get('old'));
+
+        return [['table' => $model->getTable(), 'id' => $row->subject_id]];
     }
 
-    private function undoDelete(Activity $row): void
+    private function undoDelete(Activity $row): array
     {
         $model = $this->model($row->subject_type);
 
@@ -147,9 +175,11 @@ class ChangeLog
 
         // Back with its old id, so whatever pointed at it finds it again
         DB::table($model->getTable())->insert($row->attribute_changes->get('old'));
+
+        return [['table' => $model->getTable(), 'id' => $row->subject_id]];
     }
 
-    private function undoColumnChange(Activity $row): void
+    private function undoColumnChange(Activity $row): array
     {
         $model = $this->model($row->getProperty('model'));
         $column = $row->getProperty('column');
@@ -176,6 +206,8 @@ class ChangeLog
         foreach ($idsByValue as $old => $ids) {
             DB::table($model->getTable())->whereIn($key, $ids)->update([$column => json_decode($old, true)]);
         }
+
+        return array_map(fn ($id) => ['table' => $model->getTable(), 'id' => $id], array_keys($from));
     }
 
     private function removeCreated(Collection $created): void
@@ -204,6 +236,49 @@ class ChangeLog
             // The query builder, not Eloquent: a brand's or category's delete events would take more with them
             DB::table($model->getTable())->where($model->getKeyName(), $row->subject_id)->delete();
         }
+    }
+
+    /**
+     * $written is every row undo wrote this time, as ['table' => ..., 'id' => ...] (possibly several
+     * per table). Refuses the whole undo if any of them now points at a parent that no longer exists.
+     */
+    private function assertParentsExist(array $written): void
+    {
+        foreach (collect($written)->groupBy('table') as $table => $entries) {
+            $parents = self::PARENTS[$table] ?? [];
+
+            if ($parents === []) {
+                continue;
+            }
+
+            $ids = $entries->pluck('id')->unique()->values();
+            $rows = DB::table($table)->whereIn('id', $ids)->get()->keyBy('id');
+
+            foreach ($ids as $id) {
+                $current = $rows->get($id);
+
+                // Something else in this same undo removed it again; nothing left to point anywhere
+                if (! $current) {
+                    continue;
+                }
+
+                foreach ($parents as $column => $parentTable) {
+                    $value = $current->{$column} ?? null;
+
+                    if ($value !== null && ! DB::table($parentTable)->where('id', $value)->exists()) {
+                        throw new CannotUndoChange(
+                            $this->tableName($parentTable).' '.$value.' has been deleted since, so '.$this->tableName($table).' '.$id." can't come back."
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    // A table's singular, headline name, matching name() for the model it belongs to: "brands" -> "Brand"
+    private function tableName(string $table): string
+    {
+        return Str::headline(Str::singular($table));
     }
 
     private function assertUnchanged(Model $model, mixed $id, object $current, array $expected): void
