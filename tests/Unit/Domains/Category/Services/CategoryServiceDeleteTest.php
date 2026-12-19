@@ -48,6 +48,10 @@ class CategoryServiceDeleteTest extends TestCase
         $alone = Budget::factory()->create();
         $alone->categories()->attach($category->id);
 
+        // Read the pivot rows before they're deleted, so we can assert the handler returned exactly them.
+        $rowsBeforeDelete = DB::table('budget_category')->where('category_id', $category->id)->orderBy('budget_id')->get()
+            ->map(fn ($row) => (array) $row)->all();
+
         $result = app(CategoryService::class)->delete($category->id);
 
         $this->assertSame([$kept->id], $budget->fresh()->categories()->pluck('categories.id')->all());
@@ -55,6 +59,7 @@ class CategoryServiceDeleteTest extends TestCase
         $this->assertNotNull($alone->fresh());
         $this->assertSame(0, DB::table('budget_category')->where('category_id', $category->id)->count());
         $this->assertSame([$budget->id, $alone->id], $result['budget_ids']);
+        $this->assertSame($rowsBeforeDelete, $result['budget_category']);
     }
 
     public function test_its_brands_show_in_needs_you(): void
