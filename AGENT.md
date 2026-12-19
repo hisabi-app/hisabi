@@ -31,6 +31,12 @@ Server install: `install.sh` (Ubuntu 22.04+ / Debian 12+, as root; `--domain` fo
 
 CI (`.github/workflows/run-tests.yml`) runs on PHP 8.4 / Node 22: `npm run build`, `php artisan test`, `npm run test`.
 
+## Review before every push
+
+IMPORTANT: Before any `git push` or `gh pr create`, run the pre-push review in `.claude/skills/ship/SKILL.md`. In Claude Code, invoke the `ship` skill; any other agent reads that file and follows it. This applies every time: when asked to "push" or "open a PR", and for commits going to an existing PR branch. Skip it only when the user explicitly says so for that push.
+
+The review reports blockers only, has subagents fix them, and reviews again. Small clean changes may go straight to main (a push to main can deploy); anything touching migrations, dependencies, config, routes, auth, deletes, SMS sync, paid AI calls, the install script, CI or agent config opens a PR.
+
 ## Architecture
 
 ### Request flow
