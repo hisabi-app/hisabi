@@ -20,8 +20,8 @@
 - [x] 📺 **Kitchen display:** a full-screen view for a tablet on the wall that goes dark at night
 - [x] 📱 **Phone friendly:** a bottom dock on phones, a floating sidebar on laptops
 - [x] 🔐 **Self-hosted:** your data stays on your own server
+- [x] 📤 **Export:** download every transaction as a CSV from Settings, ready for Numbers, Excel or Google Sheets
 - [x] 🆓 **MIT licensed:** fully open source
-- [ ] Exporting your data (coming soon)
 - [ ] Multiple accounts (coming soon)
 - [ ] API support (coming soon)
 
