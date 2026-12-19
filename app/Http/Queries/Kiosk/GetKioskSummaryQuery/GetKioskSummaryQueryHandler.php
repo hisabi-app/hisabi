@@ -4,6 +4,7 @@ namespace App\Http\Queries\Kiosk\GetKioskSummaryQuery;
 
 use App\Domains\AI\Services\AssistantService;
 use App\Domains\Budget\Services\BudgetService;
+use App\Domains\Category\Models\Category;
 use App\Domains\Home\Services\HomeService;
 use App\Domains\Transaction\Models\Transaction;
 use App\Domains\Transaction\Services\Ledger;
@@ -28,7 +29,10 @@ class GetKioskSummaryQueryHandler
             budgets: $this->budgetService->getCurrent(),
             daily: $this->ledger->runningDaily($now->copy()->startOfMonth(), $now),
             lastMonthDaily: $this->ledger->runningDaily($lastMonthStart, $lastMonthStart->copy()->endOfMonth()),
-            categories: $this->homeService->getExpensesByCategory($now->copy()->startOfMonth(), $now)->all(),
+            // What the wall draws for each category: id, name, color, icon and total
+            categories: $this->ledger->byCategory(Category::EXPENSES, [$now->copy()->startOfMonth(), $now])
+                ->map(fn (array $category) => collect($category)->except('count')->all())
+                ->all(),
             // The one added last, so the wall shows that a new SMS landed (SMS dates carry no time of day)
             latest: Transaction::query()->with('brand.category')->orderByDesc('id')->first(),
             assistant: $this->assistant()

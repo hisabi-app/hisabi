@@ -8,6 +8,7 @@ use App\Domains\Budget\Models\Budget;
 use App\Domains\Budget\Services\BudgetService;
 use App\Domains\Home\Services\HomeService;
 use App\Domains\Transaction\Models\Transaction;
+use App\Domains\Transaction\Services\Ledger;
 use App\Domains\Category\Models\Category;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Builder;
@@ -29,14 +30,8 @@ class LookupService
         'investment' => Category::INVESTMENT,
     ];
 
-    // What a balance adds up, as the app counts it elsewhere: net worth is income less spending
-    // (money saved or invested is still yours), cash is also less what went to savings and investment
-    public const BALANCES = [
-        'net_worth' => [Category::INCOME => 1, Category::EXPENSES => -1],
-        'cash' => [Category::INCOME => 1, Category::EXPENSES => -1, Category::SAVINGS => -1, Category::INVESTMENT => -1],
-        'savings' => [Category::SAVINGS => 1],
-        'investment' => [Category::INVESTMENT => 1],
-    ];
+    // The balances Claude can ask about, as the Ledger defines them
+    public const BALANCES = Ledger::BALANCES;
 
     public const STEPS = ['day', 'week', 'month'];
 
@@ -47,6 +42,7 @@ class LookupService
     private const BALANCE_MONTHS = 12;
 
     public function __construct(
+        private readonly Ledger $ledger,
         private readonly HomeService $homeService,
         private readonly BudgetService $budgetService
     ) {}
@@ -62,16 +58,16 @@ class LookupService
         [$from, $to, $previousFrom, $previousTo, $label] = $this->withSpanBefore($from, $to);
         $transactions = fn () => $this->transactions($type, $category, $brand);
         $chart = $from->isSameDay(now()->startOfMonth());
-        $total = round((float) $transactions()->whereBetween('created_at', [$from, $to])->sum('amount'), 2);
-        $previous = round((float) $transactions()->whereBetween('created_at', [$previousFrom, $previousTo])->sum('amount'), 2);
+        $total = round($this->ledger->sum($transactions()->whereBetween('transactions.created_at', [$from, $to])), 2);
+        $previous = round($this->ledger->sum($transactions()->whereBetween('transactions.created_at', [$previousFrom, $previousTo])), 2);
 
         return [
             'total' => $total,
             'previous' => $previous,
             'comparison' => $this->comparison($total, $previous, $label),
-            'daily' => $chart ? $this->homeService->getCumulativeDailyExpenses($from, $to, $transactions()) : [],
+            'daily' => $chart ? $this->ledger->runningDaily($from, $to, $transactions()) : [],
             'previous_daily' => $chart
-                ? $this->homeService->getCumulativeDailyExpenses($previousFrom->copy()->startOfMonth(), $previousFrom->copy()->endOfMonth(), $transactions())
+                ? $this->ledger->runningDaily($previousFrom->copy()->startOfMonth(), $previousFrom->copy()->endOfMonth(), $transactions())
                 : [],
         ];
     }
@@ -119,11 +115,10 @@ class LookupService
      */
     public function trend(Carbon $from, Carbon $to, string $step, string $type, ?Category $category = null, ?Brand $brand = null): array
     {
-        $daily = $this->transactions($type, $category, $brand)
-            ->whereBetween('created_at', [$from, $to])
-            ->selectRaw('DATE(created_at) as day, SUM(amount) as total')
-            ->groupBy('day')
-            ->pluck('total', 'day');
+        $daily = $this->ledger->totalsByPeriod(
+            $this->transactions($type, $category, $brand)->whereBetween('transactions.created_at', [$from, $to]),
+            Ledger::DAY
+        );
 
         return array_map(fn (array $period) => [
             ...$period,
@@ -152,28 +147,25 @@ class LookupService
         $from = $monthStart->copy()->subMonthsNoOverflow(self::BALANCE_MONTHS - 1);
         $signs = self::BALANCES[$kind] ?? self::BALANCES['net_worth'];
 
-        $base = fn () => Transaction::query()
-            ->join('brands', 'brands.id', '=', 'transactions.brand_id')
-            ->join('categories', 'categories.id', '=', 'brands.category_id')
-            ->when($brand, fn ($query) => $query->where('brands.id', $brand->id))
-            ->when($category, fn ($query) => $query->where('categories.id', $category->id))
-            ->when(! $category && ! $brand, fn ($query) => $query->whereIn('categories.type', array_keys($signs)));
         // A category or brand adds up as it is; a balance adds and takes away by kind of money
-        $sign = fn (string $type) => ($category || $brand) ? 1 : ($signs[$type] ?? 0);
+        $parts = match (true) {
+            // Only while the brand has a category, as a balance has always counted it
+            $brand !== null => [[fn () => $this->ledger->ofBrand($brand->id)->whereHas('brand.category'), 1]],
+            $category !== null => [[fn () => $this->ledger->inCategories([$category->id]), 1]],
+            default => array_map(fn (string $type, int $sign) => [fn () => $this->ledger->ofType($type), $sign], array_keys($signs), $signs),
+        };
 
-        $opening = $base()
-            ->where('transactions.created_at', '<', $from)
-            ->selectRaw('categories.type as type, SUM(transactions.amount) as total')
-            ->groupBy('categories.type')
-            ->get()
-            ->sum(fn ($row) => $sign($row->type) * (float) $row->total);
+        $opening = 0.0;
+        $days = collect();
 
-        $days = $base()
-            ->whereBetween('transactions.created_at', [$from, $now])
-            ->selectRaw('categories.type as type, DATE(transactions.created_at) as day, SUM(transactions.amount) as total')
-            ->groupBy('categories.type', 'day')
-            ->get()
-            ->map(fn ($row) => ['day' => (string) $row->day, 'amount' => $sign($row->type) * (float) $row->total]);
+        foreach ($parts as [$transactions, $sign]) {
+            $opening += $sign * $this->ledger->sum($transactions()->where('transactions.created_at', '<', $from));
+            $days = $days->merge(
+                $this->ledger->totalsByPeriod($transactions()->whereBetween('transactions.created_at', [$from, $now]), Ledger::DAY)
+                    ->map(fn (float $total, string $day) => ['day' => $day, 'amount' => $sign * $total])
+                    ->values()
+            );
+        }
 
         $until = fn (string $day) => round($opening + $days->filter(fn (array $row) => $row['day'] <= $day)->sum('amount'), 2);
         $points = array_map(
@@ -195,28 +187,34 @@ class LookupService
      */
     public function breakdown(Carbon $from, Carbon $to, string $by, string $type, ?Category $category, int $limit): Collection
     {
-        $group = $by === 'brand' ? 'brands' : 'categories';
+        if ($by !== 'brand') {
+            // One category's row (whatever kind of money was asked), or every category of the kind
+            $rows = $category
+                ? $this->ledger->byCategory($category->type, [$from, $to])->where('id', $category->id)
+                : $this->ledger->byCategory(self::TYPES[$type], [$from, $to]);
 
-        return Transaction::query()
-            ->join('brands', 'brands.id', '=', 'transactions.brand_id')
-            ->join('categories', 'categories.id', '=', 'brands.category_id')
-            ->whereBetween('transactions.created_at', [$from, $to])
-            ->when(
-                $category,
-                fn ($query) => $query->where('categories.id', $category->id),
-                fn ($query) => $query->where('categories.type', self::TYPES[$type])
-            )
-            ->groupBy("$group.id", "$group.name", 'categories.color', 'categories.icon')
-            ->selectRaw("$group.name as name, categories.color, categories.icon, SUM(transactions.amount) as total, COUNT(*) as count")
-            ->orderByDesc('total')
+            return $rows->take($limit)->values()->map(fn (array $row) => [
+                'name' => $row['name'],
+                'total' => round($row['total'], 2),
+                'count' => $row['count'],
+                'color' => $row['color'],
+                'icon' => $row['icon'],
+            ]);
+        }
+
+        // Brands with a category only: those in the category asked about, or of the kind of money
+        $transactions = $category ? $this->ledger->inCategories([$category->id]) : $this->ledger->ofType(self::TYPES[$type]);
+
+        return $this->ledger->byBrand($transactions->whereBetween('transactions.created_at', [$from, $to]))
             ->limit($limit)
+            ->with('brand.category')
             ->get()
-            ->map(fn ($row) => [
-                'name' => $row->name,
+            ->map(fn (Transaction $row) => [
+                'name' => $row->brand?->name,
                 'total' => round((float) $row->total, 2),
                 'count' => (int) $row->count,
-                'color' => $row->color,
-                'icon' => $row->icon,
+                'color' => $row->brand?->category?->color,
+                'icon' => $row->brand?->category?->icon,
             ]);
     }
 
@@ -246,7 +244,7 @@ class LookupService
 
         return [
             'count' => (clone $query)->count(),
-            'total' => round((float) (clone $query)->sum('amount'), 2),
+            'total' => round($this->ledger->sum(clone $query), 2),
             'rows' => $rows,
         ];
     }
@@ -315,10 +313,14 @@ class LookupService
      */
     private function transactions(string $type, ?Category $category, ?Brand $brand): Builder
     {
-        return Transaction::query()
-            ->when($brand, fn ($query) => $query->where('brand_id', $brand->id))
-            ->when($category, fn ($query) => $query->whereHas('brand', fn ($query) => $query->where('category_id', $category->id)))
-            ->when(! $category && ! $brand, fn ($query) => $query->whereHas('brand.category', fn ($query) => $query->where('type', self::TYPES[$type])));
+        if ($brand) {
+            // With a category too, the brand counts only while it's in that category
+            return $category
+                ? $this->ledger->ofBrand($brand->id)->whereHas('brand', fn (Builder $query) => $query->where('category_id', $category->id))
+                : $this->ledger->ofBrand($brand->id);
+        }
+
+        return $category ? $this->ledger->inCategories([$category->id]) : $this->ledger->ofType(self::TYPES[$type]);
     }
 
     /**
