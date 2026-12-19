@@ -31,6 +31,16 @@ Server install: `install.sh` (Ubuntu 22.04+ / Debian 12+, as root; `--domain` fo
 
 CI (`.github/workflows/run-tests.yml`) runs on PHP 8.4 / Node 22: `npm run build`, `php artisan test`, `npm run test`.
 
+UI preview (screenshots come only from here, never from the live app): a throwaway SQLite database seeded with `DemoAccountSeeder` keeps the owner's data out of it.
+
+```bash
+touch /tmp/demo.sqlite
+DB_CONNECTION=sqlite DB_DATABASE=/tmp/demo.sqlite php artisan migrate --force
+DB_CONNECTION=sqlite DB_DATABASE=/tmp/demo.sqlite php artisan db:seed --class=DemoAccountSeeder --force
+# add a user with php artisan tinker, then serve from public/ (artisan serve drops DB_* variables):
+cd public && DB_CONNECTION=sqlite DB_DATABASE=/tmp/demo.sqlite DEBUGBAR_ENABLED=false php -S 127.0.0.1:8123 ../vendor/laravel/framework/src/Illuminate/Foundation/resources/server.php
+```
+
 ## Review before every push
 
 IMPORTANT: Before any `git push` or `gh pr create`, run the pre-push review in `.claude/skills/ship/SKILL.md`. In Claude Code, invoke the `ship` skill; any other agent reads that file and follows it. This applies every time: when asked to "push" or "open a PR", and for commits going to an existing PR branch. Skip it only when the user explicitly says so for that push.
@@ -98,7 +108,7 @@ SMS brand strings are ALL CAPS, truncated (~20 chars) and carry branch noise. Wh
 ### Other
 - Settings → Export downloads every transaction as a CSV (`GET /api/v1/transactions/export`, `ExportTransactionsQuery`): oldest first, streamed a chunk at a time, with a UTF-8 BOM for Excel; text that starts like a formula (`=`, `+`, `-`, `@`) gets a leading quote.
 - Tests: mostly PHPUnit-style classes extending `Tests\TestCase` with `RefreshDatabase`; Pest is installed and bound to `tests/Feature`.
-- `DASHBOARD_IMPROVEMENTS.md`, `tasks.md` and `IMPLEMENTATION_PROMPT.md` are task backlogs/prompts for agents (e.g. the planned multi-account system), not documentation of the current behavior. `WALLET_REDESIGN_PLAN.md` records the redesign's decisions and progress, and how to preview the UI against a throwaway SQLite database.
+- `tasks.md` and `IMPLEMENTATION_PROMPT.md` are task backlogs/prompts for agents (e.g. the planned multi-account system), not documentation of the current behavior.
 
 ## UI guidelines
 
