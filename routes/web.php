@@ -57,6 +57,10 @@ Route::middleware(['auth'])->group(function () {
         Route::get('/kiosk/speech/{id}', [\App\Http\Controllers\Api\V1\KioskController::class, 'speech'])->whereUuid('id');
         Route::get('/home', [\App\Http\Controllers\Api\V1\HomeController::class, 'index']);
         Route::post('/home/dismissals', [\App\Http\Controllers\Api\V1\HomeController::class, 'dismiss']);
+        Route::get('/ai/apps', [\App\Http\Controllers\Api\V1\AiAppController::class, 'index']);
+        Route::delete('/ai/apps/{id}', [\App\Http\Controllers\Api\V1\AiAppController::class, 'destroy'])->whereUuid('id');
+        Route::get('/ai/changes', [\App\Http\Controllers\Api\V1\AiChangeController::class, 'index']);
+        Route::post('/ai/changes/{group}/undo', [\App\Http\Controllers\Api\V1\AiChangeController::class, 'undo'])->whereUuid('group');
 
         Route::prefix('metrics')->group(function () {
             Route::get('/total-income', [MetricsController::class, 'totalIncome']);
