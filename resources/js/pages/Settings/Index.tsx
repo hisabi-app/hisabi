@@ -1,15 +1,18 @@
-import { useEffect, useState } from 'react';
 import { Head, Link, usePage } from '@inertiajs/react';
-import { CheckIcon, DownloadSimpleIcon, MonitorIcon, SignOutIcon } from '@phosphor-icons/react';
+import { DownloadSimpleIcon, MonitorIcon, SignOutIcon } from '@phosphor-icons/react';
+import { useState } from 'react';
 
+import { updateUserProfile } from '@/Api/user';
 import Authenticated from '@/Layouts/Authenticated';
+import AiApps from '@/components/Settings/AiApps';
+import AiChanges from '@/components/Settings/AiChanges';
+import { Feedback, useMessage } from '@/components/Settings/Feedback';
 import type { Navigation } from '@/components/Shell/navigation';
 import PageHeader from '@/components/Wallet/PageHeader';
 import Panel from '@/components/Wallet/Panel';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { updateUserProfile } from '@/Api/user';
 
 interface User {
     id: number;
@@ -17,39 +20,8 @@ interface User {
     email: string;
 }
 
-type Message = { kind: 'ok' | 'error'; text: string } | null;
-
-// A short confirmation or error that clears itself after a few seconds
-function useMessage(): [Message, (message: Message) => void] {
-    const [message, setMessage] = useState<Message>(null);
-
-    useEffect(() => {
-        if (!message) return;
-
-        const timer = window.setTimeout(() => setMessage(null), 5000);
-
-        return () => window.clearTimeout(timer);
-    }, [message]);
-
-    return [message, setMessage];
-}
-
-function Feedback({ message }: { message: Message }) {
-    if (!message) return null;
-
-    return message.kind === 'ok' ? (
-        <p className="flex items-center gap-1.5 text-[13px] font-semibold text-success" role="status" style={{ animation: 'fade-in 300ms var(--ease-out-quint)' }}>
-            <CheckIcon size={14} weight="bold" aria-hidden="true" />
-            {message.text}
-        </p>
-    ) : (
-        <p className="text-[13px] text-destructive" role="alert">
-            {message.text}
-        </p>
-    );
-}
-
-export default function Index({ auth }: { auth: { user: User } }) {
+// mcpUrl: the address AI apps connect to, from the server (its own APP_URL)
+export default function Index({ auth, mcpUrl }: { auth: { user: User }; mcpUrl: string }) {
     const { nav } = usePage<{ nav?: Navigation | null }>().props;
     const [name, setName] = useState(auth.user.name);
     const [email, setEmail] = useState(auth.user.email);
@@ -89,7 +61,9 @@ export default function Index({ auth }: { auth: { user: User } }) {
                 setPassword('');
                 setConfirmPassword('');
             })
-            .catch((error) => setPasswordMessage({ kind: 'error', text: error.message || 'Couldn’t change your password. Check the current one and try again.' }))
+            .catch((error) =>
+                setPasswordMessage({ kind: 'error', text: error.message || 'Couldn’t change your password. Check the current one and try again.' }),
+            )
             .finally(() => setSavingPassword(false));
     };
 
@@ -111,7 +85,13 @@ export default function Index({ auth }: { auth: { user: User } }) {
                         </div>
                         <div className="grid gap-2">
                             <Label htmlFor="settings-email">Email</Label>
-                            <Input id="settings-email" type="email" value={email} autoComplete="email" onChange={(event) => setEmail(event.target.value)} />
+                            <Input
+                                id="settings-email"
+                                type="email"
+                                value={email}
+                                autoComplete="email"
+                                onChange={(event) => setEmail(event.target.value)}
+                            />
                         </div>
                         <div className="flex flex-wrap items-center gap-3">
                             <Button type="submit" disabled={!profileValid || savingProfile}>
@@ -126,16 +106,34 @@ export default function Index({ auth }: { auth: { user: User } }) {
                     <form onSubmit={changePassword} className="mt-3 grid gap-4">
                         <div className="grid gap-2">
                             <Label htmlFor="settings-current-password">Current password</Label>
-                            <Input id="settings-current-password" type="password" value={currentPassword} autoComplete="current-password" onChange={(event) => setCurrentPassword(event.target.value)} />
+                            <Input
+                                id="settings-current-password"
+                                type="password"
+                                value={currentPassword}
+                                autoComplete="current-password"
+                                onChange={(event) => setCurrentPassword(event.target.value)}
+                            />
                         </div>
                         <div className="grid gap-4 sm:grid-cols-2">
                             <div className="grid gap-2">
                                 <Label htmlFor="settings-password">New password</Label>
-                                <Input id="settings-password" type="password" value={password} autoComplete="new-password" onChange={(event) => setPassword(event.target.value)} />
+                                <Input
+                                    id="settings-password"
+                                    type="password"
+                                    value={password}
+                                    autoComplete="new-password"
+                                    onChange={(event) => setPassword(event.target.value)}
+                                />
                             </div>
                             <div className="grid gap-2">
                                 <Label htmlFor="settings-confirm-password">Repeat the new password</Label>
-                                <Input id="settings-confirm-password" type="password" value={confirmPassword} autoComplete="new-password" onChange={(event) => setConfirmPassword(event.target.value)} />
+                                <Input
+                                    id="settings-confirm-password"
+                                    type="password"
+                                    value={confirmPassword}
+                                    autoComplete="new-password"
+                                    onChange={(event) => setConfirmPassword(event.target.value)}
+                                />
                             </div>
                         </div>
                         <p className="text-[12.5px] text-muted-foreground">At least 8 characters.</p>
@@ -150,7 +148,9 @@ export default function Index({ auth }: { auth: { user: User } }) {
 
                 <Panel title="Kiosk" index={3}>
                     <div className="flex flex-wrap items-center justify-between gap-3 py-1">
-                        <p className="max-w-md text-muted-foreground">A full-screen view of this month and your budgets for a tablet on the wall. It goes dark at night.</p>
+                        <p className="max-w-md text-muted-foreground">
+                            A full-screen view of this month and your budgets for a tablet on the wall. It goes dark at night.
+                        </p>
                         <Button variant="secondary" asChild>
                             <a href="/kiosk">
                                 <MonitorIcon aria-hidden="true" />
@@ -160,10 +160,17 @@ export default function Index({ auth }: { auth: { user: User } }) {
                     </div>
                 </Panel>
 
+                <AiApps mcpUrl={mcpUrl} index={4} />
+
+                <AiChanges index={5} />
+
                 {nav?.stage !== 'new' && (
-                    <Panel title="Export" index={4}>
+                    <Panel title="Export" index={6}>
                         <div className="flex flex-wrap items-center justify-between gap-3 py-1">
-                            <p className="max-w-md text-muted-foreground">Every transaction in a CSV file, with its date, amount, brand, category and note. It opens in Numbers, Excel or Google Sheets.</p>
+                            <p className="max-w-md text-muted-foreground">
+                                Every transaction in a CSV file, with its date, amount, brand, category and note. It opens in Numbers, Excel or Google
+                                Sheets.
+                            </p>
                             <Button variant="secondary" asChild>
                                 <a href="/api/v1/transactions/export" download>
                                     <DownloadSimpleIcon aria-hidden="true" />
@@ -174,7 +181,7 @@ export default function Index({ auth }: { auth: { user: User } }) {
                     </Panel>
                 )}
 
-                <Panel index={5}>
+                <Panel index={7}>
                     <div className="flex flex-wrap items-center justify-between gap-3">
                         <p className="text-muted-foreground">
                             Signed in as <b className="font-semibold text-foreground">{auth.user.email}</b>

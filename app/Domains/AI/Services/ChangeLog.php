@@ -71,6 +71,12 @@ class ChangeLog
         return Activity::inLog(self::LOG)->forEvent('change')->latest('id')->limit($limit)->get();
     }
 
+    // One change by its group, as latest() lists it, or null when it isn't in the log
+    public function find(string $group): ?Activity
+    {
+        return Activity::inLog(self::LOG)->forEvent('change')->where('properties->group', $group)->first();
+    }
+
     /**
      * Puts back what one change did, or changes nothing and says why it can't:
      * a row it wrote has changed since, or something else now uses a row it created.
