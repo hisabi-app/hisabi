@@ -41,7 +41,8 @@ class CreateBudget extends BudgetTool
                 ->description(
                     'The first day, YYYY-MM-DD, in the owner\'s local calendar. For a monthly, weekly or yearly budget, the first day of its '
                     . 'first period, which every later one repeats from: Hisabi\'s form uses the 1st of this month, this week\'s Monday, or '
-                    . '1 January. Required: the server can\'t tell which day it is where the owner is.'
+                    . '1 January; a monthly budget repeats from the 1st–28th, and a yearly one never from 29 February. Required: the server '
+                    . 'can\'t tell which day it is where the owner is.'
                 )
                 ->required(),
             'end' => $schema->string()->description('A custom budget\'s last day, YYYY-MM-DD, counted in full. Only for custom.'),
@@ -77,6 +78,10 @@ class CreateBudget extends BudgetTool
         $amount = (float) $request->get('amount');
         $start = $request->string('start')->value();
         $end = $period === 'custom' ? $request->string('end')->value() : null;
+
+        // A monthly or yearly budget from a day the app's form never sends (29th-31st, or 29 Feb) drifts to the wrong dates
+        $this->checkStartDay($period, $start);
+
         $categoryIds = $this->categoryIds($request->get('categories'));
 
         $result = $this->changes->run(fn (array $result) => $result['summary'], $this->app($request), function (ChangeRecorder $change) use ($name, $amount, $period, $start, $end, $categoryIds) {

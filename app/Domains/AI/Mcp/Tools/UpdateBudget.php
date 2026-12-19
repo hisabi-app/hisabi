@@ -34,7 +34,10 @@ class UpdateBudget extends BudgetTool
             'name' => $schema->string()->description('A new name.'),
             'amount' => $schema->number()->description('A new limit for each period (for a custom budget, for all of it), a positive number, two decimals at most.'),
             'period' => $schema->string()->enum(array_keys(self::PERIODS))->description('A new period: monthly, weekly, yearly or custom. Give start with it.'),
-            'start' => $schema->string()->description('A new first day, YYYY-MM-DD, in the owner\'s local calendar: the day a monthly, weekly or yearly budget repeats from, or a custom budget\'s first day.'),
+            'start' => $schema->string()->description(
+                'A new first day, YYYY-MM-DD, in the owner\'s local calendar: the day a monthly (1st–28th), weekly or yearly (never 29 '
+                . 'February) budget repeats from, or a custom budget\'s first day.'
+            ),
             'end' => $schema->string()->description('A custom budget\'s new last day, YYYY-MM-DD, counted in full. Only for custom.'),
             'categories' => $schema->array()
                 ->items($schema->string())
@@ -118,6 +121,10 @@ class UpdateBudget extends BudgetTool
                 ? 'Give start with the new period: the custom budget\'s first day, YYYY-MM-DD, in the owner\'s local calendar.'
                 : 'Give start with the new period: the first day it repeats from, YYYY-MM-DD, in the owner\'s local calendar.']);
         }
+
+        // A period given (even unchanged) without a new start keeps the budget's own start in play, so a day it
+        // already has (set before this check existed) is still caught, not just one given fresh
+        $this->checkStartDay($next, $start ?? ($period !== null ? $budget->start_at->format('Y-m-d') : null));
 
         if ($next !== 'custom') {
             if ($end !== null) {

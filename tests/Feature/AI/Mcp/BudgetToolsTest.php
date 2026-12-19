@@ -162,6 +162,24 @@ class BudgetToolsTest extends TestCase
         $this->assertNull($this->lastChange());
     }
 
+    public function test_create_budget_refuses_a_monthly_or_yearly_start_that_would_drift(): void
+    {
+        $valid = ['name' => 'Groceries', 'amount' => 1500, 'categories' => ['Groceries']];
+
+        HisabiServer::tool(CreateBudget::class, [...$valid, 'period' => 'monthly', 'start' => '2026-01-31'])
+            ->assertHasErrors(['A monthly budget repeats from a day between the 1st and the 28th; Hisabi\'s form uses the 1st.']);
+        HisabiServer::tool(CreateBudget::class, [...$valid, 'period' => 'yearly', 'start' => '2028-02-29'])
+            ->assertHasErrors(['A yearly budget can\'t repeat from 29 February; Hisabi\'s form uses 1 January.']);
+
+        $this->assertSame(0, Budget::count());
+        $this->assertNull($this->lastChange());
+
+        // The latest day that doesn't drift: its window this year reads from the 28th of last month to the 27th of this one
+        HisabiServer::tool(CreateBudget::class, [...$valid, 'period' => 'monthly', 'start' => '2026-01-28'])
+            ->assertOk()
+            ->assertStructuredContentPaths(['budget.from' => '2026-11-28', 'budget.to' => '2026-12-27']);
+    }
+
     public function test_an_unknown_category_comes_back_with_the_closest_names(): void
     {
         $valid = ['name' => 'Food', 'amount' => 500, 'period' => 'monthly', 'start' => '2026-12-01'];
@@ -339,6 +357,25 @@ class BudgetToolsTest extends TestCase
         }
 
         $this->assertEquals($before, $this->snapshot());
+        $this->assertNull($this->lastChange());
+    }
+
+    public function test_update_budget_refuses_a_monthly_or_yearly_start_that_would_drift(): void
+    {
+        $budget = $this->budget('Groceries', 1500, [$this->groceries]);
+
+        HisabiServer::tool(UpdateBudget::class, ['id' => $budget->id, 'period' => 'monthly', 'start' => '2026-01-31'])
+            ->assertHasErrors(['A monthly budget repeats from a day between the 1st and the 28th; Hisabi\'s form uses the 1st.']);
+        HisabiServer::tool(UpdateBudget::class, ['id' => $budget->id, 'period' => 'yearly', 'start' => '2028-02-29'])
+            ->assertHasErrors(['A yearly budget can\'t repeat from 29 February; Hisabi\'s form uses 1 January.']);
+
+        // Already monthly, from before this check existed: re-asserting the period without a new start still drifts
+        $bad = $this->budget('Old', 500, [$this->transport], ['start_at' => '2026-01-31 00:00:00']);
+        HisabiServer::tool(UpdateBudget::class, ['id' => $bad->id, 'period' => 'monthly'])
+            ->assertHasErrors(['A monthly budget repeats from a day between the 1st and the 28th; Hisabi\'s form uses the 1st.']);
+
+        $this->assertEquals(1500, $budget->fresh()->amount);
+        $this->assertSame('2026-01-31 00:00:00', $bad->fresh()->start_at->format('Y-m-d H:i:s'));
         $this->assertNull($this->lastChange());
     }
 

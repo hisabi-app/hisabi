@@ -8,6 +8,7 @@ use App\Domains\AI\Services\LookupService;
 use App\Domains\Budget\Models\Budget;
 use App\Domains\Budget\Services\BudgetService;
 use App\Domains\Category\Models\Category;
+use Carbon\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -155,6 +156,31 @@ abstract class BudgetTool extends WriteTool
         }
 
         return $categories->map(fn (Category $category) => (int) $category->id)->all();
+    }
+
+    /**
+     * The app's form only ever sends the 1st of the month, this week's Monday, or 1 January (getPeriodStart()
+     * in budgets.ts): a monthly budget from the 29th-31st, or a yearly one from 29 Feb, steps onto the wrong
+     * days most periods (CarbonPeriod in Budget::getCurrentWindowStartAndEndDates() doesn't keep a month-end
+     * anchor pinned the way stepBack() does). Checked whenever the resulting period is monthly or yearly and
+     * a start day is in play: one newly given, or - an update that only re-asserts the period - the day the
+     * budget already has.
+     */
+    protected function checkStartDay(string $period, ?string $start): void
+    {
+        if ($start === null || ! in_array($period, ['monthly', 'yearly'], true)) {
+            return;
+        }
+
+        $date = Carbon::createFromFormat('Y-m-d', $start);
+
+        if ($period === 'monthly' && $date->day > 28) {
+            throw ValidationException::withMessages(['start' => 'A monthly budget repeats from a day between the 1st and the 28th; Hisabi\'s form uses the 1st.']);
+        }
+
+        if ($period === 'yearly' && $date->month === 2 && $date->day === 29) {
+            throw ValidationException::withMessages(['start' => 'A yearly budget can\'t repeat from 29 February; Hisabi\'s form uses 1 January.']);
+        }
     }
 
     // "the Groceries budget" (or "the Holiday budget" for one already called that)
