@@ -7,7 +7,7 @@ use App\Domains\Budget\Models\Budget;
 use App\Domains\Budget\Services\BudgetService;
 use App\Domains\Sms\Models\Sms;
 use App\Domains\Transaction\Models\Transaction;
-use App\Domains\Transaction\Services\TransactionService;
+use App\Domains\Transaction\Services\Ledger;
 use App\Domains\Category\Models\Category;
 use App\Models\User;
 use Carbon\Carbon;
@@ -26,7 +26,7 @@ class HomeService
 
     public function __construct(
         private readonly BudgetService $budgetService,
-        private readonly TransactionService $transactionService
+        private readonly Ledger $ledger
     ) {}
 
     /**
@@ -106,8 +106,8 @@ class HomeService
                 'unparsed_sms' => Sms::query()->whereNull('transaction_id')->count(),
             ],
             'month' => [
-                'spent' => $this->transactionService->getExpensesTotal($monthStart, $now),
-                'spent_last_month_to_date' => $this->transactionService->getExpensesTotal($lastMonthStart, $sameTimeLastMonth),
+                'spent' => $this->ledger->spending([$monthStart, $now]),
+                'spent_last_month_to_date' => $this->ledger->spending([$lastMonthStart, $sameTimeLastMonth]),
                 // Comparisons only make sense once there's a previous month to compare with
                 'has_last_month' => end($lastMonthDaily) > 0,
                 // Set while the first month is still being filled in, e.g. "since 8 Nov"
@@ -135,17 +135,12 @@ class HomeService
         [$startAt, $endAt] = $budget->currentWindow();
         $categoryIds = $budget->categories()->pluck('categories.id')->all();
 
-        $inWindow = fn (): Builder => Transaction::query()
-            ->whereBetween('created_at', [$startAt, $endAt])
-            ->whereHas('brand', fn (Builder $query) => $query->whereIn('category_id', $categoryIds));
+        $inWindow = fn (): Builder => $this->ledger->inCategories($categoryIds)->whereBetween('created_at', [$startAt, $endAt]);
 
         return [
             'budget' => $budget,
             'category' => Category::query()->whereIn('id', $categoryIds)->first(['id', 'name', 'color', 'icon']),
-            'brands' => $inWindow()
-                ->selectRaw('brand_id, SUM(amount) as total, COUNT(*) as count')
-                ->groupBy('brand_id')
-                ->orderByDesc('total')
+            'brands' => $this->ledger->byBrand($inWindow())
                 ->with('brand:id,name')
                 ->get()
                 ->map(fn (Transaction $row) => [
@@ -187,20 +182,7 @@ class HomeService
      */
     public function getCumulativeDailyExpenses(Carbon $from, Carbon $to, ?Builder $transactions = null): array
     {
-        $totals = ($transactions ?? Transaction::query()->expenses())
-            ->whereBetween('created_at', [$from, $to])
-            ->selectRaw('DATE(created_at) as day, SUM(amount) as total')
-            ->groupBy('day')
-            ->pluck('total', 'day');
-
-        $running = 0;
-        $series = [];
-        for ($day = $from->copy()->startOfDay(); $day->lte($to); $day->addDay()) {
-            $running += (float) ($totals[$day->format('Y-m-d')] ?? 0);
-            $series[] = round($running, 2);
-        }
-
-        return $series;
+        return $this->ledger->runningDaily($from, $to, $transactions);
     }
 
     /**
@@ -212,13 +194,8 @@ class HomeService
 
         // Where the money keeps going: the brand with the most spending among those visited more than once,
         // so a single rent payment doesn't hide the day-to-day
-        $topBrand = Transaction::query()
-            ->expenses()
-            ->whereBetween('created_at', [$monthStart, $now])
-            ->selectRaw('brand_id, SUM(amount) as total, COUNT(*) as count')
-            ->groupBy('brand_id')
+        $topBrand = $this->ledger->byBrand($this->ledger->ofType(Category::EXPENSES)->whereBetween('created_at', [$monthStart, $now]))
             ->havingRaw('COUNT(*) > 1')
-            ->orderByDesc('total')
             ->with('brand.category')
             ->first();
 
@@ -251,11 +228,14 @@ class HomeService
         }
 
         // Money put aside this month
-        $saved = Transaction::query()->savings()->whereBetween('created_at', [$monthStart, $now]);
-        $savedTotal = (float) (clone $saved)->sum('amount');
+        $savedTotal = $this->ledger->total(Category::SAVINGS, [$monthStart, $now]);
 
         if ($savedTotal > 0) {
-            $latest = (clone $saved)->with('brand.category')->orderByDesc('created_at')->first();
+            $latest = $this->ledger->ofType(Category::SAVINGS)
+                ->whereBetween('created_at', [$monthStart, $now])
+                ->with('brand.category')
+                ->orderByDesc('created_at')
+                ->first();
             $insights[] = [
                 'kind' => 'saved',
                 'category' => $this->categorySummary($latest?->brand?->category),
@@ -294,22 +274,8 @@ class HomeService
      */
     public function getExpensesByCategory(Carbon $from, Carbon $to): SupportCollection
     {
-        return Transaction::query()
-            ->join('brands', 'brands.id', '=', 'transactions.brand_id')
-            ->join('categories', 'categories.id', '=', 'brands.category_id')
-            ->where('categories.type', Category::EXPENSES)
-            ->whereBetween('transactions.created_at', [$from, $to])
-            ->groupBy('categories.id', 'categories.name', 'categories.color', 'categories.icon')
-            ->selectRaw('categories.id, categories.name, categories.color, categories.icon, SUM(transactions.amount) as total')
-            ->orderByDesc('total')
-            ->get()
-            ->map(fn ($row) => [
-                'id' => $row->id,
-                'name' => $row->name,
-                'color' => $row->color,
-                'icon' => $row->icon,
-                'total' => (float) $row->total,
-            ]);
+        return $this->ledger->byCategory(Category::EXPENSES, [$from, $to])
+            ->map(fn (array $category) => collect($category)->except('count')->all());
     }
 
     /**

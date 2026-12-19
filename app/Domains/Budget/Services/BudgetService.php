@@ -4,16 +4,18 @@ namespace App\Domains\Budget\Services;
 
 use App\Domains\Budget\Models\Budget;
 use App\Domains\Transaction\Models\Transaction;
+use App\Domains\Transaction\Services\Ledger;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Collection as SupportCollection;
-use Illuminate\Support\Facades\DB;
 use Spatie\QueryBuilder\QueryBuilder;
 
 class BudgetService
 {
     // Daily and weekly budgets can have hundreds of windows in the range; keep the most recent ones.
     private const MAX_HISTORY_WINDOWS = 60;
+
+    public function __construct(private readonly Ledger $ledger) {}
 
     public function getAll(): Collection
     {
@@ -49,7 +51,7 @@ class BudgetService
         }
 
         $windows = $budgets->mapWithKeys(fn (Budget $budget) => [$budget->id => $budget->currentWindow()]);
-        $dailyTotals = $this->getDailyTotalsPerBudget($budgets->modelKeys(), $windows->values());
+        $dailyTotals = $this->getDailyTotalsPerBudget($budgets, $windows->values());
 
         $budgets->each(function (Budget $budget) use ($windows, $dailyTotals) {
             [$startAt, $endAt] = $windows[$budget->id];
@@ -69,6 +71,7 @@ class BudgetService
     public function getHistory(Carbon $from, Carbon $to): array
     {
         $budgets = Budget::where('reoccurrence', '!=', Budget::CUSTOM)
+            ->with('categories')
             ->orderBy('id')
             ->get();
 
@@ -76,7 +79,7 @@ class BudgetService
             $budget->id => array_slice($budget->getWindowsStartingBetween($from, $to), -self::MAX_HISTORY_WINDOWS),
         ]);
 
-        $dailyTotals = $this->getDailyTotalsPerBudget($budgets->modelKeys(), $windows->flatten(1));
+        $dailyTotals = $this->getDailyTotalsPerBudget($budgets, $windows->flatten(1));
 
         return $budgets
             ->map(fn (Budget $budget) => [
@@ -136,26 +139,34 @@ class BudgetService
     /**
      * Spending per budget per day, covering all the given windows, in a single query.
      * Windows start at the beginning of a day and span whole days, so daily totals add up to window totals.
+     * The budgets' categories must be loaded.
      *
-     * @return SupportCollection<int, SupportCollection<string, string>> budget id => [Y-m-d => total]
+     * @return SupportCollection<int, SupportCollection<string, float>> budget id => [Y-m-d => total]
      */
-    private function getDailyTotalsPerBudget(array $budgetIds, SupportCollection $windows): SupportCollection
+    private function getDailyTotalsPerBudget(Collection $budgets, SupportCollection $windows): SupportCollection
     {
         if ($windows->isEmpty()) {
             return collect();
         }
 
-        return DB::table('budget_category')
-            ->join('brands', 'budget_category.category_id', '=', 'brands.category_id')
-            ->join('transactions', 'brands.id', '=', 'transactions.brand_id')
-            ->whereIn('budget_category.budget_id', $budgetIds)
-            ->where('transactions.created_at', '>=', $windows->min(fn ($window) => $window[0]))
-            ->where('transactions.created_at', '<', $windows->max(fn ($window) => $window[1]))
-            ->selectRaw('budget_category.budget_id, DATE(transactions.created_at) as day, SUM(transactions.amount) as total')
-            ->groupBy('budget_category.budget_id', 'day')
-            ->get()
-            ->groupBy('budget_id')
-            ->map(fn (SupportCollection $rows) => $rows->pluck('total', 'day'));
+        $byCategory = $this->ledger->dailyByCategory(
+            $budgets->flatMap(fn (Budget $budget) => $budget->categories->modelKeys())->unique()->values()->all(),
+            $windows->min(fn ($window) => $window[0]),
+            $windows->max(fn ($window) => $window[1])
+        );
+
+        // A budget's day is the sum of its categories' days
+        return $budgets->mapWithKeys(fn (Budget $budget) => [
+            $budget->id => $budget->categories
+                ->map(fn ($category) => $byCategory[$category->id] ?? collect())
+                ->reduce(function (SupportCollection $days, SupportCollection $categoryDays) {
+                    foreach ($categoryDays as $day => $total) {
+                        $days[$day] = ($days[$day] ?? 0) + $total;
+                    }
+
+                    return $days;
+                }, collect()),
+        ])->toBase();
     }
 
     private function getWindowsSpending(Budget $budget, array $windows, SupportCollection $dailyTotals): array

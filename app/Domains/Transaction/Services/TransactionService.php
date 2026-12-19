@@ -99,12 +99,10 @@ class TransactionService
         return $transaction;
     }
 
+    // The Assistant still asks here; new code reads totals from the Ledger
     public function getExpensesTotal(Carbon $from, Carbon $to): float
     {
-        return (float) Transaction::query()
-            ->expenses()
-            ->whereBetween('created_at', [$from, $to])
-            ->sum('amount');
+        return app(Ledger::class)->spending([$from, $to]);
     }
 }
 

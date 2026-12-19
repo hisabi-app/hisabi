@@ -2,6 +2,7 @@
 
 namespace App\Domains\Metrics\Metrics;
 
+use App\Domains\Category\Models\Category;
 use App\Domains\Metrics\Metric;
 use App\Domains\Transaction\Models\Transaction;
 
@@ -14,19 +15,16 @@ class TopBrandsMetric extends Metric
 
     public function calculate(): array
     {
-        $query = Transaction::query()
-            ->expenses()
-            ->selectRaw('brand_id, SUM(amount) as total, COUNT(*) as count')
-            ->groupBy('brand_id')
-            ->orderByDesc('total')
-            ->limit(self::LIMIT)
-            ->with('brand.category');
+        $spending = $this->ledger()->ofType(Category::EXPENSES);
 
         if ($range = $this->getDayRange()) {
-            $query->whereBetween('created_at', $range);
+            $spending->whereBetween('created_at', $range);
         }
 
-        return $query->get()
+        return $this->ledger()->byBrand($spending)
+            ->limit(self::LIMIT)
+            ->with('brand.category')
+            ->get()
             ->map(fn (Transaction $row) => [
                 'id' => $row->brand_id,
                 'name' => $row->brand?->name,
