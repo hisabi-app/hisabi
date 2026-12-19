@@ -2,7 +2,7 @@
 
 namespace Tests\Feature\Assistant;
 
-use App\Domains\Assistant\Services\LookupService;
+use App\Domains\AI\Services\LookupService;
 use App\Domains\Brand\Models\Brand;
 use App\Domains\Category\Models\Category;
 use App\Domains\Transaction\Models\Transaction;
