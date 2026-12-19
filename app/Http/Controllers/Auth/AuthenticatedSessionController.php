@@ -29,7 +29,7 @@ class AuthenticatedSessionController extends Controller
      * Handle an incoming authentication request.
      *
      * @param  \App\Http\Requests\Auth\LoginRequest  $request
-     * @return \Illuminate\Http\RedirectResponse
+     * @return \Symfony\Component\HttpFoundation\Response
      */
     public function store(LoginRequest $request)
     {
@@ -37,7 +37,15 @@ class AuthenticatedSessionController extends Controller
 
         $request->session()->regenerate();
 
-        return redirect()->intended(RouteServiceProvider::HOME);
+        $intended = redirect()->intended(RouteServiceProvider::HOME);
+
+        // Signing in on the way to approving an AI app: approving can send the browser straight on to the app,
+        // which an Inertia visit can't follow, so that page loads in full
+        if (str_starts_with($intended->getTargetUrl(), route('passport.authorizations.authorize'))) {
+            return Inertia::location($intended->getTargetUrl());
+        }
+
+        return $intended;
     }
 
     /**

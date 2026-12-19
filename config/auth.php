@@ -40,6 +40,12 @@ return [
             'driver' => 'session',
             'provider' => 'users',
         ],
+
+        // AI apps over MCP (/mcp), with an OAuth token from Passport
+        'api' => [
+            'driver' => 'passport',
+            'provider' => 'mcp_users',
+        ],
     ],
 
     /*
@@ -63,6 +69,12 @@ return [
         'users' => [
             'driver' => 'eloquent',
             'model' => App\Models\User::class,
+        ],
+
+        // The same users, on the model that carries Passport's tokens (see McpUser)
+        'mcp_users' => [
+            'driver' => 'eloquent',
+            'model' => App\Domains\AI\Models\McpUser::class,
         ],
 
         // 'users' => [

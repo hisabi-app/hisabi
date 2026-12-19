@@ -69,5 +69,12 @@ class RouteServiceProvider extends ServiceProvider
                 Limit::perDay(300)->by("day:{$key}"),
             ];
         });
+
+        // An AI app over MCP, per connection: plenty for a conversation, not for a runaway loop
+        RateLimiter::for('mcp', function (Request $request) {
+            $connection = $request->user()?->currentAccessToken()?->oauth_client_id;
+
+            return Limit::perMinute(120)->by($connection ? "client:{$connection}" : ($request->user()?->getAuthIdentifier() ?: $request->ip()));
+        });
     }
 }

@@ -18,6 +18,7 @@
 - [x] 🎯 **Budgets:** monthly, weekly, yearly or custom, shown as rings, with history to compare periods
 - [x] 📊 **Insights:** net worth, where your income went, spending by category, by month and by brand, with the detailed charts one tap away
 - [x] 📺 **Kitchen display:** a full-screen view for a tablet on the wall that goes dark at night
+- [x] 🤖 **AI apps:** ask Claude, ChatGPT or any app that speaks MCP about your money, once you've approved it in Hisabi
 - [x] 📱 **Phone friendly:** a bottom dock on phones, a floating sidebar on laptops
 - [x] 🔐 **Self-hosted:** your data stays on your own server
 - [x] 📤 **Export:** download every transaction as a CSV from Settings, ready for Numbers, Excel or Google Sheets
@@ -65,6 +66,17 @@ To have new bank SMS arrive by themselves, see [tools/mac-sms-sync](tools/mac-sm
 
 1. Keep the tablet logged in by setting `SESSION_LIFETIME=525600` (a year, in minutes) in `.env`, then run `php artisan config:clear`.
 2. On the tablet, install a kiosk browser such as [Fully Kiosk Browser](https://www.fully-kiosk.com), set its start URL to `http://<your-hisabi>/kiosk`, turn on *Keep Screen On* and *Launch on Boot*, and log in once.
+
+## 🤖 AI apps
+
+Ask about your money from Claude, ChatGPT or any other app that speaks [MCP](https://modelcontextprotocol.io), on the web, your phone or your desktop:
+
+1. In the app, add a custom connector with the address `https://<your-hisabi>/mcp`.
+2. Sign in to Hisabi when it asks, then choose **See and change** or **See only** and allow it.
+
+For now an app can only look things up: spending, breakdowns, trends, balances, budgets and transactions, notes included. You'll see its name on the approval screen along with the address it returns to, so you know which app you're letting in. Most apps only connect over HTTPS, so install with `--domain`.
+
+The sign-ins are signed with keys that `install.sh` makes for you. On a server you set up another way, run `php artisan passport:keys` once after deploying.
 
 ## 🧑‍💻 Contributing
 

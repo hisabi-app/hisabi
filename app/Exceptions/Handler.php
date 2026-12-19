@@ -37,5 +37,9 @@ class Handler extends ExceptionHandler
         $this->reportable(function (Throwable $e) {
             //
         });
+
+        // AI apps don't follow a redirect to the login page: they need the 401 (with its WWW-Authenticate
+        // header, which starts OAuth) or 403, whatever they send as Accept
+        $this->shouldRenderJsonWhen(fn ($request) => $request->is('mcp', 'oauth/token', 'oauth/register') || $request->expectsJson());
     }
 }
