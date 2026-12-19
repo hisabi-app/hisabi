@@ -90,27 +90,31 @@ class BudgetService
             ->all();
     }
 
-    public function create(array $data): Budget
+    /**
+     * @param string|null $endAt The last day of a custom budget; recurring budgets don't end
+     * @param int[] $categoryIds
+     */
+    public function create(string $name, float $amount, string $reoccurrence, string $startAt, ?string $endAt, array $categoryIds): Budget
     {
         $budget = Budget::create([
-            'name' => $data['name'],
-            'amount' => $data['amount'],
-            'reoccurrence' => $data['reoccurrence'],
+            'name' => $name,
+            'amount' => $amount,
+            'reoccurrence' => $reoccurrence,
             'period' => 1,
             'saving' => false,
-            'start_at' => Carbon::parse($data['start_at'])->startOfDay(),
+            'start_at' => Carbon::parse($startAt)->startOfDay(),
             // end_at is the first day after the budget, like the end of a recurring window, so its last day counts in full
-            'end_at' => isset($data['end_at']) ? Carbon::parse($data['end_at'])->addDay()->startOfDay() : null,
+            'end_at' => $endAt !== null ? Carbon::parse($endAt)->addDay()->startOfDay() : null,
         ]);
-        $budget->categories()->attach($data['category_ids']);
+        $budget->categories()->attach($categoryIds);
 
         return $budget;
     }
 
-    public function update(int $id, array $data): Budget
+    public function update(int $id, float $amount): Budget
     {
         $budget = Budget::findOrFail($id);
-        $budget->update($data);
+        $budget->update(['amount' => $amount]);
         return $budget;
     }
 

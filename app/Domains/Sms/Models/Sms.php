@@ -14,7 +14,8 @@ class Sms extends Model implements Searchable
 {
     use HasFactory;
 
-    protected $guarded = [];
+    // fingerprint is worked out from the body on every save, never set from outside
+    protected $fillable = ['body', 'meta', 'transaction_id', 'external_id', 'sender', 'received_at'];
 
     protected $casts = [
         'meta' => 'array',

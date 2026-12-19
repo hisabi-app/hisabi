@@ -14,7 +14,10 @@ class CreateSmsCommandHandler
     public function handle(CreateSmsCommand $command): CreateSmsCommandResponse
     {
         return DB::transaction(function () use ($command) {
-            $smsCollection = $this->smsService->create($command->data);
+            $smsCollection = $this->smsService->create(
+                body: $command->data['body'],
+                createdAt: $command->data['created_at'] ?? null,
+            );
             return new CreateSmsCommandResponse($smsCollection);
         });
     }

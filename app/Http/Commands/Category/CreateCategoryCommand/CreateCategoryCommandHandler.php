@@ -14,7 +14,12 @@ class CreateCategoryCommandHandler
     public function handle(CreateCategoryCommand $command): CreateCategoryCommandResponse
     {
         return DB::transaction(function () use ($command) {
-            $category = $this->categoryService->create($command->data);
+            $category = $this->categoryService->create(
+                name: $command->data['name'],
+                type: $command->data['type'],
+                color: $command->data['color'],
+                icon: $command->data['icon'],
+            );
             return new CreateCategoryCommandResponse($category);
         });
     }

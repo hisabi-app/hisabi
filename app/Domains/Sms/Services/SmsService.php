@@ -28,13 +28,12 @@ class SmsService
      * Pasted text: each message in it is read once. A message that's already stored
      * (pasted before, or sent by the Mac) comes back marked as already added.
      */
-    public function create(array $data): Collection
+    public function create(string $body, ?string $createdAt = null): Collection
     {
-        $createdAt = $data['created_at'] ?? null;
-        $messages = $this->smsTransactionProcessor->split($data['body']);
+        $messages = $this->smsTransactionProcessor->split($body);
 
         // One message the Mac sent whole, pasted again with its line breaks
-        if (count($messages) > 1 && $existing = Sms::findSameText($data['body'])) {
+        if (count($messages) > 1 && $existing = Sms::findSameText($body)) {
             return collect([$this->readAgain($existing, $createdAt)]);
         }
 
@@ -91,10 +90,10 @@ class SmsService
         return $this->result($guid, self::CREATED, $sms->transaction_id);
     }
 
-    public function update(int $id, array $data): Sms
+    public function update(int $id, string $body): Sms
     {
         $sms = Sms::findOrFail($id);
-        $sms->update($data);
+        $sms->update(['body' => $body]);
         return $sms->fresh();
     }
 

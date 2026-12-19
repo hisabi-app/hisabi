@@ -14,7 +14,7 @@ class UpdateBudgetCommandHandler
     public function handle(UpdateBudgetCommand $command): UpdateBudgetCommandResponse
     {
         return DB::transaction(function () use ($command) {
-            $budget = $this->budgetService->update($command->id, $command->data);
+            $budget = $this->budgetService->update($command->id, amount: (float) $command->data['amount']);
             return new UpdateBudgetCommandResponse($budget);
         });
     }

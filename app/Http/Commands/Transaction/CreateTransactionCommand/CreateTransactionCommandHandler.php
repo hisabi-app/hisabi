@@ -14,7 +14,12 @@ class CreateTransactionCommandHandler
     public function handle(CreateTransactionCommand $command): CreateTransactionCommandResponse
     {
         return DB::transaction(function () use ($command) {
-            $transaction = $this->transactionService->create($command->data);
+            $transaction = $this->transactionService->create(
+                amount: (float) $command->data['amount'],
+                brandId: (int) $command->data['brand_id'],
+                createdAt: $command->data['created_at'],
+                note: $command->data['note'] ?? null,
+            );
             return new CreateTransactionCommandResponse($transaction);
         });
     }

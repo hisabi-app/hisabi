@@ -14,7 +14,11 @@ class CreateBrandCommandHandler
     public function handle(CreateBrandCommand $command): CreateBrandCommandResponse
     {
         return DB::transaction(function () use ($command) {
-            $brand = $this->brandService->create($command->data);
+            $brand = $this->brandService->create(
+                name: $command->data['name'],
+                categoryId: (int) $command->data['category_id'],
+                aliases: $command->data['aliases'] ?? null,
+            );
             return new CreateBrandCommandResponse($brand);
         });
     }

@@ -53,15 +53,33 @@ class BrandService
             ->get();
     }
 
-    public function create(array $data): Brand
+    public function create(string $name, ?int $categoryId = null, ?array $aliases = null): Brand
     {
-        return Brand::create($data);
+        return Brand::create([
+            'name' => $name,
+            'category_id' => $categoryId,
+            'aliases' => $aliases ?: null,
+        ]);
     }
 
-    public function update(int $id, array $data): Brand
+    /**
+     * Changes only what's given: null leaves a field as it is, and empty aliases clear them.
+     */
+    public function update(int $id, ?string $name = null, ?int $categoryId = null, ?array $aliases = null): Brand
     {
         $brand = Brand::findOrFail($id);
-        $brand->update($data);
+
+        $changes = array_filter([
+            'name' => $name,
+            'category_id' => $categoryId,
+        ], fn ($value) => $value !== null);
+
+        if ($aliases !== null) {
+            $changes['aliases'] = $aliases ?: null;
+        }
+
+        $brand->update($changes);
+
         return $brand;
     }
 

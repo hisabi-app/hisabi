@@ -4,6 +4,7 @@ namespace App\Domains\Transaction\Services;
 
 use App\Domains\Transaction\Models\Transaction;
 use Carbon\Carbon;
+use DateTimeInterface;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Support\LazyCollection;
 use Spatie\QueryBuilder\QueryBuilder;
@@ -54,15 +55,40 @@ class TransactionService
             ->lazy(500);
     }
 
-    public function create(array $data): Transaction
+    public function create(float $amount, int $brandId, DateTimeInterface|string $createdAt, ?string $note = null): Transaction
     {
-        return Transaction::query()->create($data);
+        return Transaction::query()->create([
+            'amount' => $amount,
+            'brand_id' => $brandId,
+            'created_at' => $createdAt,
+            'note' => $note,
+        ]);
     }
 
-    public function update(int $id, array $data): Transaction
-    {
+    /**
+     * Changes only what's given: null leaves a field as it is, and an empty note clears it.
+     */
+    public function update(
+        int $id,
+        ?float $amount = null,
+        ?int $brandId = null,
+        DateTimeInterface|string|null $createdAt = null,
+        ?string $note = null,
+    ): Transaction {
         $transaction = Transaction::query()->findOrFail($id);
-        $transaction->update($data);
+
+        $changes = array_filter([
+            'amount' => $amount,
+            'brand_id' => $brandId,
+            'created_at' => $createdAt,
+        ], fn ($value) => $value !== null);
+
+        if ($note !== null) {
+            $changes['note'] = $note === '' ? null : $note;
+        }
+
+        $transaction->update($changes);
+
         return $transaction->fresh();
     }
 

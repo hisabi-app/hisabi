@@ -7,6 +7,7 @@ use App\Domains\Brand\Models\Brand;
 use App\Domains\Brand\Services\BrandMatcher;
 use Illuminate\Database\Events\TransactionRolledBack;
 use Illuminate\Support\Facades\Event;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\ServiceProvider;
 use App\BusinessLogic\SmsTemplateDetector;
 use App\BusinessLogic\SmsTransactionProcessor;
@@ -44,5 +45,8 @@ class AppServiceProvider extends ServiceProvider
 
         // A brand made inside a rolled-back savepoint (a sync message that lost a race) no longer exists
         Event::listen(TransactionRolledBack::class, fn () => $this->app->make(BrandMatcher::class)->forget());
+
+        // Outside production, a write naming a column that isn't fillable fails loudly instead of being dropped
+        Model::preventSilentlyDiscardingAttributes(! $this->app->isProduction());
     }
 }

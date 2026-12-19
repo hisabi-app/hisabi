@@ -14,7 +14,14 @@ class CreateBudgetCommandHandler
     public function handle(CreateBudgetCommand $command): CreateBudgetCommandResponse
     {
         return DB::transaction(function () use ($command) {
-            $budget = $this->budgetService->create($command->data);
+            $budget = $this->budgetService->create(
+                name: $command->data['name'],
+                amount: (float) $command->data['amount'],
+                reoccurrence: $command->data['reoccurrence'],
+                startAt: $command->data['start_at'],
+                endAt: $command->data['end_at'] ?? null,
+                categoryIds: $command->data['category_ids'],
+            );
             return new CreateBudgetCommandResponse($budget);
         });
     }

@@ -15,7 +15,8 @@ class Transaction extends Model
 {
     use HasFactory;
 
-    protected $guarded = [];
+    // created_at is the transaction's date, from the SMS or the form
+    protected $fillable = ['amount', 'brand_id', 'note', 'created_at'];
 
     /**
      * Create a new factory instance for the model.

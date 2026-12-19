@@ -98,7 +98,7 @@ class BrandMatcherTest extends TestCase
     {
         $this->assertNull($this->matcher()->match('HARBOR BOOKS DUBAI'));
 
-        $books = app(BrandService::class)->create(['name' => 'Harbor Books']);
+        $books = app(BrandService::class)->create(name: 'Harbor Books');
 
         $this->assertTrue($books->is($this->matcher()->match('HARBOR BOOKS DUBAI')));
     }
@@ -108,7 +108,7 @@ class BrandMatcherTest extends TestCase
         $brand = Brand::factory()->create(['name' => 'Old Name']);
         $this->assertTrue($brand->is($this->matcher()->match('OLD NAME 1')));
 
-        app(BrandService::class)->update($brand->id, ['name' => 'New Name', 'aliases' => ['SAMPLE*SHOP']]);
+        app(BrandService::class)->update($brand->id, name: 'New Name', aliases: ['SAMPLE*SHOP']);
 
         $this->assertNull($this->matcher()->match('OLD NAME 1'));
         $this->assertTrue($brand->is($this->matcher()->match('NEW NAME 1')));

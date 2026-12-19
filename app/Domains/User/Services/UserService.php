@@ -8,29 +8,37 @@ use Illuminate\Validation\ValidationException;
 
 class UserService
 {
-    public function updateProfile(int $id, array $data): User
-    {
+    /**
+     * Changes only what's given: null leaves a field as it is.
+     */
+    public function updateProfile(
+        int $id,
+        ?string $name = null,
+        ?string $email = null,
+        ?string $password = null,
+        ?string $currentPassword = null,
+    ): User {
         $user = User::findOrFail($id);
 
         $updateData = [];
 
-        if (isset($data['name'])) {
-            $updateData['name'] = $data['name'];
+        if ($name !== null) {
+            $updateData['name'] = $name;
         }
 
-        if (isset($data['email'])) {
-            $updateData['email'] = $data['email'];
+        if ($email !== null) {
+            $updateData['email'] = $email;
         }
 
-        if (isset($data['password']) && !empty($data['password'])) {
+        if (!empty($password)) {
             // Verify current password before allowing password change
-            if (!isset($data['currentPassword']) || !Hash::check($data['currentPassword'], $user->password)) {
+            if ($currentPassword === null || !Hash::check($currentPassword, $user->password)) {
                 throw ValidationException::withMessages([
                     'currentPassword' => ['The current password is incorrect.'],
                 ]);
             }
 
-            $updateData['password'] = Hash::make($data['password']);
+            $updateData['password'] = Hash::make($password);
         }
 
         $user->update($updateData);
