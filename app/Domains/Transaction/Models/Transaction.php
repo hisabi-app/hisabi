@@ -3,6 +3,7 @@
 namespace App\Domains\Transaction\Models;
 
 use App\Domains\Brand\Models\Brand;
+use App\Domains\Brand\Services\BrandMatcher;
 use Database\Factories\TransactionFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -71,7 +72,7 @@ class Transaction extends Model
             return;
         }
 
-        $brand = Brand::findOrCreateNew($brandFromSms);
+        $brand = app(BrandMatcher::class)->matchOrCreate($brandFromSms);
 
         $amount = (float) filter_var($amountFromSms, FILTER_SANITIZE_NUMBER_FLOAT, FILTER_FLAG_ALLOW_FRACTION);
         $transactionDatetime = $transactionDatetimeFromSMS ? Carbon::parse($transactionDatetimeFromSMS) : now();
