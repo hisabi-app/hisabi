@@ -137,7 +137,11 @@ export default function Index({ auth }: { auth: any }) {
     }, [transactions]);
 
     const chips = [
-        filters.brandId && { key: 'brand', label: allBrands.find((brand) => brand.id == filters.brandId)?.name ?? 'Brand', clear: { ...filters, brandId: '' } },
+        filters.brandId && {
+            key: 'brand',
+            label: filters.brandId === 'none' ? 'No brand' : (allBrands.find((brand) => brand.id == filters.brandId)?.name ?? 'Brand'),
+            clear: { ...filters, brandId: '' },
+        },
         filters.categoryId && { key: 'category', label: allCategories.find((category) => category.id == filters.categoryId)?.name ?? 'Category', clear: { ...filters, categoryId: '' } },
         filters.dateFrom && filters.dateTo && { key: 'date', label: `${format(parseISO(filters.dateFrom), 'd MMM')} to ${format(parseISO(filters.dateTo), 'd MMM yyyy')}`, clear: { ...filters, dateFrom: '', dateTo: '' } },
     ].filter(Boolean) as { key: string; label: string; clear: typeof initialFilters }[];
@@ -216,7 +220,11 @@ export default function Index({ auth }: { auth: any }) {
                                             {transaction.brand.name}
                                         </button>
                                         <p className="col-start-2 truncate text-[12.5px] text-muted-foreground">
-                                            {category ? (
+                                            {transaction.brand.id === null ? (
+                                                <button type="button" onClick={() => setEditItem(transaction)} className="font-semibold text-info hover:underline">
+                                                    Choose a brand
+                                                </button>
+                                            ) : category ? (
                                                 category.name
                                             ) : (
                                                 <button type="button" onClick={chooseCategories} className="font-semibold text-info hover:underline">

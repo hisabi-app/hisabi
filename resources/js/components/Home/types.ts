@@ -44,8 +44,9 @@ export interface Transaction {
     amount: number | string;
     note: string | null;
     created_at: string;
+    // id is null when the brand was deleted; name is then "No brand"
     brand: {
-        id: number;
+        id: number | null;
         name: string;
         category: (CategorySummary & { type: string }) | null;
     };
@@ -62,6 +63,7 @@ export interface HomeData {
         brands: { count: number; items: UncategorizedBrand[] };
         budgets: AttentionBudget[];
         unparsed_sms: number;
+        no_brand: number;
     };
     month: {
         spent: number;

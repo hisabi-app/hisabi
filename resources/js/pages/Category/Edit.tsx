@@ -50,6 +50,14 @@ export default function Edit({ category, onUpdate, onDelete, onClose }) {
             .catch(console.error);
     };
 
+    const brandCount = category?.brandsCount ?? 0;
+    const deleteNote =
+        brandCount === 1
+            ? 'Deleting it leaves its brand without a category until you pick one.'
+            : brandCount > 1
+              ? `Deleting it leaves its ${brandCount} brands without a category until you pick one.`
+              : null;
+
     const handleDelete = () => {
         if (!category) return;
 
@@ -115,6 +123,8 @@ export default function Edit({ category, onUpdate, onDelete, onClose }) {
                                     </TabsList>
                                 </Tabs>
                             </div>
+
+                            {deleteNote && <p className="text-[12.5px] text-muted-foreground">{deleteNote}</p>}
 
                             <div className="flex items-center justify-end pt-2 gap-2">
                                 <LongPressButton onLongPress={handleDelete}>
