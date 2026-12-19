@@ -14,6 +14,8 @@
         "inertiajs/inertia-laravel": "^2.0",
         "laravel/ai": "^1.4",
         "laravel/framework": "^12.0",
+        "laravel/mcp": "^1.4",
+        "laravel/passport": "^13",
         "laravel/sanctum": "^4.0",
         "laravel/tinker": "^2.10",
         "spatie/laravel-activitylog": "^5.1",

@@ -76,7 +76,9 @@ abstract class LookupTool implements Tool
             return null;
         }
 
-        [$brand, $closest] = $this->lookup->findBrand((string) $request['brand']);
+        // Resolve the category too, so "Others" in Transport doesn't pick Groceries' older one
+        $category = $this->category($request);
+        [$brand, $closest] = $this->lookup->findBrand((string) $request['brand'], $category instanceof Category ? $category : null);
 
         return $brand ?? $this->notFound('brand', $request['brand'], $closest);
     }

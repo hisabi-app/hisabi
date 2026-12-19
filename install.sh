@@ -228,6 +228,9 @@ fi
 
 say "Migrating the database"
 artisan migrate --force
+# The keys that sign AI apps' sign-ins (OAuth, for /mcp), made once and kept like the .env
+# (without the private key no token can be valid, so a public one left on its own is replaced)
+[ -f "$APP_DIR/storage/oauth-private.key" ] || artisan passport:keys --force
 # No config:cache, so changes to .env and config/hisabi.php (SMS templates) apply right away
 artisan config:clear
 artisan route:cache
