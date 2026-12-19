@@ -1,3 +1,4 @@
+import { expect, it } from '@jest/globals';
 import { daySpent } from '../transactions';
 
 const item = (amount: number, category: { type: string } | null, brandId: number | null = 1) => ({
