@@ -12,8 +12,10 @@ use App\Domains\AI\Mcp\Tools\Trend;
 use App\Domains\AI\Models\McpUser;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Testing\TestResponse;
 use Laravel\Passport\Passport;
+use League\OAuth2\Server\Exception\OAuthServerException;
 use Tests\TestCase;
 
 /**
@@ -96,6 +98,17 @@ class McpEndpointTest extends TestCase
         }
     }
 
+    public function test_a_fake_bearer_token_is_rejected_without_logging_a_stack_trace(): void
+    {
+        Exceptions::fake();
+
+        $this->postJson('/mcp', $this->message('tools/list'), ['Accept' => 'application/json, text/event-stream', 'Authorization' => 'Bearer not-a-token'])
+            ->assertUnauthorized();
+
+        // An invalid bearer token is expected input from the open internet, not something to log at error level
+        Exceptions::assertNotReported(OAuthServerException::class);
+    }
+
     public function test_the_sms_sync_token_does_not_open_it(): void
     {
         $token = $this->user->createToken('mac', ['sms:sync'])->plainTextToken;
@@ -141,6 +154,43 @@ class McpEndpointTest extends TestCase
 
             $this->assertSame(['mcp:read', 'mcp:write'], unserialize($cached->getAction('uses'))->getClosure()()->getData(true)['scopes_supported']);
         }
+    }
+
+    public function test_only_one_route_answers_registration_and_it_is_throttled(): void
+    {
+        $route = app('router')->getRoutes()->getByName('mcp.oauth.register');
+
+        $this->assertSame(['POST'], array_values(array_diff($route->methods(), ['HEAD'])));
+        $this->assertContains('throttle:mcp-register', $route->middleware());
+    }
+
+    public function test_registration_is_capped_per_minute_per_ip(): void
+    {
+        for ($i = 0; $i < 5; $i++) {
+            $this->registerClient("App {$i}")->assertCreated();
+        }
+
+        $this->registerClient('App 6')->assertStatus(429);
+    }
+
+    public function test_registration_is_capped_per_day_per_ip(): void
+    {
+        for ($minute = 0; $minute < 4; $minute++) {
+            $this->travel(70)->seconds();
+
+            for ($i = 0; $i < 5; $i++) {
+                $this->registerClient("App {$minute}-{$i}")->assertCreated();
+            }
+        }
+
+        $this->travel(70)->seconds();
+
+        $this->registerClient('App 21')->assertStatus(429);
+    }
+
+    private function registerClient(string $name): TestResponse
+    {
+        return $this->postJson('/oauth/register', ['client_name' => $name, 'redirect_uris' => ['https://app.example/callback']]);
     }
 
     private function mcp(string $method, array $params = []): TestResponse

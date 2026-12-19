@@ -4,6 +4,7 @@ namespace App\Domains\AI\Mcp;
 
 use Illuminate\Routing\Route;
 use Illuminate\Support\Facades\Route as Router;
+use Laravel\Mcp\Server\Http\Controllers\OAuthRegisterController;
 use Laravel\Mcp\Server\Registrar as McpRegistrar;
 
 /**
@@ -37,6 +38,14 @@ class Registrar extends McpRegistrar
         Router::get('/.well-known/oauth-authorization-server/{path}', static fn () => response()->json(self::authorizationServerMetadata($oauthPrefix)))
             ->where('path', '.*')
             ->name('mcp.oauth.authorization-server.nested');
+
+        if ($registration) {
+            // Registration again, replacing laravel/mcp's: a client registers with no account at all, so on top
+            // of routes/ai.php's 20-a-minute (left for discovery), cap it per IP or a script fills the disk
+            Router::post("{$oauthPrefix}/register", OAuthRegisterController::class)
+                ->name('mcp.oauth.register')
+                ->middleware('throttle:mcp-register');
+        }
     }
 
     protected static function authorizationServerMetadata(string $oauthPrefix): array

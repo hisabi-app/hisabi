@@ -3,6 +3,7 @@
 namespace App\Exceptions;
 
 use Illuminate\Foundation\Exceptions\Handler as ExceptionHandler;
+use League\OAuth2\Server\Exception\OAuthServerException;
 use Throwable;
 
 class Handler extends ExceptionHandler
@@ -13,7 +14,9 @@ class Handler extends ExceptionHandler
      * @var array<int, class-string<Throwable>>
      */
     protected $dontReport = [
-        //
+        // An invalid, expired or revoked bearer token on /mcp is expected input from the open internet,
+        // not an error: without this, every scripted "Bearer x" logs a full stack trace
+        OAuthServerException::class,
     ];
 
     /**
