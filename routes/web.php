@@ -1,7 +1,5 @@
 <?php
 
-use Illuminate\Http\Request;
-use App\Contracts\ReportManager;
 use Illuminate\Support\Facades\Route;
 use App\Http\Controllers\BrandController;
 use App\Http\Controllers\BudgetController;
@@ -26,18 +24,6 @@ Route::middleware(['auth'])->group(function () {
     Route::get('/categories', [CategoryController::class, 'index'])->name('categories');
     Route::get('/settings', [SettingsController::class, 'index'])->name('settings');
     Route::get('/kiosk', [KioskController::class, 'index'])->name('kiosk');
-    Route::get('/report', function (Request $request) {
-        $start_date = $request->query('start_date');
-        $end_date = $request->query('end_date');
-
-        $data = [
-            'sections' => app(ReportManager::class)->generate($start_date, $end_date),
-            'currency' => config('hisabi.currency'),
-            'range' => $start_date && $end_date ? $start_date . ' - ' . $end_date : now()->format('F Y')
-        ];
-
-        return view('report', $data);
-    });
 
     Route::prefix('api/v1')->group(function () {
         Route::get('/transactions/export', [\App\Http\Controllers\Api\V1\TransactionController::class, 'export']);

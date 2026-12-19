@@ -15,8 +15,6 @@ class Kernel extends ConsoleKernel
      */
     protected function schedule(Schedule $schedule)
     {
-        $schedule->command('hisabi:report')->onOneServer()->lastDayOfMonth('23:00');
-
         $schedule->command('cache:prune-stale-tags')->hourly();
 
     }
