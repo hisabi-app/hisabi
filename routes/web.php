@@ -40,6 +40,7 @@ Route::middleware(['auth'])->group(function () {
     });
 
     Route::prefix('api/v1')->group(function () {
+        Route::get('/transactions/export', [\App\Http\Controllers\Api\V1\TransactionController::class, 'export']);
         Route::apiResource('transactions', \App\Http\Controllers\Api\V1\TransactionController::class)
             ->except(['show']);
         Route::get('/brands', [\App\Http\Controllers\Api\V1\BrandController::class, 'index']);

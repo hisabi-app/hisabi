@@ -5,6 +5,7 @@ namespace App\Domains\Transaction\Services;
 use App\Domains\Transaction\Models\Transaction;
 use Carbon\Carbon;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
+use Illuminate\Support\LazyCollection;
 use Spatie\QueryBuilder\QueryBuilder;
 use Spatie\QueryBuilder\AllowedFilter;
 
@@ -41,6 +42,16 @@ class TransactionService
             ->defaultSort('-id')
             ->with(['brand.category'])
             ->paginate($perPage);
+    }
+
+    // Every transaction, oldest first, read a chunk at a time
+    public function getAllForExport(): LazyCollection
+    {
+        return Transaction::query()
+            ->with(['brand.category'])
+            ->orderBy('created_at')
+            ->orderBy('id')
+            ->lazy(500);
     }
 
     public function create(array $data): Transaction

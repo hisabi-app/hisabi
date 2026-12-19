@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
-import { Head, Link } from '@inertiajs/react';
-import { CheckIcon, MonitorIcon, SignOutIcon } from '@phosphor-icons/react';
+import { Head, Link, usePage } from '@inertiajs/react';
+import { CheckIcon, DownloadSimpleIcon, MonitorIcon, SignOutIcon } from '@phosphor-icons/react';
 
 import Authenticated from '@/Layouts/Authenticated';
+import type { Navigation } from '@/components/Shell/navigation';
 import PageHeader from '@/components/Wallet/PageHeader';
 import Panel from '@/components/Wallet/Panel';
 import { Button } from '@/components/ui/button';
@@ -49,6 +50,7 @@ function Feedback({ message }: { message: Message }) {
 }
 
 export default function Index({ auth }: { auth: { user: User } }) {
+    const { nav } = usePage<{ nav?: Navigation | null }>().props;
     const [name, setName] = useState(auth.user.name);
     const [email, setEmail] = useState(auth.user.email);
     const [currentPassword, setCurrentPassword] = useState('');
@@ -158,7 +160,21 @@ export default function Index({ auth }: { auth: { user: User } }) {
                     </div>
                 </Panel>
 
-                <Panel index={4}>
+                {nav?.stage !== 'new' && (
+                    <Panel title="Export" index={4}>
+                        <div className="flex flex-wrap items-center justify-between gap-3 py-1">
+                            <p className="max-w-md text-muted-foreground">Every transaction in a CSV file, with its date, amount, brand, category and note. It opens in Numbers, Excel or Google Sheets.</p>
+                            <Button variant="secondary" asChild>
+                                <a href="/api/v1/transactions/export" download>
+                                    <DownloadSimpleIcon aria-hidden="true" />
+                                    Download CSV
+                                </a>
+                            </Button>
+                        </div>
+                    </Panel>
+                )}
+
+                <Panel index={5}>
                     <div className="flex flex-wrap items-center justify-between gap-3">
                         <p className="text-muted-foreground">
                             Signed in as <b className="font-semibold text-foreground">{auth.user.email}</b>

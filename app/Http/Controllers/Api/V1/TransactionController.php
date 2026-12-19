@@ -5,6 +5,8 @@ namespace App\Http\Controllers\Api\V1;
 use App\Http\Controllers\Controller;
 use App\Http\Queries\Transaction\GetTransactionsQuery\GetTransactionsQuery;
 use App\Http\Queries\Transaction\GetTransactionsQuery\GetTransactionsQueryHandler;
+use App\Http\Queries\Transaction\ExportTransactionsQuery\ExportTransactionsQuery;
+use App\Http\Queries\Transaction\ExportTransactionsQuery\ExportTransactionsQueryHandler;
 use App\Http\Commands\Transaction\CreateTransactionCommand\CreateTransactionCommand;
 use App\Http\Commands\Transaction\CreateTransactionCommand\CreateTransactionCommandHandler;
 use App\Http\Commands\Transaction\UpdateTransactionCommand\UpdateTransactionCommand;
@@ -15,11 +17,13 @@ use App\Http\Requests\Api\V1\CreateTransactionRequest;
 use App\Http\Requests\Api\V1\UpdateTransactionRequest;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class TransactionController extends Controller
 {
     public function __construct(
         private readonly GetTransactionsQueryHandler $getTransactionsQueryHandler,
+        private readonly ExportTransactionsQueryHandler $exportTransactionsQueryHandler,
         private readonly CreateTransactionCommandHandler $createTransactionCommandHandler,
         private readonly UpdateTransactionCommandHandler $updateTransactionCommandHandler,
         private readonly DeleteTransactionCommandHandler $deleteTransactionCommandHandler
@@ -32,6 +36,13 @@ class TransactionController extends Controller
         );
 
         return $this->getTransactionsQueryHandler->handle($query)->toResponse();
+    }
+
+    public function export(): StreamedResponse
+    {
+        $query = new ExportTransactionsQuery();
+
+        return $this->exportTransactionsQueryHandler->handle($query)->toResponse();
     }
 
     public function store(CreateTransactionRequest $request): JsonResponse

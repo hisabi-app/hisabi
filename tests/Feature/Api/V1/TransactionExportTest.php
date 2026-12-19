@@ -1,0 +1,90 @@
+<?php
+
+namespace Tests\Feature\Api\V1;
+
+use App\Domains\Brand\Models\Brand;
+use App\Domains\Transaction\Models\Transaction;
+use App\Models\Category;
+use App\Models\User;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Tests\TestCase;
+
+class TransactionExportTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private User $user;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->user = User::factory()->create();
+    }
+
+    private function rows(string $csv): array
+    {
+        $this->assertStringStartsWith("\u{FEFF}", $csv);
+
+        $lines = preg_split('/\R/', trim(substr($csv, strlen("\u{FEFF}"))));
+
+        return array_map(fn ($line) => str_getcsv($line, escape: ''), $lines);
+    }
+
+    public function test_it_requires_authentication(): void
+    {
+        $this->getJson('/api/v1/transactions/export')->assertStatus(401);
+    }
+
+    public function test_it_downloads_every_transaction_oldest_first(): void
+    {
+        $this->travelTo('2026-12-19 10:00:00');
+
+        $groceries = Category::factory()->create(['name' => 'Groceries', 'type' => Category::EXPENSES]);
+        $salary = Category::factory()->create(['name' => 'Salary', 'type' => Category::INCOME]);
+        $carrefour = Brand::factory()->create(['name' => 'Carrefour', 'category_id' => $groceries->id]);
+        $employer = Brand::factory()->create(['name' => 'Acme', 'category_id' => $salary->id]);
+
+        Transaction::factory()->create(['brand_id' => $carrefour->id, 'amount' => 45.5, 'note' => 'Weekly shop, milk', 'created_at' => '2026-12-03 18:20:00']);
+        Transaction::factory()->create(['brand_id' => $employer->id, 'amount' => 20000, 'note' => null, 'created_at' => '2026-11-28 09:00:00']);
+
+        $response = $this->actingAs($this->user)->get('/api/v1/transactions/export');
+
+        $response->assertOk()
+            ->assertHeader('Content-Type', 'text/csv; charset=UTF-8')
+            ->assertDownload('hisabi-transactions-2026-12-19.csv');
+
+        $this->assertSame([
+            ['Date', 'Amount (AED)', 'Brand', 'Category', 'Type', 'Note'],
+            ['2026-11-28', '20000.00', 'Acme', 'Salary', 'Income', ''],
+            ['2026-12-03', '45.50', 'Carrefour', 'Groceries', 'Spending', 'Weekly shop, milk'],
+        ], $this->rows($response->streamedContent()));
+    }
+
+    public function test_a_brand_without_a_category_leaves_category_and_type_empty(): void
+    {
+        $brand = Brand::factory()->create(['name' => 'NEW MERCHANT', 'category_id' => null]);
+        Transaction::factory()->create(['brand_id' => $brand->id, 'amount' => 12, 'note' => null, 'created_at' => '2026-12-01']);
+
+        $rows = $this->rows($this->actingAs($this->user)->get('/api/v1/transactions/export')->streamedContent());
+
+        $this->assertSame(['2026-12-01', '12.00', 'NEW MERCHANT', '', '', ''], $rows[1]);
+    }
+
+    public function test_text_that_looks_like_a_formula_stays_text(): void
+    {
+        $brand = Brand::factory()->create(['name' => '=HYPERLINK("x")']);
+        Transaction::factory()->create(['brand_id' => $brand->id, 'note' => '+1 for dinner', 'created_at' => '2026-12-01']);
+
+        $rows = $this->rows($this->actingAs($this->user)->get('/api/v1/transactions/export')->streamedContent());
+
+        $this->assertSame("'=HYPERLINK(\"x\")", $rows[1][2]);
+        $this->assertSame("'+1 for dinner", $rows[1][5]);
+    }
+
+    public function test_with_no_transactions_it_downloads_just_the_header(): void
+    {
+        $rows = $this->rows($this->actingAs($this->user)->get('/api/v1/transactions/export')->streamedContent());
+
+        $this->assertSame([['Date', 'Amount (AED)', 'Brand', 'Category', 'Type', 'Note']], $rows);
+    }
+}
