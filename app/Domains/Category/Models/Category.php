@@ -2,6 +2,8 @@
 
 namespace App\Domains\Category\Models;
 
+use App\Contracts\Searchable;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -11,7 +13,7 @@ use Illuminate\Database\Eloquent\Relations\HasManyThrough;
 use Database\Factories\CategoryFactory;
 use Illuminate\Database\Eloquent\Factories\Factory;
 
-class Category extends Model
+class Category extends Model implements Searchable
 {
     use HasFactory;
 
@@ -42,5 +44,11 @@ class Category extends Model
     public function transactions(): HasManyThrough
     {
         return $this->hasManyThrough(Transaction::class, Brand::class);
+    }
+
+    public static function search($query): Builder
+    {
+        return (new static())->newQuery()
+            ->where('name', 'LIKE', "%$query%");
     }
 }

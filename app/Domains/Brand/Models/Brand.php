@@ -6,7 +6,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Builder;
 use App\Domains\Transaction\Models\Transaction;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
-use App\Models\Category;
+use App\Domains\Category\Models\Category;
 use Database\Factories\BrandFactory;
 use Illuminate\Database\Eloquent\Factories\Factory;
 

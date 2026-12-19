@@ -3,7 +3,7 @@
 namespace Database\Seeders;
 
 use App\Domains\Brand\Models\Brand;
-use App\Models\Category;
+use App\Domains\Category\Models\Category;
 use App\Domains\Transaction\Models\Transaction;
 use Carbon\Carbon;
 use Illuminate\Database\Seeder;

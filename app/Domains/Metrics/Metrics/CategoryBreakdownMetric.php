@@ -4,7 +4,7 @@ namespace App\Domains\Metrics\Metrics;
 
 use App\Domains\Metrics\Metric;
 use App\Domains\Transaction\Models\Transaction;
-use App\Models\Category;
+use App\Domains\Category\Models\Category;
 
 /**
  * Spending per category in the range, biggest first, with what's needed to draw each one.

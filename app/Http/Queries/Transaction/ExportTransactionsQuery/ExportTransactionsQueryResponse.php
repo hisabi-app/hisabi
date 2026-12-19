@@ -3,7 +3,7 @@
 namespace App\Http\Queries\Transaction\ExportTransactionsQuery;
 
 use App\Domains\Transaction\Models\Transaction;
-use App\Models\Category;
+use App\Domains\Category\Models\Category;
 use Illuminate\Support\LazyCollection;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 

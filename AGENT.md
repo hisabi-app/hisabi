@@ -68,9 +68,8 @@ Domain code lives in `app/Domains/<Domain>/{Models,Services}` (Transaction, Bran
 ### Data model
 Category (type: `INCOME` | `EXPENSES` | `SAVINGS` | `INVESTMENT`) → hasMany Brand → hasMany Transaction. A transaction's category is always derived through its brand. Sms optionally belongsTo Transaction. Budget belongsToMany Category. Models are global — there is no per-user scoping.
 
-### Namespace quirks (legacy vs. current)
-- `Category` lives at `App\Models\Category` (not under `app/Domains/Category/Models`, which is what the rest of the code imports) — check existing imports before using either.
-- Insights metrics: `App\Domains\Metrics\Metrics\*` (extend `App\Domains\Metrics\Metric`, constructed with `from`/`to`, implement `calculate(): array`) are what `MetricsController` uses — one route per metric under `/api/v1/metrics/*`. The Insights page uses `income-allocation`, `category-breakdown`, `top-brands`, `spending-over-time`, `net-worth` and `net-worth-trend`; the rest feed the older charts under "More charts". New metrics should use `getDayRange()` so the last day counts in full. `App\Domain\Metrics\*` (singular `Domain`) is an older Nova-style metric system still covered by tests in `tests/Unit/Domain`, but not used by the current API.
+### Metrics
+Insights metrics are `App\Domains\Metrics\Metrics\*` (extend `App\Domains\Metrics\Metric`, constructed with `from`/`to`, implement `calculate(): array`), one route per metric under `/api/v1/metrics/*` (`MetricsController`). The Insights page uses `income-allocation`, `category-breakdown`, `top-brands`, `spending-over-time`, `net-worth` and `net-worth-trend`; the rest feed the older charts under "More charts". New metrics should use `getDayRange()` so the last day counts in full.
 
 ### SMS parsing pipeline
 Bound via contracts in `AppServiceProvider` (`app/Contracts` → `app/BusinessLogic`):
