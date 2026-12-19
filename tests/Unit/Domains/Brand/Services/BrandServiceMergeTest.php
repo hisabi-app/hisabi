@@ -142,4 +142,107 @@ class BrandServiceMergeTest extends TestCase
 
         $this->service->merge(999999, [$other->id]);
     }
+
+    public function test_it_refuses_a_merge_that_would_give_the_kept_brand_more_than_fifty_aliases(): void
+    {
+        $keep = Brand::factory()->create(['name' => 'Harbor Pharmacy', 'category_id' => $this->fuel->id]);
+        // 51 uncovered branches, zero-padded so none is a substring of another (the matcher matches by
+        // containment) and each becomes its own alias
+        $branches = collect(range(1, 51))->map(fn ($i) => Brand::factory()->create(['name' => sprintf('HRBR PH %03d', $i)]));
+        $branches->each(fn (Brand $branch) => Transaction::factory()->create(['brand_id' => $branch->id]));
+
+        try {
+            $this->service->merge($keep->id, $branches->pluck('id')->all());
+            $this->fail('Merging 51 uncovered branches should be refused');
+        } catch (InvalidArgumentException) {
+            $branches->each(function (Brand $branch) {
+                $this->assertNotNull(Brand::find($branch->id));
+                $this->assertSame(1, Transaction::where('brand_id', $branch->id)->count());
+            });
+            $this->assertNull($keep->fresh()->aliases);
+        }
+    }
+
+    public function test_merging_exactly_fifty_branches_succeeds(): void
+    {
+        $keep = Brand::factory()->create(['name' => 'Harbor Pharmacy', 'category_id' => $this->fuel->id]);
+        $branches = collect(range(1, 50))->map(fn ($i) => Brand::factory()->create(['name' => sprintf('HRBR PH %03d', $i)]));
+
+        $result = $this->service->merge($keep->id, $branches->pluck('id')->all());
+
+        $this->assertCount(50, $result['kept']->aliases);
+        $this->assertCount(50, $keep->fresh()->aliases);
+    }
+
+    public function test_a_covering_wildcard_alias_lets_the_same_fifty_one_branches_merge_without_adding_aliases(): void
+    {
+        $keep = Brand::factory()->create(['name' => 'Harbor Pharmacy', 'aliases' => ['HRBR * PH'], 'category_id' => $this->fuel->id]);
+        $branches = collect(range(1, 51))->map(fn ($i) => Brand::factory()->create(['name' => "HRBR PH $i"]));
+
+        $result = $this->service->merge($keep->id, $branches->pluck('id')->all());
+
+        $this->assertSame([], $result['added_aliases']);
+        $this->assertSame(['HRBR * PH'], $keep->fresh()->aliases);
+    }
+
+    public function test_a_comma_in_a_removed_name_becomes_a_wildcard_alias(): void
+    {
+        $keep = Brand::factory()->create(['name' => 'Acme Corp', 'category_id' => $this->fuel->id]);
+        $other = Brand::factory()->create(['name' => 'ACME, INC']);
+
+        $result = $this->service->merge($keep->id, [$other->id]);
+
+        // Not "ACME" and "INC" separately: the brand dialog joins aliases with ", " and splits on ",",
+        // so a literal comma would turn into two aliases ("INC" would then catch "PRINCE CAFE")
+        $this->assertSame(['ACME * INC'], $result['added_aliases']);
+        $this->assertSame(['ACME * INC'], $keep->fresh()->aliases);
+        $this->assertTrue(app(BrandMatcher::class)->match('ACME, INC LLC')->is($keep));
+    }
+
+    public function test_a_removed_brand_with_a_name_over_the_alias_length_limit_is_refused(): void
+    {
+        $keep = Brand::factory()->create(['name' => 'Acme Corp', 'category_id' => $this->fuel->id]);
+        $other = Brand::factory()->create(['name' => str_repeat('A', 101)]);
+        Transaction::factory()->create(['brand_id' => $other->id]);
+
+        try {
+            $this->service->merge($keep->id, [$other->id]);
+            $this->fail('A 101-character alias should be refused');
+        } catch (InvalidArgumentException) {
+            $this->assertNotNull(Brand::find($other->id));
+            $this->assertSame(1, Transaction::where('brand_id', $other->id)->count());
+            $this->assertNull($keep->fresh()->aliases);
+        }
+    }
+
+    public function test_it_refuses_to_merge_into_a_brand_named_others(): void
+    {
+        $keep = Brand::factory()->create(['name' => 'Others', 'category_id' => $this->fuel->id]);
+        $other = Brand::factory()->create(['name' => 'GASSTOP 44']);
+        Transaction::factory()->create(['brand_id' => $other->id]);
+
+        try {
+            $this->service->merge($keep->id, [$other->id]);
+            $this->fail('Merging into the Others brand should be refused');
+        } catch (InvalidArgumentException) {
+            $this->assertNotNull(Brand::find($other->id));
+            $this->assertSame(1, Transaction::where('brand_id', $other->id)->count());
+        }
+    }
+
+    public function test_it_refuses_to_merge_an_others_brand_away(): void
+    {
+        $keep = Brand::factory()->create(['name' => 'Fuelco', 'category_id' => $this->fuel->id]);
+        // Padded with spaces and differently cased: isOthers() must still catch it
+        $other = Brand::factory()->create(['name' => ' others ']);
+        Transaction::factory()->create(['brand_id' => $other->id]);
+
+        try {
+            $this->service->merge($keep->id, [$other->id]);
+            $this->fail('Merging an Others brand away should be refused');
+        } catch (InvalidArgumentException) {
+            $this->assertNotNull(Brand::find($other->id));
+            $this->assertSame(1, Transaction::where('brand_id', $other->id)->count());
+        }
+    }
 }

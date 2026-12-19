@@ -268,6 +268,38 @@ class BrandControllerTest extends TestCase
         $this->assertNull($brand->fresh()->aliases);
     }
 
+    public function test_it_accepts_fifty_aliases(): void
+    {
+        $category = Category::factory()->create();
+        $brand = Brand::factory()->create(['category_id' => $category->id]);
+
+        $response = $this->actingAs($this->user)
+            ->putJson("/api/v1/brands/{$brand->id}", [
+                'name' => $brand->name,
+                'category_id' => $category->id,
+                'aliases' => collect(range(1, 50))->map(fn ($i) => "ALIAS $i")->all(),
+            ]);
+
+        $response->assertStatus(200);
+        $this->assertCount(50, $brand->fresh()->aliases);
+    }
+
+    public function test_it_rejects_fifty_one_aliases(): void
+    {
+        $category = Category::factory()->create();
+        $brand = Brand::factory()->create(['category_id' => $category->id]);
+
+        $response = $this->actingAs($this->user)
+            ->putJson("/api/v1/brands/{$brand->id}", [
+                'name' => $brand->name,
+                'category_id' => $category->id,
+                'aliases' => collect(range(1, 51))->map(fn ($i) => "ALIAS $i")->all(),
+            ]);
+
+        $response->assertStatus(422)
+            ->assertJsonValidationErrors(['aliases']);
+    }
+
     public function test_it_validates_required_fields_for_update(): void
     {
         $brand = Brand::factory()->create();

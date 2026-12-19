@@ -14,6 +14,13 @@ class Brand extends Model
 {
     use HasFactory;
 
+    // The brand dialog can't save more aliases than this, or one longer than this, so merge() must never produce either
+    public const MAX_ALIASES = 50;
+    public const MAX_ALIAS_LENGTH = 100;
+
+    // The per-category catch-all brand: its name is too generic to ever become an alias or be merged away
+    public const OTHERS = 'Others';
+
     protected $fillable = ['name', 'category_id', 'aliases'];
 
     protected $casts = [
@@ -45,6 +52,11 @@ class Brand extends Model
     public function transactionsCount()
     {
         return $this->transactions()->count();
+    }
+
+    public function isOthers(): bool
+    {
+        return mb_strtolower(trim($this->name)) === mb_strtolower(self::OTHERS);
     }
 
     public static function search($query): Builder

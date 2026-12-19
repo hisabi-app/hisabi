@@ -122,6 +122,16 @@ class BrandService
         return DB::transaction(function () use ($keepId, $otherIds) {
             $keep = Brand::lockForUpdate()->findOrFail($keepId);
             $others = Brand::lockForUpdate()->findOrFail($otherIds);
+
+            // "Others" is the per-category catch-all: merging it, or into it, would either delete a
+            // catch-all brand transactions still point to, or make "others" an alias that swallows any
+            // merchant whose name contains it (e.g. "BROTHERS TRADING")
+            foreach ([$keep, ...$others] as $brand) {
+                if ($brand->isOthers()) {
+                    throw new InvalidArgumentException("\"{$brand->name}\" is a catch-all brand and can't be merged.");
+                }
+            }
+
             $keptAliasesBefore = $keep->aliases;
 
             $movedIds = Transaction::whereIn('brand_id', $otherIds)->orderBy('id')->pluck('id')->all();
@@ -138,20 +148,45 @@ class BrandService
 
             foreach ($others as $other) {
                 foreach ([$other->name, ...($other->aliases ?? [])] as $candidate) {
-                    $candidate = trim((string) $candidate);
+                    $original = trim((string) $candidate);
+
+                    // The brand dialog joins aliases with ", " and splits them back on ",", so a removed
+                    // name/alias with a comma ("ACME, INC") would silently become two aliases on the next
+                    // save; fold it into a wildcard instead, matching the same merchants as one alias.
+                    $alias = preg_replace('/\s*(?:,\s*)+/u', ' * ', $original);
+                    $alias = trim(preg_replace('/\s+/u', ' ', $alias));
+
                     $known = array_map('mb_strtolower', [$keep->name, ...($keep->aliases ?? [])]);
 
-                    // Skip what the kept brand already catches, the aliases added so far included
-                    if (trim($candidate, ' *') === ''
-                        || in_array(mb_strtolower($candidate), $known, true)
-                        || $matcher->match($candidate)?->is($keep)) {
+                    // Skip what the kept brand already catches, the aliases added so far included.
+                    // The match test uses the original text, since that's what the SMS carry.
+                    if (trim($alias, ' *') === ''
+                        || in_array(mb_strtolower($alias), $known, true)
+                        || $matcher->match($original)?->is($keep)) {
                         continue;
                     }
 
-                    $keep->aliases = [...($keep->aliases ?? []), $candidate];
+                    // The brand dialog refuses an alias this long, so merge() must never produce one
+                    if (mb_strlen($alias) > Brand::MAX_ALIAS_LENGTH) {
+                        throw new InvalidArgumentException(
+                            "\"$alias\" is longer than " . Brand::MAX_ALIAS_LENGTH . ' characters and cannot become an alias.'
+                        );
+                    }
+
+                    $keep->aliases = [...($keep->aliases ?? []), $alias];
                     $keep->save();
-                    $added[] = $candidate;
+                    $added[] = $alias;
                 }
+            }
+
+            // The brand dialog always sends every alias and refuses to save past this many, so a merge that
+            // would cross it would leave the kept brand unable to be edited; stop before that, roll back the
+            // moves and deletes above, and let the owner give it a covering wildcard alias first.
+            if (count($keep->aliases ?? []) > Brand::MAX_ALIASES) {
+                throw new InvalidArgumentException(
+                    'Merging would give "' . $keep->name . '" ' . count($keep->aliases) . ' aliases, more than the '
+                    . Brand::MAX_ALIASES . ' the brand dialog can save. Give the kept brand a covering wildcard alias first (e.g. "HRBR * PH").'
+                );
             }
 
             return [
