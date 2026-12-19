@@ -259,7 +259,7 @@ To push it, squash to one commit, in the repo's style, whose body ends `Pre-push
 
 - Never push from local `main`. Move the commits to a branch first (§1), then run `git push -u origin HEAD` and `gh pr create`.
 - The body describes the change, then carries the report under `## Pre-push review`, and one line on which rule kept it off main.
-- UI screenshots come only from the throwaway SQLite preview in `WALLET_REDESIGN_PLAN.md`, seeded with `DemoAccountSeeder`. Never take them from the live app.
+- UI screenshots come only from the throwaway SQLite preview in `AGENT.md` (UI preview), seeded with `DemoAccountSeeder`. Never take them from the live app.
 
 **PR mode.** Push the fixes to the PR branch. Post the report with `gh pr review <n> --comment --body-file <scratchpad>/review-<n>.md`, and update the description if it's now wrong. Never approve or request changes. Merge only when asked.
 
