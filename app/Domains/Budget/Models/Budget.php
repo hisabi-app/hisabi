@@ -42,6 +42,8 @@ class Budget extends Model
     ];
 
     protected $casts = [
+        // A decimal column comes back from MySQL as a string; JSON and arithmetic want a number
+        'amount' => 'float',
         'start_at' => 'datetime',
         'end_at' => 'datetime',
     ];

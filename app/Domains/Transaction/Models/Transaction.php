@@ -27,6 +27,8 @@ class Transaction extends Model
     }
 
     protected $casts = [
+        // A decimal column comes back from MySQL as a string; JSON and arithmetic want a number
+        'amount' => 'float',
         'meta' => 'array',
     ];
 

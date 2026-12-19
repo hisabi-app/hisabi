@@ -17,6 +17,18 @@ class TransactionTest extends TestCase
         $this->assertEquals(10, $sut->amount);
     }
 
+    public function test_its_amount_is_always_a_number_and_keeps_three_decimals()
+    {
+        $whole = Transaction::factory()->create(['amount' => 100]);
+        $fils = Transaction::factory()->create(['amount' => '12.345']);
+
+        $this->assertSame(100.0, $whole->fresh()->amount);
+        $this->assertSame(12.345, $fils->fresh()->amount);
+
+        // MySQL hands a decimal column back as a string
+        $this->assertSame(12.5, (new Transaction(['amount' => '12.500']))->amount);
+    }
+
     public function test_it_can_have_note()
     {
         $sut = Transaction::factory()->create(['note' => 'some note']);

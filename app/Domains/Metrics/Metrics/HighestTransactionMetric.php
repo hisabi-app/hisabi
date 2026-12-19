@@ -21,6 +21,9 @@ class HighestTransactionMetric extends Metric
             $query->whereBetween('transactions.created_at', [$this->getStartDate(), $this->getEndDate()]);
         }
 
-        return $query->get()->toArray();
+        // MySQL returns an aggregate over a decimal column as a string
+        return $query->get()
+            ->map(fn ($row) => ['label' => $row->label, 'value' => (float) $row->value])
+            ->all();
     }
 }

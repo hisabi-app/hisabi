@@ -48,12 +48,20 @@ readonly class ExportTransactionsQueryResponse
 
         return [
             $transaction->created_at?->format('Y-m-d'),
-            number_format((float) $transaction->amount, 2, '.', ''),
+            $this->amount((float) $transaction->amount),
             $this->text($transaction->brand?->name),
             $this->text($category?->name),
             self::TYPES[$category?->type] ?? '',
             $this->text($transaction->note),
         ];
+    }
+
+    // Two decimals, or three when there is a third (KWD, BHD): 12.5 is 12.50, 12.345 stays 12.345
+    private function amount(float $amount): string
+    {
+        $formatted = number_format($amount, 3, '.', '');
+
+        return str_ends_with($formatted, '0') ? substr($formatted, 0, -1) : $formatted;
     }
 
     // A spreadsheet runs a cell starting with = + - or @ as a formula; a leading quote keeps it text
