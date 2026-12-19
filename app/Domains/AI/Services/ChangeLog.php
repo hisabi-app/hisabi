@@ -14,7 +14,8 @@ use Spatie\Activitylog\Models\Activity;
 /**
  * Every change an AI app makes through the MCP server, kept so it can be listed and undone.
  * One change is one tool call: a summary activity ("Added 45.00 at Carrefour") plus one
- * activity per row it wrote, tied together by a group id in their properties.
+ * activity per row it wrote (or per batch of plain table rows, such as budget_category's),
+ * tied together by a group id in their properties.
  */
 class ChangeLog
 {
@@ -102,9 +103,10 @@ class ChangeLog
                 ->orderByDesc('id')
                 ->get();
 
-            // Updates, deletes and column changes go back in reverse order, then created rows are removed
+            // Updates, deletes and column changes go back in reverse order, then deleted plain rows come back
+            // (after the models, so the parents they point at, like a budget, are back first), then created rows are removed
             $written = [];
-            foreach ($rows->where('event', '!=', 'created') as $row) {
+            foreach ($rows->whereNotIn('event', ['created', 'rows-created', 'rows-deleted']) as $row) {
                 $written = array_merge($written, match ($row->event) {
                     'updated' => $this->undoUpdate($row),
                     'deleted' => $this->undoDelete($row),
@@ -112,7 +114,11 @@ class ChangeLog
                 });
             }
 
-            $this->removeCreated($rows->where('event', 'created'));
+            foreach ($rows->where('event', 'rows-deleted') as $row) {
+                $written = array_merge($written, $this->undoRowsDeleted($row));
+            }
+
+            $this->removeCreated($rows->whereIn('event', ['created', 'rows-created']));
 
             // Checked once everything is written, not per step: a merge that restores a deleted brand
             // and moves transactions back to it must pass whichever of those two was recorded first
@@ -164,7 +170,7 @@ class ChangeLog
             throw new CannotUndoChange($this->name($model, $row->subject_id).' has been deleted since.');
         }
 
-        $this->assertUnchanged($model, $row->subject_id, $current, $row->attribute_changes->get('attributes'));
+        $this->assertUnchanged($this->name($model, $row->subject_id), $current, $row->attribute_changes->get('attributes'));
 
         DB::table($model->getTable())
             ->where($model->getKeyName(), $row->subject_id)
@@ -185,6 +191,26 @@ class ChangeLog
         DB::table($model->getTable())->insert($row->attribute_changes->get('old'));
 
         return [['table' => $model->getTable(), 'id' => $row->subject_id]];
+    }
+
+    // Plain rows a change deleted (ChangeRecorder::rowsDeleted), back with their ids
+    private function undoRowsDeleted(Activity $row): array
+    {
+        $table = $row->getProperty('table');
+        $rows = $row->getProperty('rows');
+        $ids = array_column($rows, 'id');
+
+        if (($back = DB::table($table)->whereIn('id', $ids)->value('id')) !== null) {
+            throw new CannotUndoChange($this->tableName($table).' '.$back.' is already back.');
+        }
+
+        // Checked before the insert as well as at the end: a real foreign key (budget_category's) would
+        // otherwise fail the insert itself, with no reason to give
+        $this->assertHaveParents($table, $rows);
+
+        DB::table($table)->insert($rows);
+
+        return array_map(fn ($id) => ['table' => $table, 'id' => $id], $ids);
     }
 
     private function undoColumnChange(Activity $row): array
@@ -218,31 +244,55 @@ class ChangeLog
         return array_map(fn ($id) => ['table' => $model->getTable(), 'id' => $id], array_keys($from));
     }
 
+    // Model rows (created) and plain rows (rows-created) alike, children first
     private function removeCreated(Collection $created): void
     {
-        $order = fn (Activity $row) => ($index = array_search($this->model($row->subject_type)->getTable(), self::REMOVAL_ORDER, true)) === false
+        $entries = $created->flatMap(function (Activity $row) {
+            if ($row->event === 'rows-created') {
+                $table = $row->getProperty('table');
+
+                return array_map(fn (array $attributes) => [
+                    'table' => $table,
+                    'key' => 'id',
+                    'id' => $attributes['id'],
+                    'attributes' => $attributes,
+                    'name' => $this->tableName($table).' '.$attributes['id'],
+                ], $row->getProperty('rows'));
+            }
+
+            $model = $this->model($row->subject_type);
+
+            return [[
+                'table' => $model->getTable(),
+                'key' => $model->getKeyName(),
+                'id' => $row->subject_id,
+                'attributes' => $row->attribute_changes->get('attributes'),
+                'name' => $this->name($model, $row->subject_id),
+            ]];
+        });
+
+        $order = fn (array $entry) => ($index = array_search($entry['table'], self::REMOVAL_ORDER, true)) === false
             ? count(self::REMOVAL_ORDER)
             : $index;
 
-        foreach ($created->sortBy($order) as $row) {
-            $model = $this->model($row->subject_type);
-            $current = $this->current($model, $row->subject_id);
+        foreach ($entries->sortBy($order) as $entry) {
+            $current = DB::table($entry['table'])->where($entry['key'], $entry['id'])->first();
 
             // Already gone, which is what undo wants
             if (! $current) {
                 continue;
             }
 
-            $this->assertUnchanged($model, $row->subject_id, $current, $row->attribute_changes->get('attributes'));
+            $this->assertUnchanged($entry['name'], $current, $entry['attributes']);
 
-            foreach (self::REFERENCES[$model->getTable()] ?? [] as [$table, $column]) {
-                if (DB::table($table)->where($column, $row->subject_id)->exists()) {
-                    throw new CannotUndoChange($this->name($model, $row->subject_id).' is used by other '.str_replace('_', ' ', $table).' now.');
+            foreach (self::REFERENCES[$entry['table']] ?? [] as [$table, $column]) {
+                if (DB::table($table)->where($column, $entry['id'])->exists()) {
+                    throw new CannotUndoChange($entry['name'].' is used by other '.str_replace('_', ' ', $table).' now.');
                 }
             }
 
             // The query builder, not Eloquent: a brand's or category's delete events would take more with them
-            DB::table($model->getTable())->where($model->getKeyName(), $row->subject_id)->delete();
+            DB::table($entry['table'])->where($entry['key'], $entry['id'])->delete();
         }
     }
 
@@ -253,31 +303,42 @@ class ChangeLog
     private function assertParentsExist(array $written): void
     {
         foreach (collect($written)->groupBy('table') as $table => $entries) {
-            $parents = self::PARENTS[$table] ?? [];
-
-            if ($parents === []) {
+            if ((self::PARENTS[$table] ?? []) === []) {
                 continue;
             }
 
             $ids = $entries->pluck('id')->unique()->values();
-            $rows = DB::table($table)->whereIn('id', $ids)->get()->keyBy('id');
 
-            foreach ($ids as $id) {
-                $current = $rows->get($id);
+            // A row something else in this same undo removed again points nowhere, so it isn't read back
+            $rows = DB::table($table)->whereIn('id', $ids)->orderBy('id')->get()->map(fn ($row) => (array) $row)->all();
 
-                // Something else in this same undo removed it again; nothing left to point anywhere
-                if (! $current) {
-                    continue;
-                }
+            $this->assertHaveParents($table, $rows);
+        }
+    }
 
-                foreach ($parents as $column => $parentTable) {
-                    $value = $current->{$column} ?? null;
+    /**
+     * Refuses when one of $rows (each with its id) points at a parent that doesn't exist.
+     *
+     * @param  array<int, array<string, mixed>>  $rows
+     */
+    private function assertHaveParents(string $table, array $rows): void
+    {
+        foreach (self::PARENTS[$table] ?? [] as $column => $parentTable) {
+            $values = collect($rows)->pluck($column)->filter(fn ($value) => $value !== null)->unique()->values();
 
-                    if ($value !== null && ! DB::table($parentTable)->where('id', $value)->exists()) {
-                        throw new CannotUndoChange(
-                            $this->tableName($parentTable).' '.$value.' has been deleted since, so '.$this->tableName($table).' '.$id." can't come back."
-                        );
-                    }
+            if ($values->isEmpty()) {
+                continue;
+            }
+
+            $existing = DB::table($parentTable)->whereIn('id', $values)->pluck('id')->map(fn ($id) => (string) $id)->all();
+
+            foreach ($rows as $row) {
+                $value = $row[$column] ?? null;
+
+                if ($value !== null && ! in_array((string) $value, $existing, true)) {
+                    throw new CannotUndoChange(
+                        $this->tableName($parentTable).' '.$value.' has been deleted since, so '.$this->tableName($table).' '.$row['id']." can't come back."
+                    );
                 }
             }
         }
@@ -289,11 +350,12 @@ class ChangeLog
         return Str::headline(Str::singular($table));
     }
 
-    private function assertUnchanged(Model $model, mixed $id, object $current, array $expected): void
+    // $name says which row it is, the way the reasons do: "Transaction 12", "Budget Category 7"
+    private function assertUnchanged(string $name, object $current, array $expected): void
     {
         foreach ($expected as $column => $value) {
             if (! self::same($current->{$column} ?? null, $value)) {
-                throw new CannotUndoChange($this->name($model, $id).' has been changed since.');
+                throw new CannotUndoChange($name.' has been changed since.');
             }
         }
     }

@@ -2,11 +2,10 @@
 
 namespace App\Domains\AI\Mcp\Tools;
 
+use App\Domains\AI\Mcp\Tools\Contracts\ConfirmsDelete;
 use App\Domains\AI\Services\ChangeLog;
 use App\Domains\AI\Services\ChangeRecorder;
 use App\Domains\AI\Services\PendingDeletes;
-use App\Domains\Transaction\Models\Transaction;
-use App\Domains\Transaction\Services\TransactionService;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Illuminate\Validation\ValidationException;
 use Laravel\Mcp\Request;
@@ -27,11 +26,18 @@ use LogicException;
 #[IsDestructive]
 class ConfirmDelete extends WriteTool
 {
-    public function __construct(
-        ChangeLog $changes,
-        private readonly PendingDeletes $deletes,
-        private readonly TransactionService $transactions,
-    ) {
+    /**
+     * Each kind of pending delete, and the delete_* tool that carries it out.
+     *
+     * @var array<string, class-string<ConfirmsDelete>>
+     */
+    private const KINDS = [
+        DeleteTransaction::KIND => DeleteTransaction::class,
+        DeleteBudget::KIND => DeleteBudget::class,
+    ];
+
+    public function __construct(ChangeLog $changes, private readonly PendingDeletes $deletes)
+    {
         parent::__construct($changes);
     }
 
@@ -53,40 +59,16 @@ class ConfirmDelete extends WriteTool
             ?? throw ValidationException::withMessages(['confirmation_id' => 'That confirmation id is unknown, has expired (ids last '
                 . PendingDeletes::MINUTES . ' minutes), or was used already. Nothing was deleted; call the delete_* tool again for a new one.']);
 
-        $result = $this->changes->run(fn (array $result) => $result['summary'], $this->app($request), fn (ChangeRecorder $change) => match ($pending['kind']) {
-            'transaction' => $this->deleteTransaction($pending['id'], $pending['what'], $change),
-            default => throw new LogicException("Unknown kind of delete: {$pending['kind']}"),
-        });
+        $tool = app(self::KINDS[$pending['kind']] ?? throw new LogicException("Unknown kind of delete: {$pending['kind']}"));
+
+        $result = $this->changes->run(fn (array $result) => $result['summary'], $this->app($request), fn (ChangeRecorder $change) => [
+            ...$tool->confirm($pending['id'], $pending['what'], $change),
+            'group' => $change->group(),
+        ]);
 
         return $this->answer([
             'deleted' => $result['deleted'],
             'change' => $this->change($result['group'], $result['summary']),
         ]);
-    }
-
-    /**
-     * Deletes the transaction, if it's still what the person agreed to delete. TransactionService::delete() removes
-     * only the transaction's own row: an SMS it was read from keeps its transaction_id, which undo makes good again
-     * by bringing the transaction back with its id.
-     *
-     * @return array{deleted: string, summary: string, group: ?string}
-     */
-    private function deleteTransaction(int $id, string $what, ChangeRecorder $change): array
-    {
-        $transaction = Transaction::query()->with('brand')->find($id)
-            ?? throw ValidationException::withMessages(['confirmation_id' => 'That transaction has been deleted already.']);
-
-        if (($now = $this->describe($transaction)) !== $what) {
-            throw ValidationException::withMessages(['confirmation_id' => "That transaction has changed since: it's now {$now}. "
-                . 'Nothing was deleted; call delete_transaction again, so the person agrees to what would go now.']);
-        }
-
-        $change->deleted($this->transactions->delete($id));
-
-        return [
-            'deleted' => $what,
-            'summary' => 'Deleted ' . $this->money($transaction->amount) . ' ' . $this->at($transaction->brand) . ' (' . $this->shortDay($transaction->created_at) . ')',
-            'group' => $change->group(),
-        ];
     }
 }

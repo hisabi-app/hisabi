@@ -114,10 +114,41 @@ class BudgetService
         return $budget;
     }
 
-    public function update(int $id, float $amount): Budget
-    {
+    /**
+     * Changes only what's given: null leaves a field as it is. Days are stored as create() stores them; a budget
+     * changed to a recurring period loses its end, and $endAt is a custom budget's last day.
+     *
+     * @param int[]|null $categoryIds Replaces the budget's categories when given
+     */
+    public function update(
+        int $id,
+        ?float $amount = null,
+        ?string $name = null,
+        ?string $reoccurrence = null,
+        ?string $startAt = null,
+        ?string $endAt = null,
+        ?array $categoryIds = null,
+    ): Budget {
         $budget = Budget::findOrFail($id);
-        $budget->update(['amount' => $amount]);
+
+        $budget->fill(array_filter([
+            'name' => $name,
+            'amount' => $amount,
+            'reoccurrence' => $reoccurrence,
+            'start_at' => $startAt !== null ? Carbon::parse($startAt)->startOfDay() : null,
+            'end_at' => $endAt !== null ? Carbon::parse($endAt)->addDay()->startOfDay() : null,
+        ], fn ($value) => $value !== null));
+
+        if ($reoccurrence !== null && $reoccurrence !== Budget::CUSTOM) {
+            $budget->end_at = null;
+        }
+
+        $budget->save();
+
+        if ($categoryIds !== null) {
+            $budget->categories()->sync($categoryIds);
+        }
+
         return $budget;
     }
 

@@ -8,13 +8,17 @@ use App\Domains\AI\Mcp\Tools\Balance;
 use App\Domains\AI\Mcp\Tools\Breakdown;
 use App\Domains\AI\Mcp\Tools\Budgets;
 use App\Domains\AI\Mcp\Tools\ConfirmDelete;
+use App\Domains\AI\Mcp\Tools\CreateBudget;
+use App\Domains\AI\Mcp\Tools\DeleteBudget;
 use App\Domains\AI\Mcp\Tools\DeleteTransaction;
 use App\Domains\AI\Mcp\Tools\FindTransactions;
+use App\Domains\AI\Mcp\Tools\ListCategories;
 use App\Domains\AI\Mcp\Tools\ListChanges;
 use App\Domains\AI\Mcp\Tools\Spending;
 use App\Domains\AI\Mcp\Tools\Transactions;
 use App\Domains\AI\Mcp\Tools\Trend;
 use App\Domains\AI\Mcp\Tools\UndoChange;
+use App\Domains\AI\Mcp\Tools\UpdateBudget;
 use App\Domains\AI\Mcp\Tools\UpdateTransaction;
 use Laravel\Mcp\Server;
 use Laravel\Mcp\Server\Attributes\Name;
@@ -22,12 +26,16 @@ use Laravel\Mcp\Server\Attributes\Version;
 
 /**
  * Hisabi for AI apps (Claude, ChatGPT and others) at /mcp. Ask (reading) for every connection; Record (adding,
- * changing and deleting transactions, adding SMS, undoing a change) only for one approved for "See and change".
+ * changing and deleting transactions, adding SMS, undoing a change) and Plan (creating, changing and deleting
+ * budgets) only for one approved for "See and change".
  */
 #[Name('Hisabi')]
 #[Version('1.0.0')]
 class HisabiServer extends Server
 {
+    // Every tool in one tools/list page (laravel/mcp pages by 15), since not every app asks for the next page
+    public int $defaultPaginationLength = 50;
+
     protected array $tools = [
         // Ask: mcp:read
         Spending::class,
@@ -37,6 +45,7 @@ class HisabiServer extends Server
         Budgets::class,
         Transactions::class,
         FindTransactions::class,
+        ListCategories::class,
         ListChanges::class,
         // Record: mcp:write
         AddTransaction::class,
@@ -44,6 +53,10 @@ class HisabiServer extends Server
         DeleteTransaction::class,
         ConfirmDelete::class,
         AddSms::class,
+        // Plan: mcp:write
+        CreateBudget::class,
+        UpdateBudget::class,
+        DeleteBudget::class,
         UndoChange::class,
     ];
 

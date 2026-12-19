@@ -4,10 +4,12 @@ namespace App\Domains\AI\Services;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\DB;
+use InvalidArgumentException;
 
 /**
  * Records, row by row, what one change made through an AI app wrote, so ChangeLog can undo it.
- * Writes that skip model events, like a query-builder UPDATE, are recorded from what the service returns.
+ * Writes that skip model events, like a query-builder UPDATE, are recorded from what the service returns,
+ * and rows of tables no model stands for (budget_category) as plain rows.
  */
 class ChangeRecorder
 {
@@ -52,6 +54,29 @@ class ChangeRecorder
     }
 
     /**
+     * Plain table rows a change inserted, such as budget_category rows, which no model stands for.
+     * Each row whole, as the database stored it, its id included; undo deletes them if unchanged.
+     *
+     * @param  array<int, array<string, mixed>|object>  $rows
+     */
+    public function rowsCreated(string $table, array $rows): void
+    {
+        $this->logRows('rows-created', $table, $rows);
+    }
+
+    /**
+     * Plain table rows a change deleted, each whole with its id, read before the delete (a foreign key's
+     * cascade would take them without a trace). Undo inserts them again with their ids, once the change's
+     * models are back, so the parents they point at are there first.
+     *
+     * @param  array<int, array<string, mixed>|object>  $rows
+     */
+    public function rowsDeleted(string $table, array $rows): void
+    {
+        $this->logRows('rows-deleted', $table, $rows);
+    }
+
+    /**
      * One column set on many rows at once, such as moving transactions to another brand.
      *
      * @param  class-string<Model>  $model
@@ -88,6 +113,28 @@ class ChangeRecorder
     private function stored(Model $model): array
     {
         return (array) DB::table($model->getTable())->where($model->getKeyName(), $model->getKey())->first();
+    }
+
+    private function logRows(string $event, string $table, array $rows): void
+    {
+        $rows = array_values(array_map(fn ($row) => (array) $row, $rows));
+
+        if ($rows === []) {
+            return;
+        }
+
+        foreach ($rows as $row) {
+            if (! isset($row['id'])) {
+                throw new InvalidArgumentException("A {$table} row is recorded with its id, so undo can find it again.");
+            }
+        }
+
+        $this->count++;
+
+        activity(ChangeLog::LOG)
+            ->event($event)
+            ->withProperties(['group' => $this->group, 'table' => $table, 'rows' => $rows])
+            ->log($event);
     }
 
     private function log(Model $model, string $event, array $changes): void

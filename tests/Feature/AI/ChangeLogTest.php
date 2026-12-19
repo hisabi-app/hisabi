@@ -6,6 +6,7 @@ use App\Domains\AI\Exceptions\CannotUndoChange;
 use App\Domains\AI\Services\ChangeLog;
 use App\Domains\AI\Services\ChangeRecorder;
 use App\Domains\Brand\Models\Brand;
+use App\Domains\Budget\Models\Budget;
 use App\Domains\Category\Models\Category;
 use App\Domains\Transaction\Models\Transaction;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -346,5 +347,166 @@ class ChangeLogTest extends TestCase
         $this->changes->undo($this->lastGroup());
 
         $this->assertNull(Brand::find($brand->id));
+    }
+
+    public function test_undo_removes_plain_rows_it_created_before_their_budget(): void
+    {
+        $groceries = Category::factory()->create(['name' => 'Groceries']);
+        $dining = Category::factory()->create(['name' => 'Dining']);
+
+        $budget = $this->changes->run('Created a budget', 'Claude', function (ChangeRecorder $change) use ($groceries, $dining) {
+            $budget = Budget::factory()->create(['name' => 'Food']);
+            $change->created($budget);
+
+            $budget->categories()->attach([$groceries->id, $dining->id]);
+            $change->rowsCreated('budget_category', DB::table('budget_category')->where('budget_id', $budget->id)->get()->all());
+
+            return $budget;
+        });
+
+        // The pivot rows are removed first, so the budget is free to go (a real foreign key points at it)
+        $this->changes->undo($this->lastGroup());
+
+        $this->assertNull(Budget::find($budget->id));
+        $this->assertSame(0, DB::table('budget_category')->count());
+        $this->assertNotNull(Category::find($groceries->id));
+    }
+
+    public function test_undo_puts_back_plain_rows_it_deleted_with_their_ids(): void
+    {
+        [$budget, $rows] = $this->budgetWithCategories();
+
+        $this->changes->run('Deleted a budget', 'Claude', function (ChangeRecorder $change) use ($budget, $rows) {
+            DB::table('budget_category')->where('budget_id', $budget->id)->delete();
+            $budget->delete();
+
+            // Recorded parent first on purpose: undo brings plain rows back after the models either way
+            $change->deleted($budget);
+            $change->rowsDeleted('budget_category', $rows);
+        });
+
+        $this->assertSame(0, DB::table('budget_category')->count());
+
+        $this->changes->undo($this->lastGroup());
+
+        $this->assertSame('Food', Budget::find($budget->id)?->name);
+        $this->assertEquals($rows, DB::table('budget_category')->orderBy('id')->get()->map(fn ($row) => (array) $row)->all());
+    }
+
+    public function test_undo_puts_back_plain_rows_detached_from_a_budget_that_stayed(): void
+    {
+        [$budget, $rows] = $this->budgetWithCategories();
+
+        $this->changes->run('Changed a budget\'s categories', 'Claude', function (ChangeRecorder $change) use ($rows) {
+            DB::table('budget_category')->where('id', $rows[1]['id'])->delete();
+            $change->rowsDeleted('budget_category', [$rows[1]]);
+        });
+
+        $this->changes->undo($this->lastGroup());
+
+        $this->assertEquals($rows, DB::table('budget_category')->orderBy('id')->get()->map(fn ($row) => (array) $row)->all());
+    }
+
+    public function test_undo_refuses_to_put_back_plain_rows_once_their_budget_is_deleted(): void
+    {
+        [$budget, $rows] = $this->budgetWithCategories();
+
+        $this->changes->run('Changed a budget\'s categories', 'Claude', function (ChangeRecorder $change) use ($budget, $rows) {
+            DB::table('budget_category')->where('budget_id', $budget->id)->delete();
+            $change->rowsDeleted('budget_category', $rows);
+        });
+
+        // The owner deletes the budget in the app afterwards
+        $budget->delete();
+
+        try {
+            $this->changes->undo($this->lastGroup());
+            $this->fail('Undo should have refused');
+        } catch (CannotUndoChange $e) {
+            $this->assertSame("Budget {$budget->id} has been deleted since, so Budget Category {$rows[0]['id']} can't come back.", $e->getMessage());
+        }
+
+        $this->assertSame(0, DB::table('budget_category')->count());
+        $this->assertNull($this->changes->latest(1)->first()->getProperty('undone_at'));
+    }
+
+    public function test_undo_refuses_to_put_back_plain_rows_once_one_of_their_categories_is_deleted(): void
+    {
+        [$budget, $rows] = $this->budgetWithCategories();
+
+        $this->changes->run('Deleted a budget', 'Claude', function (ChangeRecorder $change) use ($budget, $rows) {
+            DB::table('budget_category')->where('budget_id', $budget->id)->delete();
+            $change->rowsDeleted('budget_category', $rows);
+            $change->deleted($budget);
+            $budget->delete();
+        });
+
+        // Dining goes in the app afterwards
+        DB::table('categories')->where('id', $rows[1]['category_id'])->delete();
+
+        try {
+            $this->changes->undo($this->lastGroup());
+            $this->fail('Undo should have refused');
+        } catch (CannotUndoChange $e) {
+            $this->assertStringContainsString("Category {$rows[1]['category_id']} has been deleted since", $e->getMessage());
+        }
+
+        // Rolled back whole: neither the budget nor the row whose category is still there came back
+        $this->assertNull(Budget::find($budget->id));
+        $this->assertSame(0, DB::table('budget_category')->count());
+        $this->assertNull($this->changes->latest(1)->first()->getProperty('undone_at'));
+    }
+
+    public function test_undo_refuses_to_put_back_a_plain_row_that_is_already_back(): void
+    {
+        [$budget, $rows] = $this->budgetWithCategories();
+
+        $this->changes->run('Changed a budget\'s categories', 'Claude', function (ChangeRecorder $change) use ($rows) {
+            DB::table('budget_category')->where('id', $rows[0]['id'])->delete();
+            $change->rowsDeleted('budget_category', [$rows[0]]);
+        });
+
+        DB::table('budget_category')->insert($rows[0]);
+
+        $this->expectException(CannotUndoChange::class);
+        $this->expectExceptionMessage("Budget Category {$rows[0]['id']} is already back.");
+
+        $this->changes->undo($this->lastGroup());
+    }
+
+    public function test_a_plain_row_is_recorded_with_its_id(): void
+    {
+        $this->expectException(\InvalidArgumentException::class);
+
+        $this->changes->run('Changed a budget\'s categories', 'Claude', fn (ChangeRecorder $change) => $change->rowsDeleted('budget_category', [['budget_id' => 1, 'category_id' => 2]]));
+    }
+
+    public function test_no_plain_rows_is_no_change(): void
+    {
+        $this->changes->run('Changed nothing', 'Claude', function (ChangeRecorder $change) {
+            $change->rowsCreated('budget_category', []);
+            $change->rowsDeleted('budget_category', []);
+        });
+
+        $this->assertCount(0, $this->changes->latest());
+    }
+
+    /**
+     * A budget counting Groceries and Dining, with its two budget_category rows as the database holds them.
+     *
+     * @return array{0: Budget, 1: array<int, array<string, mixed>>}
+     */
+    private function budgetWithCategories(): array
+    {
+        $budget = Budget::factory()->create(['name' => 'Food']);
+        $groceries = Category::factory()->create(['name' => 'Groceries']);
+        $dining = Category::factory()->create(['name' => 'Dining']);
+
+        DB::table('budget_category')->insert([
+            ['budget_id' => $budget->id, 'category_id' => $groceries->id, 'created_at' => '2026-11-01 08:00:00', 'updated_at' => '2026-11-01 08:00:00'],
+            ['budget_id' => $budget->id, 'category_id' => $dining->id, 'created_at' => null, 'updated_at' => null],
+        ]);
+
+        return [$budget->fresh(), DB::table('budget_category')->orderBy('id')->get()->map(fn ($row) => (array) $row)->all()];
     }
 }

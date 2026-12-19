@@ -207,14 +207,20 @@ class AskToolsTest extends TestCase
 
     public function test_budgets_say_their_status_in_words(): void
     {
-        $this->budget('Food', 500, $this->groceries);
-        $this->budget('Eating out', 200, Category::where('name', 'Dining')->first());
+        $food = $this->budget('Food', 500, $this->groceries);
+        $eatingOut = $this->budget('Eating out', 200, Category::where('name', 'Dining')->first());
 
         HisabiServer::tool(Budgets::class, [])
             ->assertOk()
             ->assertStructuredContentPath('budgets', [
-                ['name' => 'Food', 'limit' => 500, 'spent' => 600, 'remaining' => -100, 'status' => 'Over by 100', 'from' => '2026-11-01', 'to' => '2026-11-30'],
-                ['name' => 'Eating out', 'limit' => 200, 'spent' => 50, 'remaining' => 150, 'status' => 'On track', 'from' => '2026-11-01', 'to' => '2026-11-30'],
+                [
+                    'id' => $food->id, 'name' => 'Food', 'period' => 'monthly', 'limit' => 500, 'spent' => 600, 'remaining' => -100,
+                    'status' => 'Over by 100', 'from' => '2026-11-01', 'to' => '2026-11-30', 'categories' => ['Groceries'],
+                ],
+                [
+                    'id' => $eatingOut->id, 'name' => 'Eating out', 'period' => 'monthly', 'limit' => 200, 'spent' => 50, 'remaining' => 150,
+                    'status' => 'On track', 'from' => '2026-11-01', 'to' => '2026-11-30', 'categories' => ['Dining'],
+                ],
             ])
             ->assertStructuredContentPath('currency', 'AED');
 
@@ -313,9 +319,9 @@ class AskToolsTest extends TestCase
         Transaction::factory()->create(['brand_id' => $brand?->id, 'amount' => $amount, 'created_at' => $date, 'note' => $note]);
     }
 
-    private function budget(string $name, float $amount, Category $category): void
+    private function budget(string $name, float $amount, Category $category): Budget
     {
-        Budget::factory()->create([
+        $budget = Budget::factory()->create([
             'name' => $name,
             'amount' => $amount,
             'reoccurrence' => Budget::MONTHLY,
@@ -323,6 +329,9 @@ class AskToolsTest extends TestCase
             'saving' => false,
             'start_at' => '2026-11-01 00:00:00',
             'end_at' => null,
-        ])->categories()->attach($category);
+        ]);
+        $budget->categories()->attach($category);
+
+        return $budget;
     }
 }
