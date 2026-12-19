@@ -57,6 +57,8 @@ function ChangeRow({ change, first, busy, refused, onUndo }: RowProps) {
 export default function AiChanges({ index }: { index: number }) {
     // One more than the panel shows, to know whether there's more to see
     const [latest, setLatest] = useState<AiChange[] | null>(null);
+    // A failed first load, so the panel can say so instead of looking like nothing was ever changed
+    const [failed, setFailed] = useState(false);
     const [all, setAll] = useState<AiChange[] | null>(null);
     const [allFailed, setAllFailed] = useState(false);
     const [open, setOpen] = useState(false);
@@ -65,8 +67,12 @@ export default function AiChanges({ index }: { index: number }) {
 
     const load = useCallback(() => {
         getAiChanges({ limit: PANEL + 1 })
-            .then(setLatest)
-            .catch(() => setLatest((current) => current ?? []));
+            .then((result) => {
+                setLatest(result);
+                setFailed(false);
+            })
+            // A failed reload after an undo leaves the current list alone; a failed first load leaves latest null
+            .catch(() => setFailed(true));
     }, []);
 
     useEffect(load, [load]);
@@ -100,8 +106,17 @@ export default function AiChanges({ index }: { index: number }) {
             .finally(() => setUndoing((current) => current.filter((group) => group !== change.group)));
     };
 
+    // A failed first load: keep the panel up with an explanation instead of looking like nothing was ever changed
+    if (latest === null) {
+        return failed ? (
+            <Panel title="Changes made by AI apps" index={index}>
+                <p className="text-muted-foreground">Couldn’t load the changes made by AI apps. Reload the page to try again.</p>
+            </Panel>
+        ) : null;
+    }
+
     // Nothing changed by an AI app yet: no section at all
-    if (!latest || latest.length === 0) {
+    if (latest.length === 0) {
         return null;
     }
 
