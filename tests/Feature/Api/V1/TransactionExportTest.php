@@ -79,6 +79,18 @@ class TransactionExportTest extends TestCase
         $this->assertSame(['2026-12-02', '9.00', '', '', '', ''], $rows[1]);
     }
 
+    public function test_amounts_keep_a_third_decimal_when_there_is_one(): void
+    {
+        $brand = Brand::factory()->create(['name' => 'Example Mart']);
+        Transaction::factory()->create(['brand_id' => $brand->id, 'amount' => 12.5, 'note' => null, 'created_at' => '2026-12-01']);
+        Transaction::factory()->create(['brand_id' => $brand->id, 'amount' => 12.345, 'note' => null, 'created_at' => '2026-12-02']);
+        Transaction::factory()->create(['brand_id' => $brand->id, 'amount' => 1200, 'note' => null, 'created_at' => '2026-12-03']);
+
+        $rows = $this->rows($this->actingAs($this->user)->get('/api/v1/transactions/export')->streamedContent());
+
+        $this->assertSame(['12.50', '12.345', '1200.00'], array_column(array_slice($rows, 1), 1));
+    }
+
     public function test_text_that_looks_like_a_formula_stays_text(): void
     {
         $brand = Brand::factory()->create(['name' => '=HYPERLINK("x")']);

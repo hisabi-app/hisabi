@@ -19,6 +19,14 @@ class BudgetTest extends TestCase
         $this->assertEquals("test", $sut->name);
     }
 
+    public function test_its_amount_is_a_number()
+    {
+        $this->assertSame(700.0, Budget::factory()->create(['amount' => 700])->fresh()->amount);
+
+        // MySQL hands a decimal column back as a string
+        $this->assertSame(1000.0, (new Budget(['amount' => '1000.00']))->amount);
+    }
+
     public function test_it_belongs_to_categories()
     {
         $categories = Category::factory()->createMany(3);
