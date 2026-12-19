@@ -7,6 +7,7 @@ import { DatePickerWithRange } from '@/components/ui/date-picker-with-range';
 import { DateRange } from 'react-day-picker';
 import Combobox from '@/components/Global/Combobox';
 import { toLocalDate } from '@/Utils/dates';
+import { parseISO } from 'date-fns';
 
 interface FilterProps {
     brands: any[];
@@ -14,6 +15,18 @@ interface FilterProps {
     onApply: (filters: any) => void;
     activeFilters: any;
 }
+
+// `new Date('yyyy-mm-dd')` parses the string as UTC midnight, which west of UTC reads back as the day
+// before; parseISO reads it as a local calendar date, matching how toLocalDate() saved it.
+export const getInitialDateRange = (dateFrom?: string, dateTo?: string): DateRange | undefined => {
+    if (dateFrom && dateTo) {
+        return {
+            from: parseISO(dateFrom),
+            to: parseISO(dateTo),
+        };
+    }
+    return undefined;
+};
 
 export default function TransactionFilters({ brands, categories, onApply, activeFilters }: FilterProps) {
     const [isOpen, setIsOpen] = useState(false);
@@ -54,16 +67,6 @@ export default function TransactionFilters({ brands, categories, onApply, active
             };
             onApply(updatedFilters);
         }
-    };
-
-    const getInitialDateRange = (): DateRange | undefined => {
-        if (activeFilters.dateFrom && activeFilters.dateTo) {
-            return {
-                from: new Date(activeFilters.dateFrom),
-                to: new Date(activeFilters.dateTo),
-            };
-        }
-        return undefined;
     };
 
     const getSelectedBrand = () => {
@@ -111,7 +114,7 @@ export default function TransactionFilters({ brands, categories, onApply, active
                     <div className="grid gap-2">
                         <DatePickerWithRange
                             onDateChange={handleDateChange}
-                            initialDate={getInitialDateRange()}
+                            initialDate={getInitialDateRange(activeFilters.dateFrom, activeFilters.dateTo)}
                         />
                     </div>
                 </div>
