@@ -7,18 +7,26 @@ use App\Domains\AI\Mcp\Tools\AddTransaction;
 use App\Domains\AI\Mcp\Tools\Balance;
 use App\Domains\AI\Mcp\Tools\Breakdown;
 use App\Domains\AI\Mcp\Tools\Budgets;
+use App\Domains\AI\Mcp\Tools\CategorizeBrands;
 use App\Domains\AI\Mcp\Tools\ConfirmDelete;
 use App\Domains\AI\Mcp\Tools\CreateBudget;
+use App\Domains\AI\Mcp\Tools\CreateCategory;
+use App\Domains\AI\Mcp\Tools\DeleteBrand;
 use App\Domains\AI\Mcp\Tools\DeleteBudget;
+use App\Domains\AI\Mcp\Tools\DeleteCategory;
 use App\Domains\AI\Mcp\Tools\DeleteTransaction;
 use App\Domains\AI\Mcp\Tools\FindTransactions;
+use App\Domains\AI\Mcp\Tools\ListBrands;
 use App\Domains\AI\Mcp\Tools\ListCategories;
 use App\Domains\AI\Mcp\Tools\ListChanges;
+use App\Domains\AI\Mcp\Tools\MergeBrands;
 use App\Domains\AI\Mcp\Tools\Spending;
 use App\Domains\AI\Mcp\Tools\Transactions;
 use App\Domains\AI\Mcp\Tools\Trend;
 use App\Domains\AI\Mcp\Tools\UndoChange;
+use App\Domains\AI\Mcp\Tools\UpdateBrand;
 use App\Domains\AI\Mcp\Tools\UpdateBudget;
+use App\Domains\AI\Mcp\Tools\UpdateCategory;
 use App\Domains\AI\Mcp\Tools\UpdateTransaction;
 use Laravel\Mcp\Server;
 use Laravel\Mcp\Server\Attributes\Name;
@@ -26,8 +34,9 @@ use Laravel\Mcp\Server\Attributes\Version;
 
 /**
  * Hisabi for AI apps (Claude, ChatGPT and others) at /mcp. Ask (reading) for every connection; Record (adding,
- * changing and deleting transactions, adding SMS, undoing a change) and Plan (creating, changing and deleting
- * budgets) only for one approved for "See and change".
+ * changing and deleting transactions, adding SMS, undoing a change), Plan (creating, changing and deleting
+ * budgets) and Tidy (sorting, renaming, merging and deleting brands and categories) only for one approved for
+ * "See and change".
  */
 #[Name('Hisabi')]
 #[Version('1.0.0')]
@@ -45,6 +54,7 @@ class HisabiServer extends Server
         Budgets::class,
         Transactions::class,
         FindTransactions::class,
+        ListBrands::class,
         ListCategories::class,
         ListChanges::class,
         // Record: mcp:write
@@ -57,6 +67,14 @@ class HisabiServer extends Server
         CreateBudget::class,
         UpdateBudget::class,
         DeleteBudget::class,
+        // Tidy: mcp:write
+        CategorizeBrands::class,
+        UpdateBrand::class,
+        MergeBrands::class,
+        DeleteBrand::class,
+        CreateCategory::class,
+        UpdateCategory::class,
+        DeleteCategory::class,
         UndoChange::class,
     ];
 
@@ -77,12 +95,13 @@ class HisabiServer extends Server
 
         Changing Hisabi (when this connection may):
         - Every change is logged, named after this app, and can be undone: list_changes shows them, undo_change reverses one, and so can the owner in Hisabi's Settings.
-        - Deletes take two steps: a delete_* tool deletes nothing and answers with a confirmation id. Ask the person, and call confirm_delete only once they agree.
+        - Deletes and merges take two steps: a delete_* tool or merge_brands changes nothing and answers with what would happen and a confirmation id. Ask the person, and call confirm_delete only once they agree.
         - A brand in plain words is matched like an SMS merchant; when none matches, a new brand is made without a category (it shows in Needs you, and counts in no total until the owner picks one). Name a new brand the way Hisabi does:
           - one brand per merchant, not per branch: "Eppco", not "EPPCO SITE 1063"
           - Title Case, keeping official stylings: McDonald's, KFC, IKEA, noon
           - the brand people know, not the operator or payment provider: "Baskin Robbins", not "GALADARI ICE CREAM"
           - never a very short or generic name, which would catch other merchants' SMS: "du Telecom", not "du"
+        - Tidying brands (renaming, merging a merchant's branches into one brand) follows the same rules. When the SMS don't contain the clean name, add an alias that does ("LIFE * PHY" for "1462 LIFE 135 PHY"). Leave brands the owner named themselves (Salary, House Rent, a trip) as they are, and never merge or delete a category's "Others" brand. When a merge or rename isn't clear (a guessed name, brands in different categories), ask first.
         TEXT;
     }
 }

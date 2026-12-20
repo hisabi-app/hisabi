@@ -17,11 +17,11 @@ use Laravel\Mcp\Server\Tools\Annotations\IsDestructive;
 use LogicException;
 
 #[Name('confirm_delete')]
-#[Title('Confirm a delete')]
+#[Title('Confirm a delete or merge')]
 #[Description(
-    'Deletes what a delete_* tool described, by the confirmation id it gave. Call it only once the person has agreed to that delete. '
-    . 'An id works once, within ' . PendingDeletes::MINUTES . ' minutes, and only for the app that asked for it. '
-    . 'The delete is logged and can be undone with undo_change.'
+    'Deletes what a delete_* tool described, or merges the brands merge_brands described, by the confirmation id it gave. Call it '
+    . 'only once the person has agreed to that delete or merge. An id works once, within ' . PendingDeletes::MINUTES . ' minutes, and '
+    . 'only for the app that asked for it. The delete or merge is logged and can be undone with undo_change.'
 )]
 #[IsDestructive]
 class ConfirmDelete extends WriteTool
@@ -34,6 +34,9 @@ class ConfirmDelete extends WriteTool
     private const KINDS = [
         DeleteTransaction::KIND => DeleteTransaction::class,
         DeleteBudget::KIND => DeleteBudget::class,
+        DeleteBrand::KIND => DeleteBrand::class,
+        MergeBrands::KIND => MergeBrands::class,
+        DeleteCategory::KIND => DeleteCategory::class,
     ];
 
     public function __construct(ChangeLog $changes, private readonly PendingDeletes $deletes)
@@ -44,7 +47,7 @@ class ConfirmDelete extends WriteTool
     public function schema(JsonSchema $schema): array
     {
         return [
-            'confirmation_id' => $schema->string()->description('The confirmation id a delete_* tool answered with.')->required(),
+            'confirmation_id' => $schema->string()->description('The confirmation id a delete_* tool or merge_brands answered with.')->required(),
         ];
     }
 
@@ -62,7 +65,8 @@ class ConfirmDelete extends WriteTool
         $tool = app(self::KINDS[$pending['kind']] ?? throw new LogicException("Unknown kind of delete: {$pending['kind']}"));
 
         $result = $this->changes->run(fn (array $result) => $result['summary'], $this->app($request), fn (ChangeRecorder $change) => [
-            ...$tool->confirm($pending['id'], $pending['what'], $change),
+            // A tool that held more than one row's id (merge_brands) takes the rest as a fourth argument
+            ...$tool->confirm($pending['id'], $pending['what'], $change, $pending['with']),
             'group' => $change->group(),
         ]);
 
