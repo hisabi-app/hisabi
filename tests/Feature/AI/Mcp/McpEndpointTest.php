@@ -5,6 +5,7 @@ namespace Tests\Feature\AI\Mcp;
 use App\Domains\AI\Mcp\HisabiServer;
 use App\Domains\AI\Mcp\Tools\AddSms;
 use App\Domains\AI\Mcp\Tools\AddTransaction;
+use App\Domains\AI\Mcp\Tools\ApplyImport;
 use App\Domains\AI\Mcp\Tools\Balance;
 use App\Domains\AI\Mcp\Tools\Breakdown;
 use App\Domains\AI\Mcp\Tools\Budgets;
@@ -21,6 +22,7 @@ use App\Domains\AI\Mcp\Tools\ListBrands;
 use App\Domains\AI\Mcp\Tools\ListCategories;
 use App\Domains\AI\Mcp\Tools\ListChanges;
 use App\Domains\AI\Mcp\Tools\MergeBrands;
+use App\Domains\AI\Mcp\Tools\PreviewImport;
 use App\Domains\AI\Mcp\Tools\Spending;
 use App\Domains\AI\Mcp\Tools\Transactions;
 use App\Domains\AI\Mcp\Tools\Trend;
@@ -57,6 +59,7 @@ class McpEndpointTest extends TestCase
         'add_transaction', 'update_transaction', 'delete_transaction', 'confirm_delete', 'add_sms',
         'create_budget', 'update_budget', 'delete_budget',
         'categorize_brands', 'update_brand', 'merge_brands', 'delete_brand', 'create_category', 'update_category', 'delete_category',
+        'preview_import', 'apply_import',
         'undo_change',
     ];
 
@@ -90,6 +93,7 @@ class McpEndpointTest extends TestCase
             CreateBudget::class, UpdateBudget::class, DeleteBudget::class, UndoChange::class,
             CategorizeBrands::class, UpdateBrand::class, MergeBrands::class, DeleteBrand::class,
             CreateCategory::class, UpdateCategory::class, DeleteCategory::class,
+            PreviewImport::class, ApplyImport::class,
         ]);
 
         $this->assertSame([...self::TOOLS, ...self::WRITE_TOOLS], array_column($this->mcp('tools/list')->assertOk()->json('result.tools'), 'name'));
@@ -128,6 +132,8 @@ class McpEndpointTest extends TestCase
             [CreateCategory::class, ['name' => 'Pets', 'type' => 'expenses']],
             [UpdateCategory::class, ['id' => $groceries->id, 'name' => 'Food']],
             [DeleteCategory::class, ['id' => $groceries->id]],
+            [PreviewImport::class, ['lines' => [['date' => '2026-12-03', 'amount' => 45, 'description' => 'CORNER SHOP']]]],
+            [ApplyImport::class, ['preview_id' => '9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d']],
         ] as [$tool, $arguments]) {
             HisabiServer::tool($tool, $arguments)->assertNotRegistered();
         }
@@ -163,6 +169,9 @@ class McpEndpointTest extends TestCase
         $this->assertStringContainsString('Deletes and merges take two steps', $instructions);
         $this->assertStringContainsString('never merge or delete a category\'s "Others" brand', $instructions);
         $this->assertStringContainsString('always positive', $instructions);
+        // Statements: matched before anything is added, and never added twice
+        $this->assertStringContainsString('imports match before adding', $instructions);
+        $this->assertStringContainsString('apply_import never adds a matched or unclear line', $instructions);
     }
 
     public function test_every_ask_tool_says_it_only_reads_and_each_record_tool_what_it_does(): void
@@ -194,6 +203,9 @@ class McpEndpointTest extends TestCase
         $this->assertSame(['readOnlyHint' => true], $annotations['delete_category']);
         $this->assertSame(['destructiveHint' => true], $annotations['confirm_delete']);
         $this->assertSame(['destructiveHint' => true], $annotations['undo_change']);
+        // A statement's preview adds nothing; applying it only adds
+        $this->assertSame(['readOnlyHint' => true], $annotations['preview_import']);
+        $this->assertSame(['destructiveHint' => false], $annotations['apply_import']);
     }
 
     public function test_a_tool_answers_over_http(): void

@@ -8,6 +8,7 @@ use App\Domains\AI\Services\LookupService;
 use App\Domains\Brand\Models\Brand;
 use App\Domains\Brand\Services\BrandMatcher;
 use App\Domains\Category\Models\Category;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Laravel\Mcp\Request;
@@ -69,19 +70,37 @@ abstract class WriteTool extends Tool
     {
         $matcher = app(BrandMatcher::class);
 
-        if ($category && $brand = $this->categoryOwnBrand($category, $name)) {
+        if ($brand = $this->existingBrandNamed($name, $category, $matcher->all())) {
             return [$brand, false];
         }
 
-        if ($brand = $matcher->match($name)) {
-            $this->refuseIfShared($brand);
-
-            return [$brand, false];
-        }
-
-        $this->refuseUnsafeNewName($name, $matcher);
+        $this->refuseUnsafeNewName($name, $matcher->all());
 
         return [$matcher->matchOrCreate($name), true];
+    }
+
+    /**
+     * The existing brand brandNamed() would take $name for, or null when it would make a new one, read from
+     * $brands (oldest first) rather than the database, so a preview can ask it line after line, counting
+     * brands it would make too. Refused, like brandNamed(), when the name belongs to brands in several
+     * categories; $categories, when given, saves reading their names for that.
+     *
+     * @param  Collection<int, Brand>  $brands
+     * @param  ?Collection<int, Category>  $categories
+     */
+    protected function existingBrandNamed(string $name, ?Category $category, Collection $brands, ?Collection $categories = null): ?Brand
+    {
+        if ($category && $brand = $this->categoryOwnBrand($category, $name, $brands)) {
+            return $brand;
+        }
+
+        if ($brand = app(BrandMatcher::class)->match($name, $brands)) {
+            $this->refuseIfShared($brand, $brands, $categories);
+
+            return $brand;
+        }
+
+        return null;
     }
 
     /**
@@ -97,10 +116,15 @@ abstract class WriteTool extends Tool
         return $this->categoryNamed((string) $name);
     }
 
-    // One category named in plain words, refused under $key with the closest names when it isn't clear
-    protected function categoryNamed(string $name, string $key = 'category'): Category
+    /**
+     * One category named in plain words, refused under $key with the closest names when it isn't clear.
+     * $categories, when given, are every category, read once by a caller that names many.
+     *
+     * @param  ?Collection<int, Category>  $categories
+     */
+    protected function categoryNamed(string $name, string $key = 'category', ?Collection $categories = null): Category
     {
-        [$category, $closest] = app(LookupService::class)->findCategory($name);
+        [$category, $closest] = app(LookupService::class)->findCategory($name, $categories);
 
         if ($category) {
             return $category;
@@ -121,30 +145,52 @@ abstract class WriteTool extends Tool
         ]);
     }
 
-    // An exact, case-insensitive name or alias match among one category's own brands
-    private function categoryOwnBrand(Category $category, string $name): ?Brand
+    /**
+     * An exact, case-insensitive name or alias match among one category's own brands.
+     *
+     * @param  Collection<int, Brand>  $brands
+     */
+    private function categoryOwnBrand(Category $category, string $name, Collection $brands): ?Brand
     {
         $needle = Str::lower(trim($name));
+        $matcher = app(BrandMatcher::class);
 
-        return Brand::query()->where('category_id', $category->id)->get()
-            ->first(fn (Brand $brand) => Str::lower($brand->name) === $needle
-                || collect($brand->aliases ?? [])->contains(fn ($alias) => Str::lower((string) $alias) === $needle));
+        // By name first, from the matcher's copy: reading every brand's own attributes is what a long statement would wait on
+        return $brands->first(fn (Brand $brand) => in_array($needle, array_map(Str::lower(...), $matcher->namesOf($brand)), true)
+            && $brand->category_id !== null
+            && (int) $brand->category_id === (int) $category->id);
     }
 
-    // Refused when more than one category has a brand of this name ("Others" is in every category)
-    private function refuseIfShared(Brand $brand): void
+    /**
+     * Refused when more than one category has a brand of this name ("Others" is in every category).
+     *
+     * @param  Collection<int, Brand>  $brands
+     * @param  ?Collection<int, Category>  $categories
+     */
+    private function refuseIfShared(Brand $brand, Collection $brands, ?Collection $categories = null): void
     {
         $needle = Str::lower(trim($brand->name));
+        $matcher = app(BrandMatcher::class);
 
-        $categories = Category::query()->with('brands')->get()
-            ->filter(fn (Category $category) => $category->brands->contains(fn (Brand $candidate) => Str::lower(trim($candidate->name)) === $needle))
+        $ids = $brands
+            ->filter(fn (Brand $candidate) => Str::lower(trim($matcher->namesOf($candidate)[0])) === $needle && $candidate->category_id !== null)
+            ->map(fn (Brand $candidate) => (int) $candidate->category_id)
+            ->unique();
+
+        // Read only when the name could be shared, which is rare
+        if ($ids->count() < 2) {
+            return;
+        }
+
+        $names = ($categories ?? Category::query()->whereKey($ids->all())->get())
+            ->filter(fn (Category $category) => $ids->contains((int) $category->id))
             ->pluck('name')
             ->sort()
             ->values();
 
-        if ($categories->count() > 1) {
+        if ($names->count() > 1) {
             throw ValidationException::withMessages([
-                'brand' => "{$brand->name} is in " . $categories->join(', ', ' and ') . '; give the category.',
+                'brand' => "{$brand->name} is in " . $names->join(', ', ' and ') . '; give the category.',
             ]);
         }
     }
@@ -153,9 +199,12 @@ abstract class WriteTool extends Tool
      * Guards a name nothing matched (so brandNamed is about to make it a new brand): short, wildcard-shaped,
      * or close enough to an existing brand's name or alias all risk the new brand catching merchants it was
      * never meant for once the SMS pipeline starts matching against it too, with no way to undo the SMS it
-     * then swallows. Existing brands keep matching whatever their length.
+     * then swallows. Existing brands keep matching whatever their length. $brands are the brands it's checked
+     * against, oldest first.
+     *
+     * @param  Collection<int, Brand>  $brands
      */
-    private function refuseUnsafeNewName(string $name, BrandMatcher $matcher): void
+    protected function refuseUnsafeNewName(string $name, Collection $brands): void
     {
         $trimmed = trim($name);
 
@@ -171,7 +220,7 @@ abstract class WriteTool extends Tool
             ]);
         }
 
-        $caught = $matcher->caughtBy($trimmed);
+        $caught = app(BrandMatcher::class)->caughtBy($trimmed, $brands);
 
         if ($caught->isNotEmpty()) {
             $names = $caught->pluck('name')->take(5)->join(', ', ' or ');
