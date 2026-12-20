@@ -271,13 +271,15 @@ class LookupService
     }
 
     /**
-     * The category meant by $name, or the closest names when it isn't clear.
+     * The category meant by $name, or the closest names when it isn't clear. $categories, when given, are
+     * every category, read once by a caller that looks up many names.
      *
+     * @param  ?Collection<int, Category>  $categories
      * @return array{0: ?Category, 1: array<int, string>}
      */
-    public function findCategory(string $name): array
+    public function findCategory(string $name, ?Collection $categories = null): array
     {
-        return $this->closest($name, Category::query()->get());
+        return $this->closest($name, $categories ?? Category::query()->get());
     }
 
     /**

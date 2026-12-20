@@ -87,10 +87,19 @@ trait DescribesTransactions
             return null;
         }
 
-        if ($day > $this->lastDay()) {
-            throw ValidationException::withMessages([$key => "{$day} is in the future. Hisabi records money that has already moved."]);
-        }
+        $this->refuseFuture($day, $key);
 
         return $day;
+    }
+
+    /**
+     * Refuses $day (YYYY-MM-DD) under $key once it hasn't started anywhere yet. $which says which one it is,
+     * when a call gives many ("Line 3: ").
+     */
+    protected function refuseFuture(string $day, string $key, string $which = ''): void
+    {
+        if ($day > $this->lastDay()) {
+            throw ValidationException::withMessages([$key => "{$which}{$day} is in the future. Hisabi records money that has already moved."]);
+        }
     }
 }

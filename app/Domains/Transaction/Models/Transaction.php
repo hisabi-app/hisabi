@@ -4,8 +4,10 @@ namespace App\Domains\Transaction\Models;
 
 use App\Domains\Brand\Models\Brand;
 use App\Domains\Brand\Services\BrandMatcher;
+use App\Domains\Sms\Models\Sms;
 use Database\Factories\TransactionFactory;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Factories\Factory;
 use App\Domains\Category\Models\Category;
@@ -35,6 +37,12 @@ class Transaction extends Model
     public function brand()
     {
         return $this->belongsTo(Brand::class);
+    }
+
+    // The SMS it was read from, if it was (a synced or pasted message points at the transaction it made)
+    public function sms(): HasOne
+    {
+        return $this->hasOne(Sms::class);
     }
 
     public function scopeExpenses($query)
