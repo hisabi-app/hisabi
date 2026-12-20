@@ -102,8 +102,10 @@ class Goal extends Model
         }
 
         $tolerance = max(0, $this->amount - $this->startBalance()) * self::PACE_TOLERANCE;
+        $gap = $this->expected($today) - $this->progress();
 
-        return $this->expected($today) - $this->progress() > $tolerance ? self::BEHIND : self::ON_TRACK;
+        // Rounded like the amounts on screen too, so a goal that shows no gap isn't called behind
+        return $gap > $tolerance && round($gap) >= 1 ? self::BEHIND : self::ON_TRACK;
     }
 
     /**

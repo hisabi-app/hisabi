@@ -112,6 +112,24 @@ class GoalControllerTest extends TestCase
         $this->assertEquals(0, $goal['behind_by']);
     }
 
+    public function test_a_gap_that_rounds_to_zero_is_on_track_even_past_the_tolerance(): void
+    {
+        $category = Category::factory()->create(['type' => Category::SAVINGS]);
+        $account = Brand::factory()->create(['category_id' => $category->id]);
+        $this->transaction($account, 10000, '2026-12-31 09:00:00');
+        $this->transaction($account, 4.6, '2027-01-01 09:00:00');
+        $this->goal(10010, '2027-01-01', '2027-01-02', [$category]);
+        Carbon::setTestNow('2027-01-02 12:00:00');
+
+        $goal = $this->actingAs($this->user)->getJson('/api/v1/goals')->json('data.0');
+
+        // Halfway: expected 10,000 + 10 × 1/2 = 10,005; 10,004.6 is held, 0.4 short — over the 0.3 tolerance
+        // (3% of the 10 the goal adds), but rounds to no gap at all, like the amount shown on screen
+        $this->assertEquals(10005, $goal['expected']);
+        $this->assertSame(Goal::ON_TRACK, $goal['status']);
+        $this->assertEquals(0, $goal['behind_by']);
+    }
+
     public function test_it_is_on_track_on_its_first_day(): void
     {
         Carbon::setTestNow('2027-01-10 08:00:00');
