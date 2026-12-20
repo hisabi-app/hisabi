@@ -11,20 +11,25 @@ use DateTimeZone;
  * Matches a statement's lines against the transactions Hisabi already has, mostly ones read from SMS, so a
  * statement never counts the same money twice. It only reads: what to do with each line is the caller's.
  *
- * - matched: a transaction of the same amount (to 0.01), dated within a day, at a brand the line names or read
- *   from an SMS (whose merchant may be written differently from the statement's).
- * - unclear: transactions that may be the line, but not one clean match: the same amount within three days,
- *   or several equally good.
- * - new: nothing like it.
+ * - matched: a transaction of the same amount (to 0.01), dated within a day, at a brand the line names, or read
+ *   from an SMS when the line names no brand of its own (its merchant may be written differently from the
+ *   statement's; a line that names a brand is never matched to an SMS at another one).
+ * - unclear: transactions that may be the line, but not one clean match: the same amount within three days (an
+ *   SMS'd one up to a week before, since a statement never dates a purchase before its SMS), several equally
+ *   good, or one that's only free once another line gives up the transaction it took for one of its own.
+ * - new: nothing like it, even once a line's taken-but-freeable transactions are considered.
  *
  * Each transaction is the match of one line at most. Lines and transactions are paired the closest days first,
  * then at the same brand. A group of lines and transactions that are equally good for one another is paired in
  * order when there are at least as many lines (two coffees of the same price, one SMS each); when there are more
  * transactions than lines, or the pairs cross, which is which isn't clear and every line in the group is unclear.
+ * Before a line with no transaction left is called new, it's worth checking whether a chain of other lines
+ * giving up what they took would reach one nobody took; if so, the line is unclear with that transaction as its
+ * candidate (the chain is never actually applied, so the displayed matches don't change).
  *
- * Cost: one query for the transactions over the lines' days, three days either side (with their brand and SMS
- * eager-loaded: three in all), however many lines; then each line looks only at the transactions of about its
- * amount, in memory.
+ * Cost: one query for the transactions over the lines' days (a week before the first day, for an SMS that may
+ * lead a line; three days after the last, with their brand and SMS eager-loaded: three in all), however many
+ * lines; then each line looks only at the transactions of about its amount, in memory.
  */
 class StatementMatcher
 {
@@ -40,6 +45,9 @@ class StatementMatcher
 
     // How far apart a transaction of the same amount may still be the line, too far to say so for sure
     public const NEAR_DAYS = 3;
+
+    // An SMS'd transaction may still lead the line by this many days: a statement never dates a purchase before its SMS
+    public const SMS_NEAR_DAYS = 7;
 
     /**
      * @param  array<int, array{day: string, amount: float, brand_ids: array<int, int>}>  $lines  by index; day is YYYY-MM-DD
@@ -78,16 +86,27 @@ class StatementMatcher
                         continue;
                     }
 
-                    $days = abs($dayOf[$transaction->id] - $lineDays[$index]);
+                    // Positive: the transaction is before the line
+                    $lead = $lineDays[$index] - $dayOf[$transaction->id];
+                    $days = abs($lead);
+                    // An SMS'd transaction may lead by up to SMS_NEAR_DAYS; it's still never a clean match that far out
+                    $leadsBySms = $transaction->sms !== null && $lead > self::NEAR_DAYS && $lead <= self::SMS_NEAR_DAYS;
+
+                    if ($days > self::NEAR_DAYS && ! $leadsBySms) {
+                        continue;
+                    }
+
+                    $near[$index][$transaction->id] = $transaction;
 
                     if ($days > self::NEAR_DAYS) {
                         continue;
                     }
 
-                    $near[$index][$transaction->id] = $transaction;
                     $sameBrand = $transaction->brand_id !== null && isset($brandIds[(int) $transaction->brand_id]);
+                    // An SMS at another brand is a clean match only when the line itself names no brand
+                    $smsMatch = $transaction->sms !== null && $brandIds === [];
 
-                    if ($days <= self::MATCH_DAYS && ($sameBrand || $transaction->sms !== null)) {
+                    if ($days <= self::MATCH_DAYS && ($sameBrand || $smsMatch)) {
                         $tiers[$index][$transaction->id] = $days * 2 + ($sameBrand ? 0 : 1);
                     }
                 }
@@ -108,6 +127,16 @@ class StatementMatcher
             $candidates = array_values(array_filter($near[$index] ?? [], fn (Transaction $transaction) => ! isset($taken[$transaction->id])));
             usort($candidates, fn (Transaction $a, Transaction $b) => [abs($dayOf[$a->id] - $lineDays[$index]), $order[$a->id]]
                 <=> [abs($dayOf[$b->id] - $lineDays[$index]), $order[$b->id]]);
+
+            if ($candidates === []) {
+                // Every nearby transaction is taken: before calling the line new, see whether a chain of other lines
+                // giving theirs up would reach one nobody took
+                $visited = [];
+
+                if ($free = $this->freeTransaction($index, $near, $taken, $visited)) {
+                    $candidates = [$free];
+                }
+            }
 
             $results[$index] = $candidates === []
                 ? ['status' => self::NEW, 'transaction' => null, 'candidates' => []]
@@ -180,6 +209,40 @@ class StatementMatcher
     }
 
     /**
+     * Whether a chain of lines giving up what they took, each taking one of its own other near transactions
+     * instead, would reach a transaction nobody took: $index's own near transactions first, then, for each
+     * that's taken, the near transactions of the line that took it, and so on. A simple Kuhn-style search: each
+     * line is visited at most once, so a chain that loops back on itself is given up on rather than walked
+     * forever. The chain is never actually applied: a line this reaches is unclear, not matched.
+     *
+     * @param  array<int, array<int, Transaction>>  $near  line index => transaction id => transaction
+     * @param  array<int, int>  $taken  transaction id => the line index that took it
+     * @param  array<int, true>  $visited  line index => visited so far, by reference
+     */
+    private function freeTransaction(int $index, array $near, array $taken, array &$visited): ?Transaction
+    {
+        if (isset($visited[$index])) {
+            return null;
+        }
+
+        $visited[$index] = true;
+
+        foreach ($near[$index] ?? [] as $id => $transaction) {
+            if (! isset($taken[$id])) {
+                return $transaction;
+            }
+        }
+
+        foreach (array_keys($near[$index] ?? []) as $id) {
+            if ($free = $this->freeTransaction($taken[$id], $near, $taken, $visited)) {
+                return $free;
+            }
+        }
+
+        return null;
+    }
+
+    /**
      * The groups of lines and transactions joined by $edges, each as [line indexes, transaction ids].
      *
      * @param  array<int, array<int, int>>  $edges  line index => transaction ids
@@ -233,7 +296,8 @@ class StatementMatcher
     }
 
     /**
-     * Every transaction from three days before the first day to three days after the last, oldest first.
+     * Every transaction from a week before the first day (far enough back for an SMS'd one that leads a line) to
+     * three days after the last, oldest first.
      *
      * @return \Illuminate\Database\Eloquent\Collection<int, Transaction>
      */
@@ -241,7 +305,7 @@ class StatementMatcher
     {
         return Transaction::query()
             ->with(['brand', 'sms:id,transaction_id'])
-            ->where('created_at', '>=', self::day($firstDay - self::NEAR_DAYS)->startOfDay())
+            ->where('created_at', '>=', self::day($firstDay - self::SMS_NEAR_DAYS)->startOfDay())
             ->where('created_at', '<=', self::day($lastDay + self::NEAR_DAYS)->endOfDay())
             ->orderBy('created_at')
             ->orderBy('id')

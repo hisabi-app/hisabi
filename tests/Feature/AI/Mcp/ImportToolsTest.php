@@ -218,6 +218,99 @@ class ImportToolsTest extends TestCase
             ]);
     }
 
+    public function test_a_run_of_equal_purchases_dated_a_day_late_leaves_the_last_line_unclear_not_new(): void
+    {
+        // Hand-added, not from SMS, so this isn't the week-long SMS lookback at work: each a day before the line that pairs with it
+        $ten = $this->transaction($this->cornerShop, 15, '2026-12-10 12:00:00');
+        $this->transaction($this->cornerShop, 15, '2026-12-11 12:00:00');
+        $this->transaction($this->cornerShop, 15, '2026-12-12 12:00:00');
+        $this->transaction($this->cornerShop, 15, '2026-12-13 12:00:00');
+
+        $this->preview([
+            $this->line('2026-12-11', 15, 'CORNER SHOP DXB'),
+            $this->line('2026-12-12', 15, 'CORNER SHOP DXB'),
+            $this->line('2026-12-13', 15, 'CORNER SHOP DXB'),
+            // Every nearby transaction already went to an earlier line, but freeing the chain up reaches the 10th's
+            $this->line('2026-12-14', 15, 'CORNER SHOP DXB'),
+        ])
+            ->assertOk()
+            ->assertStructuredContentPaths([
+                'counts.matched' => 3,
+                'counts.new' => 0,
+                'counts.unclear' => 1,
+                'lines.3.status' => 'unclear',
+                'lines.3.candidates.0.id' => $ten->id,
+            ]);
+
+        $this->assertSame(4, Transaction::count());
+    }
+
+    public function test_a_free_transaction_more_than_a_week_back_still_leaves_a_line_unclear_not_new(): void
+    {
+        // A run of ten days: far enough that the week-long SMS lookback alone can't reach the free, 10th one
+        $ten = $this->fromSms($this->cornerShop, 15, '2026-12-10 12:00:00');
+        foreach (range(11, 19) as $day) {
+            $this->fromSms($this->cornerShop, 15, "2026-12-{$day} 12:00:00");
+        }
+
+        $this->preview(collect(range(11, 20))->map(fn (int $day) => $this->line("2026-12-{$day}", 15, 'CORNER SHOP DXB'))->all())
+            ->assertOk()
+            ->assertStructuredContentPaths([
+                'counts.matched' => 9,
+                'counts.new' => 0,
+                'counts.unclear' => 1,
+                'lines.9.status' => 'unclear',
+                'lines.9.candidates.0.id' => $ten->id,
+            ]);
+    }
+
+    public function test_a_line_at_a_known_brand_is_never_matched_to_another_brands_sms(): void
+    {
+        Brand::factory()->create(['name' => 'Sunrise Fuel', 'category_id' => $this->groceries->id]);
+        // Another card's SMS: the same amount and day, but at a different brand
+        $other = $this->fromSms($this->cornerShop, 100, '2026-12-05 09:00:00');
+
+        $this->preview([$this->line('2026-12-05', 100, 'SUNRISE FUEL 1234 DXB')])
+            ->assertOk()
+            ->assertStructuredContentPaths([
+                'lines.0.status' => 'unclear',
+                'lines.0.candidates.0.id' => $other->id,
+                'lines.0.candidates.0.brand' => 'Corner Shop',
+            ]);
+    }
+
+    public function test_an_sms_up_to_a_week_before_the_line_is_unclear_not_matched(): void
+    {
+        $sms = $this->fromSms($this->cornerShop, 120, '2026-12-03 09:00:00');
+
+        $this->preview([$this->line('2026-12-08', 120, 'CORNER SHOP DXB')])
+            ->assertOk()
+            ->assertStructuredContentPaths([
+                'lines.0.status' => 'unclear',
+                'lines.0.candidates.0.id' => $sms->id,
+            ]);
+    }
+
+    public function test_the_weeklong_sms_lookback_does_not_apply_without_an_sms(): void
+    {
+        // The same five-day gap, but hand-added: a statement is never this early for something not from SMS
+        $this->transaction($this->cornerShop, 120, '2026-12-03 09:00:00');
+
+        $this->preview([$this->line('2026-12-08', 120, 'CORNER SHOP DXB')])
+            ->assertOk()
+            ->assertStructuredContentPaths(['lines.0.status' => 'new']);
+    }
+
+    public function test_the_weeklong_sms_lookback_does_not_apply_after_the_line(): void
+    {
+        // An SMS after the line: a statement never predates its own SMS
+        $this->fromSms($this->greenBakery, 120, '2026-12-06 09:00:00');
+
+        $this->preview([$this->line('2026-12-01', 120, 'GREEN BAKERY 22')])
+            ->assertOk()
+            ->assertStructuredContentPaths(['lines.0.status' => 'new']);
+    }
+
     public function test_a_new_line_finds_its_brand_through_an_alias_in_its_text(): void
     {
         Brand::factory()->create(['name' => 'Sunny Pharmacy', 'category_id' => $this->groceries->id, 'aliases' => ['SUNNY * PHY']]);
