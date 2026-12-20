@@ -33,6 +33,8 @@ interface GoalFormProps {
 
 export default function GoalForm({ open, goal, onClose, onSaved }: GoalFormProps) {
     const [categories, setCategories] = useState<GoalCategory[] | null>(null);
+    // A failed load, kept apart from "no categories yet" so the form doesn't claim the owner has none
+    const [categoriesError, setCategoriesError] = useState(false);
     const [name, setName] = useState('');
     const [target, setTarget] = useState('');
     const [dueOn, setDueOn] = useState('');
@@ -52,12 +54,13 @@ export default function GoalForm({ open, goal, onClose, onSaved }: GoalFormProps
     }, [open, goal]);
 
     useEffect(() => {
-        if (!open || categories) return;
+        // categoriesError also gates this so a retry (which clears it) is the only way back in, not every render
+        if (!open || categories || categoriesError) return;
 
         getAllCategories()
             .then(({ data }) => setCategories(data.allCategories))
-            .catch(() => setCategories([]));
-    }, [open, categories]);
+            .catch(() => setCategoriesError(true));
+    }, [open, categories, categoriesError]);
 
     // What the picked categories hold now: the goal starts from there
     useEffect(() => {
@@ -134,7 +137,16 @@ export default function GoalForm({ open, goal, onClose, onSaved }: GoalFormProps
 
                     <fieldset className="grid gap-3">
                         <legend className="mb-2 text-sm font-medium">What counts</legend>
-                        {categories === null && <p className="text-sm text-muted-foreground">Loading…</p>}
+                        {categories === null && !categoriesError && <p className="text-sm text-muted-foreground">Loading…</p>}
+                        {categoriesError && (
+                            <div className="flex items-center gap-2 text-sm text-muted-foreground">
+                                <span>Couldn't load your categories.</span>
+                                <Button type="button" variant="outline" size="sm" onClick={() => setCategoriesError(false)}>
+                                    Try again
+                                </Button>
+                            </div>
+                        )}
+                        {/* Only once a load actually came back empty, never for a load that failed */}
                         {categories?.length === 0 && <p className="text-sm text-muted-foreground">Add a category first.</p>}
                         {categories &&
                             GROUPS.map(({ type, label }) => {
@@ -170,7 +182,6 @@ export default function GoalForm({ open, goal, onClose, onSaved }: GoalFormProps
                         {categoryIds.length > 0 && balance !== null && (
                             <p className="text-sm text-muted-foreground">
                                 {categoryIds.length === 1 ? 'It holds' : 'They hold'} <b className="font-semibold text-foreground font-rounded tabular">{money(balance)}</b> now.
-                                Money taken out counts against the goal.
                             </p>
                         )}
                     </fieldset>

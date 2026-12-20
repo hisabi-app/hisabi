@@ -9,7 +9,7 @@ import Budgets from '@/components/Domain/Budgets';
 import { HistoryRangePicker } from '@/components/Domain/BudgetHistory';
 import { useBudgetsHistory } from '@/hooks/useBudgetsHistory';
 import { useDataChanged } from '@/hooks/useDataChanged';
-import Goals from '@/components/Goals/Goals';
+import GoalsPanel from '@/components/Goals/GoalsPanel';
 import GoalForm from '@/components/Goals/GoalForm';
 import type { Goal } from '@/Utils/goals';
 import { getGoals } from '@/Api/goals';
@@ -37,13 +37,18 @@ export default function Index({ auth, hasHistory }: { auth: any; hasHistory: boo
     });
     const [showCreate, setShowCreate] = useState(prefill !== null);
     const [goals, setGoals] = useState<Goal[]>([]);
+    // A failed load or refresh; the last goals stay on screen, so only this line says it
+    const [goalsError, setGoalsError] = useState(false);
     // The goal form: open for a new goal (null) or to change one
     const [goalForm, setGoalForm] = useState<{ goal: Goal | null } | null>(null);
 
     const loadGoals = useCallback(() => {
         getGoals()
-            .then(setGoals)
-            .catch(() => {});
+            .then((loaded) => {
+                setGoals(loaded);
+                setGoalsError(false);
+            })
+            .catch(() => setGoalsError(true));
     }, []);
 
     useEffect(() => markSeen('budgets'), []);
@@ -133,7 +138,9 @@ export default function Index({ auth, hasHistory }: { auth: any; hasHistory: boo
             <div className="mx-auto grid w-full max-w-[1100px] gap-3.5 px-4 pt-6 md:px-6 md:pt-7">
                 <PageHeader title="Budgets" actions={actions} />
                 <Budgets view={view} history={history.state} onChange={refresh} refreshKey={refreshKey} hideEmpty={goals.length > 0} />
-                {view === 'now' && <Goals goals={goals} onEdit={(goal) => setGoalForm({ goal })} onChange={loadGoals} />}
+                {view === 'now' && (
+                    <GoalsPanel goals={goals} error={goalsError} onRetry={loadGoals} onEdit={(goal) => setGoalForm({ goal })} onChange={loadGoals} />
+                )}
             </div>
         </Authenticated>
     );
