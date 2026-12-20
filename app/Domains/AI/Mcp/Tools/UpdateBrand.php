@@ -208,6 +208,18 @@ class UpdateBrand extends TidyTool
                 ]);
             }
 
+            // Not an exact match above, but still found inside another brand's name or alias: it would go on to catch that brand's own SMS too
+            $caught = app(BrandMatcher::class)->caughtBy($alias)->reject(fn (Brand $other) => $other->is($brand));
+
+            if ($caught->isNotEmpty()) {
+                $names = self::names($caught->map(fn (Brand $other) => "{$other->name} (id {$other->id})"));
+
+                throw ValidationException::withMessages([
+                    'add_aliases' => "\"{$alias}\" would also catch the SMS of {$names}, whose name or alias contains it. "
+                        . 'Merge them into this brand first with merge_brands, or give a fuller alias.',
+                ]);
+            }
+
             $added->push($alias);
         }
 
@@ -230,9 +242,13 @@ class UpdateBrand extends TidyTool
             throw ValidationException::withMessages(['add_aliases' => "\"{$alias}\" is only wildcards: it would match every SMS."]);
         }
 
-        if (mb_strlen(str_replace(['*', ' '], '', $alias)) < 3) {
+        // Split exactly as BrandMatcher::matchLength does: letters spread across pieces that never sit together (e.g. "AL * CO") must not add up to 3
+        $pieces = array_values(array_filter(array_map('trim', explode('*', $alias)), fn ($piece) => $piece !== ''));
+        $longest = $pieces === [] ? 0 : max(array_map(fn ($piece) => preg_match_all('/[\p{L}\p{N}]/u', $piece), $pieces));
+
+        if ($longest < 3) {
             throw ValidationException::withMessages([
-                'add_aliases' => "\"{$alias}\" is too short for an alias: it would catch other merchants' SMS. Give at least 3 letters or digits, like the merchant's name in its SMS.",
+                'add_aliases' => "\"{$alias}\" is too short for an alias: it would catch other merchants' SMS. Give at least 3 letters or digits together, like the merchant's name in its SMS.",
             ]);
         }
 

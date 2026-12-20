@@ -249,10 +249,18 @@ class BrandToolsTest extends TestCase
             // Aliases
             [['id' => $this->bakery->id, 'add_aliases' => ['GB']], '"GB" is too short for an alias'],
             [['id' => $this->bakery->id, 'add_aliases' => ['G * B']], '"G * B" is too short for an alias'],
+            // A wildcard can't spread 3 letters across pieces that never sit together in the SMS
+            [['id' => $this->bakery->id, 'add_aliases' => ['AL * CO']], '"AL * CO" is too short for an alias'],
+            [['id' => $this->bakery->id, 'add_aliases' => ['A * B * C']], '"A * B * C" is too short for an alias'],
+            [['id' => $this->bakery->id, 'add_aliases' => ["AL\t*\tCO"]], 'is too short for an alias'],
+            [['id' => $this->bakery->id, 'add_aliases' => ['---']], '"---" is too short for an alias'],
             [['id' => $this->bakery->id, 'add_aliases' => ['* *']], '"* *" is only wildcards'],
             [['id' => $this->bakery->id, 'add_aliases' => ['GREEN, BAKERY']], 'has a comma'],
             [['id' => $this->bakery->id, 'add_aliases' => [Str::repeat('B', 101)]], 'An alias is too long; 100 characters at most.'],
             [['id' => $this->bakery->id, 'add_aliases' => ['crnr shp']], "\"crnr shp\" already matches Corner Shop (id {$this->cornerShop->id}); to make them one brand, use merge_brands."],
+            // Generic enough to be found inside other brands' own names: it would go on to catch their SMS too
+            [['id' => $this->cornerShop->id, 'add_aliases' => ['BAKERY']], "\"BAKERY\" would also catch the SMS of GREEN BAKERY LLC (id {$this->bakery->id}), whose name or alias contains it."],
+            [['id' => $this->fuelStop->id, 'add_aliases' => ['FUEL SITE']], "\"FUEL SITE\" would also catch the SMS of FUEL SITE 7 (id {$this->fuelSite7->id}) and FUEL SITE 12 (id {$this->fuelSite12->id}), whose name or alias contains it."],
             [['id' => $this->bakery->id, 'add_aliases' => 'GRN BAKERY'], 'Give aliases as a list of text'],
             [['id' => $this->bakery->id, 'remove_aliases' => ['GRN BAKERY']], 'GREEN BAKERY LLC has no alias "GRN BAKERY". It has none.'],
             [['id' => $this->cornerShop->id, 'remove_aliases' => ['CORNER']], 'Corner Shop has no alias "CORNER". Its aliases: CRNR SHP.'],
@@ -264,6 +272,13 @@ class BrandToolsTest extends TestCase
 
         $this->assertEquals($before, $this->snapshot());
         $this->assertNull($this->lastChange());
+    }
+
+    public function test_update_brand_accepts_an_alias_no_other_brand_contains(): void
+    {
+        HisabiServer::tool(UpdateBrand::class, ['id' => $this->cornerShop->id, 'add_aliases' => ['CRNRSHPDXB']])
+            ->assertOk()
+            ->assertStructuredContentPath('brand.aliases', ['CRNR SHP', 'CRNRSHPDXB']);
     }
 
     public function test_undoing_a_rename_with_new_aliases_and_category_puts_back_exactly_what_was_there(): void
