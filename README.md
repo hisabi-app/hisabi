@@ -24,7 +24,6 @@
 - [x] 📤 **Export:** download every transaction as a CSV from Settings, ready for Numbers, Excel or Google Sheets
 - [x] 🆓 **MIT licensed:** fully open source
 - [ ] Multiple accounts (coming soon)
-- [ ] API support (coming soon)
 
 New to Hisabi? The home starts with just the SMS box and fills in as your transactions come in, so you never stare at empty charts.
 
