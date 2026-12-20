@@ -18,7 +18,7 @@
 - [x] 🎯 **Budgets:** monthly, weekly, yearly or custom, shown as rings, with history to compare periods
 - [x] 📊 **Insights:** net worth, where your income went, spending by category, by month and by brand, with the detailed charts one tap away
 - [x] 📺 **Kitchen display:** a full-screen view for a tablet on the wall that goes dark at night
-- [x] 🤖 **AI apps:** ask Claude, ChatGPT or any app that speaks MCP about your money, once you've approved it in Hisabi
+- [x] 🤖 **AI apps:** ask Claude, ChatGPT or any app that speaks MCP about your money, or let it record, tidy and import for you, once you've approved it in Hisabi; every change can be undone
 - [x] 📱 **Phone friendly:** a bottom dock on phones, a floating sidebar on laptops
 - [x] 🔐 **Self-hosted:** your data stays on your own server
 - [x] 📤 **Export:** download every transaction as a CSV from Settings, ready for Numbers, Excel or Google Sheets
@@ -74,7 +74,9 @@ Ask about your money from Claude, ChatGPT or any other app that speaks [MCP](htt
 1. In the app, add a custom connector with the address `https://<your-hisabi>/mcp`.
 2. Sign in to Hisabi when it asks, then choose **See and change** or **See only** and allow it.
 
-For now an app can only look things up: spending, breakdowns, trends, balances, budgets and transactions, notes included. You'll see its name on the approval screen along with the address it returns to, so you know which app you're letting in. Most apps only connect over HTTPS, so install with `--domain`.
+With **See only**, an app can look things up: how the month is going, spending, breakdowns, trends, balances, budgets, transactions (notes included) and the SMS Hisabi couldn't read. With **See and change**, it can also add and change transactions, add SMS, plan budgets, tidy brands and categories, and import a bank statement without counting anything twice. Deletes and merges take two steps, so the app asks you first. Every change shows in Settings under **Changes made by AI apps**, with the app's name, and can be undone there; you revoke an app under **AI apps**.
+
+You'll see its name on the approval screen along with the address it returns to, so you know which app you're letting in. Most apps only connect over HTTPS, so install with `--domain`.
 
 The sign-ins are signed with keys that `install.sh` makes for you. On a server you set up another way, run `php artisan passport:keys` once after deploying.
 
