@@ -85,9 +85,11 @@ interface BudgetsProps {
     onChange: () => void;
     // Changes when a budget is created or updated, so the list is fetched again
     refreshKey: number;
+    // With goals below, no budgets is nothing to point out
+    hideEmpty?: boolean;
 }
 
-export default function Budgets({ view, history, onChange, refreshKey }: BudgetsProps) {
+export default function Budgets({ view, history, onChange, refreshKey, hideEmpty = false }: BudgetsProps) {
     const [budgets, setBudgets] = useState<BudgetView[]>([]);
     const [loading, setLoading] = useState(true);
     const [deleting, setDeleting] = useState<BudgetView | null>(null);
@@ -112,6 +114,8 @@ export default function Budgets({ view, history, onChange, refreshKey }: Budgets
             </div>
         );
     }
+
+    if (budgets.length === 0 && hideEmpty) return null;
 
     if (budgets.length === 0)
         return (

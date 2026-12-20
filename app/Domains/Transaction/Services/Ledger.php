@@ -201,6 +201,27 @@ class Ledger
     }
 
     /**
+     * All-time totals per category, whatever the category's type: what each holds now.
+     *
+     * @return Collection<int, float> category id => total
+     */
+    public function totalsByCategory(array $categoryIds): Collection
+    {
+        if ($categoryIds === []) {
+            return collect();
+        }
+
+        return Transaction::query()
+            ->join('brands', 'brands.id', '=', 'transactions.brand_id')
+            ->whereIn('brands.category_id', $categoryIds)
+            ->selectRaw('brands.category_id, SUM(transactions.amount) as total')
+            ->groupBy('brands.category_id')
+            ->toBase()
+            ->get()
+            ->mapWithKeys(fn ($row) => [(int) $row->category_id => (float) $row->total]);
+    }
+
+    /**
      * Totals per category per day for transactions with $from <= created_at < $to, whatever the category's type.
      *
      * @return Collection<int, Collection<string, float>> category id => [Y-m-d => total]

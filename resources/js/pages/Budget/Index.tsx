@@ -1,12 +1,18 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Head } from '@inertiajs/react';
-import { PlusIcon } from '@phosphor-icons/react';
+import { FlagIcon, PlusIcon, WalletIcon } from '@phosphor-icons/react';
 
 import Authenticated from '@/Layouts/Authenticated';
 import { Button } from '@/components/ui/button';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import Budgets from '@/components/Domain/Budgets';
 import { HistoryRangePicker } from '@/components/Domain/BudgetHistory';
 import { useBudgetsHistory } from '@/hooks/useBudgetsHistory';
+import { useDataChanged } from '@/hooks/useDataChanged';
+import Goals from '@/components/Goals/Goals';
+import GoalForm from '@/components/Goals/GoalForm';
+import type { Goal } from '@/Utils/goals';
+import { getGoals } from '@/Api/goals';
 import Create from './Create';
 import PageHeader from '@/components/Wallet/PageHeader';
 import { markSeen } from '@/components/Shell/navigation';
@@ -30,8 +36,20 @@ export default function Index({ auth, hasHistory }: { auth: any; hasHistory: boo
         return params.get('create') ? { name: params.get('name') ?? '', categoryIds: category ? [category] : [] } : null;
     });
     const [showCreate, setShowCreate] = useState(prefill !== null);
+    const [goals, setGoals] = useState<Goal[]>([]);
+    // The goal form: open for a new goal (null) or to change one
+    const [goalForm, setGoalForm] = useState<{ goal: Goal | null } | null>(null);
+
+    const loadGoals = useCallback(() => {
+        getGoals()
+            .then(setGoals)
+            .catch(() => {});
+    }, []);
 
     useEffect(() => markSeen('budgets'), []);
+    useEffect(loadGoals, [loadGoals]);
+    // A new transaction can move a goal
+    useDataChanged(loadGoals);
 
     const closeCreate = () => {
         setShowCreate(false);
@@ -76,10 +94,24 @@ export default function Index({ auth, hasHistory }: { auth: any; hasHistory: boo
                         ))}
                     </div>
                 )}
-                <Button onClick={() => setShowCreate(true)} aria-label="New budget">
-                    <PlusIcon weight="bold" aria-hidden="true" />
-                    <span className="hidden sm:inline">New budget</span>
-                </Button>
+                <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                        <Button aria-label="New budget or goal">
+                            <PlusIcon weight="bold" aria-hidden="true" />
+                            <span className="hidden sm:inline">New</span>
+                        </Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end">
+                        <DropdownMenuItem onSelect={() => setShowCreate(true)}>
+                            <WalletIcon aria-hidden="true" />
+                            Budget
+                        </DropdownMenuItem>
+                        <DropdownMenuItem onSelect={() => setGoalForm({ goal: null })}>
+                            <FlagIcon aria-hidden="true" />
+                            Goal
+                        </DropdownMenuItem>
+                    </DropdownMenuContent>
+                </DropdownMenu>
         </>
     );
 
@@ -88,10 +120,20 @@ export default function Index({ auth, hasHistory }: { auth: any; hasHistory: boo
             <Head title="Budgets" />
 
             <Create open={showCreate} onClose={closeCreate} onCreated={onCreated} initial={prefill} />
+            <GoalForm
+                open={goalForm !== null}
+                goal={goalForm?.goal ?? null}
+                onClose={() => setGoalForm(null)}
+                onSaved={() => {
+                    setGoalForm(null);
+                    loadGoals();
+                }}
+            />
 
             <div className="mx-auto grid w-full max-w-[1100px] gap-3.5 px-4 pt-6 md:px-6 md:pt-7">
                 <PageHeader title="Budgets" actions={actions} />
-                <Budgets view={view} history={history.state} onChange={refresh} refreshKey={refreshKey} />
+                <Budgets view={view} history={history.state} onChange={refresh} refreshKey={refreshKey} hideEmpty={goals.length > 0} />
+                {view === 'now' && <Goals goals={goals} onEdit={(goal) => setGoalForm({ goal })} onChange={loadGoals} />}
             </div>
         </Authenticated>
     );

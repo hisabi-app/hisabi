@@ -55,10 +55,10 @@ class CategoryService
 
     /**
      * Delete a category. Its brands stay, without a category, until one is picked for them
-     * (they show in Needs you), and budgets stop counting it. Returns what changed, so a
+     * (they show in Needs you), and budgets and goals stop counting it. Returns what changed, so a
      * caller can log it or put it back.
      *
-     * @return array{category: Category, brand_ids: int[], budget_ids: int[], budget_category: array[]}
+     * @return array{category: Category, brand_ids: int[], budget_ids: int[], budget_category: array[], goal_ids: int[], goal_category: array[]}
      */
     public function delete(int $id): array
     {
@@ -73,6 +73,9 @@ class CategoryService
             $budgetIds = $budgetCategoryRows->pluck('budget_id')->all();
             DB::table('budget_category')->where('category_id', $id)->delete();
 
+            $goalCategoryRows = DB::table('goal_category')->where('category_id', $id)->orderBy('goal_id')->get();
+            DB::table('goal_category')->where('category_id', $id)->delete();
+
             $category->delete();
 
             return [
@@ -82,6 +85,14 @@ class CategoryService
                 'budget_category' => $budgetCategoryRows->map(fn ($row) => [
                     'id' => $row->id,
                     'budget_id' => $row->budget_id,
+                    'category_id' => $row->category_id,
+                    'created_at' => $row->created_at,
+                    'updated_at' => $row->updated_at,
+                ])->all(),
+                'goal_ids' => $goalCategoryRows->pluck('goal_id')->all(),
+                'goal_category' => $goalCategoryRows->map(fn ($row) => [
+                    'id' => $row->id,
+                    'goal_id' => $row->goal_id,
                     'category_id' => $row->category_id,
                     'created_at' => $row->created_at,
                     'updated_at' => $row->updated_at,
