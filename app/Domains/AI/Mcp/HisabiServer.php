@@ -20,7 +20,9 @@ use App\Domains\AI\Mcp\Tools\FindTransactions;
 use App\Domains\AI\Mcp\Tools\ListBrands;
 use App\Domains\AI\Mcp\Tools\ListCategories;
 use App\Domains\AI\Mcp\Tools\ListChanges;
+use App\Domains\AI\Mcp\Tools\ListSms;
 use App\Domains\AI\Mcp\Tools\MergeBrands;
+use App\Domains\AI\Mcp\Tools\Overview;
 use App\Domains\AI\Mcp\Tools\PreviewImport;
 use App\Domains\AI\Mcp\Tools\Spending;
 use App\Domains\AI\Mcp\Tools\Transactions;
@@ -49,6 +51,7 @@ class HisabiServer extends Server
 
     protected array $tools = [
         // Ask: mcp:read
+        Overview::class,
         Spending::class,
         Breakdown::class,
         Trend::class,
@@ -59,6 +62,7 @@ class HisabiServer extends Server
         ListBrands::class,
         ListCategories::class,
         ListChanges::class,
+        ListSms::class,
         // Record: mcp:write
         AddTransaction::class,
         UpdateTransaction::class,
@@ -90,6 +94,8 @@ class HisabiServer extends Server
 
         $this->instructions = <<<TEXT
         Hisabi is the owner's personal finance tracker. It turns their bank SMS into transactions; each transaction has a brand (the merchant), each brand a category, and categories are expenses, income, savings or investment. It also keeps budgets.
+
+        Start with overview for a question like "how am I doing?": it gives what Hisabi's home shows, this month's spending against the same point last month and what's waiting for the owner (Needs you).
 
         - Amounts are plain numbers in {$currency}, the owner's currency, and always positive: whether money is spent or earned comes from the brand's category.
         - Only expenses count as spending. Savings and investment are money put aside: neither spending nor income.

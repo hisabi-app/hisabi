@@ -89,7 +89,10 @@ class ApprovalTest extends TestCase
         // The token works on /mcp, and nowhere Sanctum guards
         $this->postJson('/mcp', ['jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/list'], ['Accept' => 'application/json, text/event-stream', 'Authorization' => "Bearer {$token}"])
             ->assertOk()
-            ->assertJsonPath('result.tools.*.name', ['spending', 'breakdown', 'trend', 'balance', 'budgets', 'transactions', 'find_transactions', 'list_brands', 'list_categories', 'list_changes']);
+            ->assertJsonPath('result.tools.*.name', [
+                'overview', 'spending', 'breakdown', 'trend', 'balance', 'budgets', 'transactions', 'find_transactions',
+                'list_brands', 'list_categories', 'list_changes', 'list_sms',
+            ]);
         $this->postJson('/api/v1/sms/sync', ['messages' => []], ['Authorization' => "Bearer {$token}"])->assertUnauthorized();
     }
 

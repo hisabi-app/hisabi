@@ -67,56 +67,14 @@ class HomeService
         $now = now();
         $monthStart = $now->copy()->startOfMonth();
         [$lastMonthStart, $sameTimeLastMonth] = $this->sameTimeLastMonth($now);
-        $lastMonthEnd = $lastMonthStart->copy()->endOfMonth();
 
         $stage = $this->getStage();
         $budgets = $this->budgetService->getCurrent();
-        $firstTransactionDate = $this->budgetService->getFirstTransactionDate();
-        $lastMonthDaily = $this->ledger->runningDaily($lastMonthStart, $lastMonthEnd);
 
         return [
             'stage' => $stage,
-            'needs_you' => [
-                'brands' => [
-                    'count' => $this->uncategorizedBrands()->count(),
-                    // Enough to assign categories right from the home
-                    'items' => $this->uncategorizedBrands()
-                        ->withCount('transactions')
-                        ->withSum('transactions', 'amount')
-                        ->latest('id')
-                        ->limit(20)
-                        ->get(['id', 'name'])
-                        ->map(fn (Brand $brand) => [
-                            'id' => $brand->id,
-                            'name' => $brand->name,
-                            'transactions' => $brand->transactions_count,
-                            'total' => (float) $brand->transactions_sum_amount,
-                        ]),
-                ],
-                'budgets' => $budgets
-                    ->filter(fn (Budget $budget) => $budget->needsAttention())
-                    ->map(fn (Budget $budget) => [
-                        'id' => $budget->id,
-                        'name' => $budget->name,
-                        'spent' => (float) $budget->total_transactions_amount,
-                        'amount' => (float) $budget->amount,
-                        'status' => $budget->status(),
-                    ])
-                    ->values(),
-                'unparsed_sms' => Sms::query()->whereNull('transaction_id')->count(),
-                // Their brand was deleted, so they count in no category until one is picked
-                'no_brand' => Transaction::query()->whereNull('brand_id')->count(),
-            ],
-            'month' => [
-                'spent' => $this->ledger->spending([$monthStart, $now]),
-                'spent_last_month_to_date' => $this->ledger->spending([$lastMonthStart, $sameTimeLastMonth]),
-                // Comparisons only make sense once there's a previous month to compare with
-                'has_last_month' => end($lastMonthDaily) > 0,
-                // Set while the first month is still being filled in, e.g. "since 8 Nov"
-                'started_at' => $firstTransactionDate?->gte($monthStart) ? $firstTransactionDate->format('Y-m-d') : null,
-                'daily' => $this->ledger->runningDaily($monthStart, $now),
-                'last_month_daily' => $lastMonthDaily,
-            ],
+            'needs_you' => $this->getNeedsYou($budgets),
+            'month' => $this->getMonth($now),
             'insights' => $stage === self::STAGE_FULL ? $this->getInsights($monthStart, $now, $lastMonthStart, $sameTimeLastMonth) : [],
             'budgets' => $budgets,
             'recent' => Transaction::query()
@@ -126,6 +84,68 @@ class HomeService
                 ->limit(self::RECENT_TRANSACTIONS)
                 ->get(),
             'suggestion' => $this->getBudgetSuggestion($user, $monthStart, $now),
+        ];
+    }
+
+    /**
+     * What's waiting for the user, as Needs you lists it: brands without a category, current budgets over or
+     * ahead of pace, SMS that made no transaction, and transactions whose brand was deleted.
+     * $budgets are the current ones (BudgetService::getCurrent()).
+     */
+    public function getNeedsYou(SupportCollection $budgets): array
+    {
+        return [
+            'brands' => [
+                'count' => $this->uncategorizedBrands()->count(),
+                // Enough to assign categories right from the home
+                'items' => $this->uncategorizedBrands()
+                    ->withCount('transactions')
+                    ->withSum('transactions', 'amount')
+                    ->latest('id')
+                    ->limit(20)
+                    ->get(['id', 'name'])
+                    ->map(fn (Brand $brand) => [
+                        'id' => $brand->id,
+                        'name' => $brand->name,
+                        'transactions' => $brand->transactions_count,
+                        'total' => (float) $brand->transactions_sum_amount,
+                    ]),
+            ],
+            'budgets' => $budgets
+                ->filter(fn (Budget $budget) => $budget->needsAttention())
+                ->map(fn (Budget $budget) => [
+                    'id' => $budget->id,
+                    'name' => $budget->name,
+                    'spent' => (float) $budget->total_transactions_amount,
+                    'amount' => (float) $budget->amount,
+                    'status' => $budget->status(),
+                ])
+                ->values(),
+            'unparsed_sms' => Sms::query()->whereNull('transaction_id')->count(),
+            // Their brand was deleted, so they count in no category until one is picked
+            'no_brand' => Transaction::query()->whereNull('brand_id')->count(),
+        ];
+    }
+
+    /**
+     * This month up to $now against the same stretch of last month, with the running totals the month card draws.
+     */
+    public function getMonth(Carbon $now): array
+    {
+        $monthStart = $now->copy()->startOfMonth();
+        [$lastMonthStart, $sameTimeLastMonth] = $this->sameTimeLastMonth($now);
+        $firstTransactionDate = $this->budgetService->getFirstTransactionDate();
+        $lastMonthDaily = $this->ledger->runningDaily($lastMonthStart, $lastMonthStart->copy()->endOfMonth());
+
+        return [
+            'spent' => $this->ledger->spending([$monthStart, $now]),
+            'spent_last_month_to_date' => $this->ledger->spending([$lastMonthStart, $sameTimeLastMonth]),
+            // Comparisons only make sense once there's a previous month to compare with
+            'has_last_month' => end($lastMonthDaily) > 0,
+            // Set while the first month is still being filled in, e.g. "since 8 Nov"
+            'started_at' => $firstTransactionDate?->gte($monthStart) ? $firstTransactionDate->format('Y-m-d') : null,
+            'daily' => $this->ledger->runningDaily($monthStart, $now),
+            'last_month_daily' => $lastMonthDaily,
         ];
     }
 

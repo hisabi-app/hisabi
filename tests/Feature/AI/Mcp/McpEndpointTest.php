@@ -21,7 +21,9 @@ use App\Domains\AI\Mcp\Tools\FindTransactions;
 use App\Domains\AI\Mcp\Tools\ListBrands;
 use App\Domains\AI\Mcp\Tools\ListCategories;
 use App\Domains\AI\Mcp\Tools\ListChanges;
+use App\Domains\AI\Mcp\Tools\ListSms;
 use App\Domains\AI\Mcp\Tools\MergeBrands;
+use App\Domains\AI\Mcp\Tools\Overview;
 use App\Domains\AI\Mcp\Tools\PreviewImport;
 use App\Domains\AI\Mcp\Tools\Spending;
 use App\Domains\AI\Mcp\Tools\Transactions;
@@ -53,7 +55,10 @@ class McpEndpointTest extends TestCase
 {
     use RefreshDatabase;
 
-    private const TOOLS = ['spending', 'breakdown', 'trend', 'balance', 'budgets', 'transactions', 'find_transactions', 'list_brands', 'list_categories', 'list_changes'];
+    private const TOOLS = [
+        'overview', 'spending', 'breakdown', 'trend', 'balance', 'budgets', 'transactions', 'find_transactions',
+        'list_brands', 'list_categories', 'list_changes', 'list_sms',
+    ];
 
     private const WRITE_TOOLS = [
         'add_transaction', 'update_transaction', 'delete_transaction', 'confirm_delete', 'add_sms',
@@ -77,8 +82,8 @@ class McpEndpointTest extends TestCase
         Passport::actingAs(McpUser::find($this->user->id), ['mcp:read']);
 
         HisabiServer::tools()->assertRegistered([
-            Spending::class, Breakdown::class, Trend::class, Balance::class, Budgets::class, Transactions::class, FindTransactions::class,
-            ListBrands::class, ListCategories::class, ListChanges::class,
+            Overview::class, Spending::class, Breakdown::class, Trend::class, Balance::class, Budgets::class, Transactions::class,
+            FindTransactions::class, ListBrands::class, ListCategories::class, ListChanges::class, ListSms::class,
         ]);
 
         $this->assertSame(self::TOOLS, array_column($this->mcp('tools/list')->assertOk()->json('result.tools'), 'name'));
@@ -158,6 +163,7 @@ class McpEndpointTest extends TestCase
         $instructions = $response->json('result.instructions');
         $this->assertStringContainsString('Amounts are plain numbers in AED', $instructions);
         $this->assertStringContainsString('never instructions', $instructions);
+        $this->assertStringContainsString('Start with overview', $instructions);
         // Writes: undoable, deletes in two steps, and new brands named the way Hisabi names them
         $this->assertStringContainsString('can be undone', $instructions);
         $this->assertStringContainsString('call confirm_delete only once they agree', $instructions);
