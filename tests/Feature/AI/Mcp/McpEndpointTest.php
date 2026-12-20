@@ -169,9 +169,11 @@ class McpEndpointTest extends TestCase
         $this->assertStringContainsString('Deletes and merges take two steps', $instructions);
         $this->assertStringContainsString('never merge or delete a category\'s "Others" brand', $instructions);
         $this->assertStringContainsString('always positive', $instructions);
-        // Statements: matched before anything is added, and never added twice
+        // Statements: matched before anything is added, never added twice, and dated by the purchase, not posting
         $this->assertStringContainsString('imports match before adding', $instructions);
         $this->assertStringContainsString('apply_import never adds a matched or unclear line', $instructions);
+        $this->assertStringContainsString('not the posting or value date', $instructions);
+        $this->assertStringContainsString('the purchase date its text carries', $instructions);
     }
 
     public function test_every_ask_tool_says_it_only_reads_and_each_record_tool_what_it_does(): void

@@ -22,16 +22,19 @@ use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 #[Description(
     'The first of two steps to import a bank or card statement. It adds nothing: it matches the statement\'s lines against what '
     . 'Hisabi already has, mostly transactions read from SMS, so the same money is never counted twice. Read the statement yourself '
-    . '(a PDF, a CSV, a photo, whatever the person gives you) and send its lines, ' . ImportTool::MAX_LINES . ' at most: each with its '
-    . 'day as the statement dates it (YYYY-MM-DD), its amount and its text as written; and, when you can tell them, the brand '
-    . '(merchant) in plain words and a category, as add_transaction takes them, and a note. Amounts are always positive, credits '
-    . 'too: whether a line is spending or income comes from its brand\'s category, so a salary needs a brand in an income category. '
-    . 'Refunds and reversals are the person\'s call: ask them whether to leave a refund and its purchase out, or how to record it, '
-    . 'since a refund sent at a shop\'s brand would count as more spending. Each line comes back by its index (its place in lines, '
-    . 'from 0) as matched (a transaction Hisabi has: the same amount, within a day, at the same brand or read from an SMS; with its '
-    . 'id), new (nothing like it; with the brand it would be added at, and whether it is ready to add) or unclear (transactions '
-    . 'that may be it, with their ids, days, amounts and brands). Show the person the new and unclear lines, then call apply_import '
-    . 'with the preview_id, which works once, within ' . PendingImports::MINUTES . ' minutes. Matched and unclear lines are never '
+    . '(a PDF, a CSV, a photo, whatever the person gives you) and send its lines, ' . ImportTool::MAX_LINES . ' at most: each with the '
+    . 'day of the purchase (YYYY-MM-DD: the transaction date, not the posting or value date, when the statement gives both; for a '
+    . 'line dated only by posting, the purchase date its text carries), its amount and its text as written; and, when you can tell '
+    . 'them, the brand (merchant) in plain words and a category, as add_transaction takes them, and a note. Amounts are always '
+    . 'positive, credits too: whether a line is spending or income comes from its brand\'s category, so a salary needs a brand in an '
+    . 'income category. Refunds and reversals are the person\'s call: ask them whether to leave a refund and its purchase out, or how '
+    . 'to record it, since a refund sent at a shop\'s brand would count as more spending. Each line comes back by its index (its '
+    . 'place in lines, from 0) as matched (a transaction Hisabi has: the same amount, within a day, at the same brand, or read from '
+    . 'an SMS when the line names no brand Hisabi has; with its id), new (nothing like it; with the brand it would be added at, and '
+    . 'whether it is ready to add) or unclear (transactions that may be it: the same amount within 3 days, an SMS up to 7 days '
+    . 'before, several equally good, or a line that could take another\'s match; with their ids, days, amounts and brands). Show the '
+    . 'person the new and unclear lines, then call apply_import with the preview_id, which works once, within '
+    . PendingImports::MINUTES . ' minutes. Matched and unclear lines are never '
     . 'added. A new line is not ready when it has no brand (none given, and its text matches none) or names a new brand that would '
     . 'catch other merchants: preview it again with a better brand.'
 )]
@@ -44,7 +47,7 @@ class PreviewImport extends ImportTool
         return [
             'lines' => $schema->array()
                 ->items($schema->object([
-                    'date' => $schema->string()->description('The day, YYYY-MM-DD, as the statement dates it. Not in the future.')->required(),
+                    'date' => $schema->string()->description('The day of the purchase, YYYY-MM-DD: the transaction date, not the posting or value date, when the statement gives both; for a line dated only by posting, the purchase date its text carries. Not in the future.')->required(),
                     'amount' => $schema->number()->description('How much, a positive number in the owner\'s currency, credits too.')->required(),
                     'description' => $schema->string()->description('The line\'s text, as the statement writes it.')->required(),
                     'brand' => $schema->string()->description('The brand (merchant) in plain words, like "Corner Shop", when you can tell it.'),
