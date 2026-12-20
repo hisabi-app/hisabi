@@ -125,7 +125,6 @@ SMS brand strings are ALL CAPS, truncated (~20 chars) and carry branch noise. Wh
 ### Other
 - Settings → Export downloads every transaction as a CSV (`GET /api/v1/transactions/export`, `ExportTransactionsQuery`): oldest first, streamed a chunk at a time, with a UTF-8 BOM for Excel; text that starts like a formula (`=`, `+`, `-`, `@`) gets a leading quote.
 - Tests: mostly PHPUnit-style classes extending `Tests\TestCase` with `RefreshDatabase`; Pest is installed and bound to `tests/Feature`.
-- `tasks.md` and `IMPLEMENTATION_PROMPT.md` are task backlogs/prompts for agents (e.g. the planned multi-account system), not documentation of the current behavior.
 
 ## UI guidelines
 
