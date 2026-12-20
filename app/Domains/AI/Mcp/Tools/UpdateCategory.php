@@ -4,8 +4,10 @@ namespace App\Domains\AI\Mcp\Tools;
 
 use App\Domains\AI\Services\ChangeRecorder;
 use App\Domains\AI\Services\LookupService;
+use App\Domains\Budget\Models\Budget;
 use App\Domains\Category\Models\Category;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Laravel\Mcp\Request;
 use Laravel\Mcp\ResponseFactory;
@@ -19,9 +21,9 @@ use Laravel\Mcp\Server\Tools\Annotations\IsDestructive;
 #[Description(
     'Renames a category, or changes its type, color or icon, as the app\'s category dialog does; give the category by id (from '
     . 'list_categories) or name, and only what changes. A new name must not be another category\'s. Changing the type moves all of its '
-    . 'money between totals: from expenses to income, savings or investment, its transactions stop counting as spending (and in the '
-    . 'budgets that count it), and the other way they start; tell the person before changing it. The change is logged and can be '
-    . 'undone with undo_change.'
+    . 'money between totals: from expenses to income, savings or investment, its transactions stop counting as spending, and the other '
+    . 'way they start; tell the person before changing it. A category a budget counts must leave that budget (update_budget) first. The '
+    . 'change is logged and can be undone with undo_change.'
 )]
 #[IsDestructive(false)]
 class UpdateCategory extends TidyTool
@@ -61,6 +63,11 @@ class UpdateCategory extends TidyTool
 
         if (isset($changes['name'])) {
             $this->refuseTakenCategoryName($changes['name'], $category);
+        }
+
+        // Leaving expenses while a spending budget still counts it would make the budget count money Home no longer calls spending
+        if (isset($changes['type']) && $category->type === Category::EXPENSES) {
+            $this->refuseCountedByASpendingBudget($category);
         }
 
         $result = $this->changes->run(fn (array $result) => $result['summary'], $this->app($request), function (ChangeRecorder $change) use ($category, $changes) {
@@ -108,5 +115,33 @@ class UpdateCategory extends TidyTool
 
         return ($count === 1 ? 'Its 1 transaction now counts' : "Its {$count} transactions now count") . ' as ' . $this->typeWord($type)
             . ', no longer as ' . $this->typeWord($category->type) . '.';
+    }
+
+    /**
+     * Refused while a spending budget still counts the category: Budget::getTotalTransactionsAmountAttribute
+     * (Ledger::inCategories) adds up a budget's categories whatever their type, so the budget would go on
+     * counting the category's money as spending once it no longer is. Saving goals aren't spending budgets,
+     * so they're left out.
+     */
+    private function refuseCountedByASpendingBudget(Category $category): void
+    {
+        $budgets = Budget::query()
+            ->whereHas('categories', fn ($query) => $query->whereKey($category->id))
+            ->get()
+            ->filter(fn (Budget $budget) => ! $budget->saving)
+            ->sortBy('name')
+            ->values();
+
+        if ($budgets->isEmpty()) {
+            return;
+        }
+
+        $plural = $budgets->count() > 1;
+
+        throw ValidationException::withMessages([
+            'type' => "{$category->name} is counted by the " . self::names($budgets->pluck('name')) . ' ' . Str::plural('budget', $budgets->count())
+                . ', which count' . ($plural ? '' : 's') . ' spending only; take it out of ' . ($plural ? 'them' : 'it')
+                . ' with update_budget first, then change its type.',
+        ]);
     }
 }

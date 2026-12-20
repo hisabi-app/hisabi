@@ -148,15 +148,36 @@ class CategoryToolsTest extends TestCase
 
     public function test_changing_the_type_says_where_its_money_counts_now(): void
     {
-        HisabiServer::tool(UpdateCategory::class, ['id' => $this->groceries->id, 'type' => 'savings'])
+        // No budget counts Gold: changing its type is never a budget's business
+        $gold = Category::factory()->create(['name' => 'Gold', 'type' => Category::EXPENSES]);
+        $goldsmith = Brand::factory()->create(['name' => 'Goldsmith', 'category_id' => $gold->id]);
+        Transaction::factory()->count(2)->create(['brand_id' => $goldsmith->id, 'amount' => 1000]);
+
+        HisabiServer::tool(UpdateCategory::class, ['id' => $gold->id, 'type' => 'investment'])
             ->assertOk()
             ->assertStructuredContentPaths([
-                'category.type' => 'savings',
-                'note' => 'Its 3 transactions now count as savings, no longer as expenses.',
-                'change.summary' => 'Changed Groceries from expenses to savings',
+                'category.type' => 'investment',
+                'note' => 'Its 2 transactions now count as investment, no longer as expenses.',
+                'change.summary' => 'Changed Gold from expenses to investment',
             ]);
 
-        $this->assertSame(Category::SAVINGS, $this->groceries->fresh()->type);
+        $this->assertSame(Category::INVESTMENT, $gold->fresh()->type);
+    }
+
+    public function test_changing_the_type_is_refused_while_a_spending_budget_still_counts_it(): void
+    {
+        $before = $this->snapshot();
+
+        HisabiServer::tool(UpdateCategory::class, ['id' => $this->groceries->id, 'type' => 'savings'])
+            ->assertHasErrors([
+                'Groceries is counted by the Food and Treats budgets, which count spending only; take it out of them with update_budget first, then change its type.',
+            ]);
+
+        $this->assertSame(Category::EXPENSES, $this->groceries->fresh()->type);
+        $this->assertSame(95.0, $this->food->fresh()->total_transactions_amount);
+        $this->assertSame(95.0, $this->treats->fresh()->total_transactions_amount);
+        $this->assertEquals($before, $this->snapshot());
+        $this->assertNull($this->lastChange());
     }
 
     public function test_the_same_values_change_nothing(): void
@@ -193,14 +214,16 @@ class CategoryToolsTest extends TestCase
 
     public function test_undoing_an_update_puts_back_exactly_what_was_there(): void
     {
+        // Not counted by any budget, so its type is free to change
+        $pets = Category::factory()->create(['name' => 'Pets', 'type' => Category::EXPENSES, 'color' => 'green', 'icon' => 'paw-print']);
         $before = $this->snapshot();
 
         $group = $this->value(HisabiServer::tool(UpdateCategory::class, [
-            'id' => $this->groceries->id, 'name' => 'Supermarket', 'type' => 'investment', 'color' => 'red', 'icon' => 'bank',
+            'id' => $pets->id, 'name' => 'Pet Supplies', 'type' => 'investment', 'color' => 'red', 'icon' => 'bank',
         ])->assertOk(), 'change.group');
 
         $this->assertSame(
-            'Renamed Groceries to Supermarket; Changed Supermarket from expenses to investment; Changed the color of Supermarket to red; Changed the icon of Supermarket to bank',
+            'Renamed Pets to Pet Supplies; Changed Pet Supplies from expenses to investment; Changed the color of Pet Supplies to red; Changed the icon of Pet Supplies to bank',
             $this->lastChange()->description
         );
 
