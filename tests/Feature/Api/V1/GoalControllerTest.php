@@ -147,6 +147,16 @@ class GoalControllerTest extends TestCase
         $this->assertEquals(0, $goal['behind_by']);
     }
 
+    public function test_a_goal_within_rounding_of_its_amount_is_reached_once_it_ends(): void
+    {
+        $this->goal(10000, '2027-01-01', '2027-01-31', [$this->savings]);
+        // 6,500 already held, plus 3,499.75 more: 9,999.75, which rounds to 10,000 like the amounts on screen
+        $this->transaction($this->savingsAccount, 3499.75, '2027-01-09 09:00:00');
+        Carbon::setTestNow('2027-02-01 00:30:00');
+
+        $this->assertSame(Goal::REACHED, $this->actingAs($this->user)->getJson('/api/v1/goals')->json('data.0.status'));
+    }
+
     public function test_a_goal_can_count_any_category(): void
     {
         $carLoan = Category::factory()->create(['name' => 'Car loan', 'type' => Category::EXPENSES]);

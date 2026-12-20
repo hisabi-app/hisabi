@@ -92,8 +92,8 @@ class Goal extends Model
     {
         $today = ($today ?? Carbon::today())->copy()->startOfDay();
 
-        // Rounded like the amounts on screen, so a goal that shows its amount saved is reached
-        if (round($this->progress(), 2) >= round($this->amount, 2)) {
+        // Rounded like the amounts on screen (whole units), so a goal that shows its amount saved is reached
+        if (round($this->progress()) >= round($this->amount)) {
             return self::REACHED;
         }
 
