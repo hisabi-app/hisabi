@@ -9,16 +9,22 @@ use App\Domains\AI\Mcp\Tools\Balance;
 use App\Domains\AI\Mcp\Tools\Breakdown;
 use App\Domains\AI\Mcp\Tools\Budgets;
 use App\Domains\AI\Mcp\Tools\ConfirmDelete;
+use App\Domains\AI\Mcp\Tools\CreateBudget;
+use App\Domains\AI\Mcp\Tools\DeleteBudget;
 use App\Domains\AI\Mcp\Tools\DeleteTransaction;
 use App\Domains\AI\Mcp\Tools\FindTransactions;
+use App\Domains\AI\Mcp\Tools\ListCategories;
 use App\Domains\AI\Mcp\Tools\ListChanges;
 use App\Domains\AI\Mcp\Tools\Spending;
 use App\Domains\AI\Mcp\Tools\Transactions;
 use App\Domains\AI\Mcp\Tools\Trend;
 use App\Domains\AI\Mcp\Tools\UndoChange;
+use App\Domains\AI\Mcp\Tools\UpdateBudget;
 use App\Domains\AI\Mcp\Tools\UpdateTransaction;
 use App\Domains\AI\Models\McpUser;
 use App\Domains\Brand\Models\Brand;
+use App\Domains\Budget\Models\Budget;
+use App\Domains\Category\Models\Category;
 use App\Domains\Transaction\Models\Transaction;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -37,9 +43,12 @@ class McpEndpointTest extends TestCase
 {
     use RefreshDatabase;
 
-    private const TOOLS = ['spending', 'breakdown', 'trend', 'balance', 'budgets', 'transactions', 'find_transactions', 'list_changes'];
+    private const TOOLS = ['spending', 'breakdown', 'trend', 'balance', 'budgets', 'transactions', 'find_transactions', 'list_categories', 'list_changes'];
 
-    private const WRITE_TOOLS = ['add_transaction', 'update_transaction', 'delete_transaction', 'confirm_delete', 'add_sms', 'undo_change'];
+    private const WRITE_TOOLS = [
+        'add_transaction', 'update_transaction', 'delete_transaction', 'confirm_delete', 'add_sms',
+        'create_budget', 'update_budget', 'delete_budget', 'undo_change',
+    ];
 
     private User $user;
 
@@ -55,33 +64,40 @@ class McpEndpointTest extends TestCase
         Passport::actingAs(McpUser::find($this->user->id), ['mcp:read']);
 
         HisabiServer::tools()->assertRegistered([
-            Spending::class, Breakdown::class, Trend::class, Balance::class, Budgets::class, Transactions::class, FindTransactions::class, ListChanges::class,
+            Spending::class, Breakdown::class, Trend::class, Balance::class, Budgets::class, Transactions::class, FindTransactions::class,
+            ListCategories::class, ListChanges::class,
         ]);
 
         $this->assertSame(self::TOOLS, array_column($this->mcp('tools/list')->assertOk()->json('result.tools'), 'name'));
     }
 
-    public function test_a_connection_that_may_change_also_gets_the_record_tools(): void
+    public function test_a_connection_that_may_change_also_gets_the_record_and_plan_tools(): void
     {
         Passport::actingAs(McpUser::find($this->user->id), ['mcp:read', 'mcp:write']);
 
         HisabiServer::tools()->assertRegistered([
-            AddTransaction::class, UpdateTransaction::class, DeleteTransaction::class, ConfirmDelete::class, AddSms::class, UndoChange::class,
+            AddTransaction::class, UpdateTransaction::class, DeleteTransaction::class, ConfirmDelete::class, AddSms::class,
+            CreateBudget::class, UpdateBudget::class, DeleteBudget::class, UndoChange::class,
         ]);
 
         $this->assertSame([...self::TOOLS, ...self::WRITE_TOOLS], array_column($this->mcp('tools/list')->assertOk()->json('result.tools'), 'name'));
     }
 
-    public function test_a_connection_that_may_only_see_cannot_call_a_record_tool(): void
+    public function test_a_connection_that_may_only_see_cannot_call_a_record_or_plan_tool(): void
     {
         Passport::actingAs(McpUser::find($this->user->id), ['mcp:read']);
-        $brand = Brand::factory()->create(['name' => 'Corner Shop']);
+        $groceries = Category::factory()->create(['name' => 'Groceries', 'type' => Category::EXPENSES]);
+        $brand = Brand::factory()->create(['name' => 'Corner Shop', 'category_id' => $groceries->id]);
         $transaction = Transaction::factory()->create(['brand_id' => $brand->id, 'amount' => 45]);
+        $budget = Budget::factory()->create(['name' => 'Food', 'amount' => 500, 'reoccurrence' => Budget::MONTHLY, 'start_at' => '2026-11-01']);
+        $budget->categories()->attach($groceries);
 
         $this->mcp('tools/call', ['name' => 'add_transaction', 'arguments' => ['amount' => 45, 'brand' => 'Corner Shop']])
             ->assertJsonPath('error.message', 'Tool [add_transaction] not found.');
         $this->mcp('tools/call', ['name' => 'delete_transaction', 'arguments' => ['id' => $transaction->id]])
             ->assertJsonPath('error.message', 'Tool [delete_transaction] not found.');
+        $this->mcp('tools/call', ['name' => 'create_budget', 'arguments' => ['name' => 'Fun', 'amount' => 100, 'period' => 'monthly', 'start' => '2026-12-01', 'categories' => ['Groceries']]])
+            ->assertJsonPath('error.message', 'Tool [create_budget] not found.');
 
         foreach ([
             [AddTransaction::class, ['amount' => 45, 'brand' => 'Corner Shop']],
@@ -89,6 +105,9 @@ class McpEndpointTest extends TestCase
             [DeleteTransaction::class, ['id' => $transaction->id]],
             [ConfirmDelete::class, ['confirmation_id' => '9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d']],
             [AddSms::class, ['messages' => ['Purchase of AED 12.00 at Corner Shop']]],
+            [CreateBudget::class, ['name' => 'Fun', 'amount' => 100, 'period' => 'monthly', 'start' => '2026-12-01', 'categories' => ['Groceries']]],
+            [UpdateBudget::class, ['id' => $budget->id, 'amount' => 600]],
+            [DeleteBudget::class, ['id' => $budget->id]],
             [UndoChange::class, ['group' => '9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d']],
         ] as [$tool, $arguments]) {
             HisabiServer::tool($tool, $arguments)->assertNotRegistered();
@@ -97,6 +116,9 @@ class McpEndpointTest extends TestCase
         $this->assertSame(1, Transaction::count());
         $this->assertEquals(45, $transaction->fresh()->amount);
         $this->assertSame(0, DB::table('sms')->count());
+        $this->assertSame(1, Budget::count());
+        $this->assertEquals(500, $budget->fresh()->amount);
+        $this->assertSame(1, DB::table('budget_category')->count());
     }
 
     public function test_the_server_introduces_itself_with_the_currency(): void
@@ -136,7 +158,10 @@ class McpEndpointTest extends TestCase
         $this->assertSame(['destructiveHint' => false], $annotations['add_transaction']);
         $this->assertSame(['destructiveHint' => false], $annotations['update_transaction']);
         $this->assertSame(['destructiveHint' => false], $annotations['add_sms']);
+        $this->assertSame(['destructiveHint' => false], $annotations['create_budget']);
+        $this->assertSame(['destructiveHint' => false], $annotations['update_budget']);
         $this->assertSame(['readOnlyHint' => true], $annotations['delete_transaction']);
+        $this->assertSame(['readOnlyHint' => true], $annotations['delete_budget']);
         $this->assertSame(['destructiveHint' => true], $annotations['confirm_delete']);
         $this->assertSame(['destructiveHint' => true], $annotations['undo_change']);
     }

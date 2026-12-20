@@ -94,16 +94,30 @@ abstract class WriteTool extends Tool
             return null;
         }
 
-        [$category, $closest] = app(LookupService::class)->findCategory((string) $name);
+        return $this->categoryNamed((string) $name);
+    }
+
+    // One category named in plain words, refused under $key with the closest names when it isn't clear
+    protected function categoryNamed(string $name, string $key = 'category'): Category
+    {
+        [$category, $closest] = app(LookupService::class)->findCategory($name);
 
         if ($category) {
             return $category;
         }
 
-        $message = "No category matches \"{$name}\".";
+        $this->notFound('category', $name, $closest, $key);
+    }
+
+    /**
+     * @param  array<int, string>  $closest
+     */
+    protected function notFound(string $kind, string $name, array $closest, ?string $key = null): never
+    {
+        $message = "No {$kind} matches \"{$name}\".";
 
         throw ValidationException::withMessages([
-            'category' => $closest === [] ? $message : "{$message} The closest: " . implode(', ', $closest) . '.',
+            $key ?? $kind => $closest === [] ? $message : "{$message} The closest: " . implode(', ', $closest) . '.',
         ]);
     }
 

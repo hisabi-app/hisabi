@@ -281,6 +281,16 @@ class LookupService
     }
 
     /**
+     * The budget meant by $name, current or ended, or the closest names when it isn't clear.
+     *
+     * @return array{0: ?Budget, 1: array<int, string>}
+     */
+    public function findBudget(string $name): array
+    {
+        return $this->closest($name, Budget::query()->orderBy('id')->get());
+    }
+
+    /**
      * The brand meant by $name, or the closest names when it isn't clear. With a category given, its
      * own brands are tried first by exact name or alias, so "Others" in Transport picks Transport's
      * own catch-all rather than whichever "Others" is oldest; otherwise a brand name or alias inside
