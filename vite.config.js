@@ -48,7 +48,6 @@ export default defineConfig({
                         '@radix-ui/react-tabs',
                         '@radix-ui/react-tooltip',
                     ],
-                    'chart-vendor': ['chart.js', 'react-chartjs-2'],
                     'date-vendor': ['date-fns', 'react-day-picker'],
                 },
             },

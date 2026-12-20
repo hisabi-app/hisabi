@@ -1,5 +1,4 @@
 import { getCsrfToken } from './common.js';
-import { getBrandStats as getBrandStatsMetric } from './metrics.js';
 
 export const getAllBrands = async () => {
     const response = await fetch('/api/v1/brands/all', {
@@ -130,12 +129,5 @@ export const deleteBrand = async (id) => {
         data: {
             deleteBrand: result.brand
         }
-    };
-}
-
-export const getBrandStats = async (dateRange) => {
-    const response = await getBrandStatsMetric(dateRange);
-    return {
-        data: response.data
     };
 }

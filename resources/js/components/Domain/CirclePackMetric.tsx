@@ -1,6 +1,6 @@
 import React, {useEffect, useRef, useState} from 'react';
 import { DateRange } from 'react-day-picker';
-import { metricEndpoints } from '@/Api/metrics';
+import { getCirclePack } from '@/Api/metrics';
 import LoadingView from "../Global/LoadingView";
 import { Card } from '@/components/ui/card';
 import { useInView } from '@/hooks/useInView';
@@ -8,7 +8,6 @@ import { escapeHtml } from '@/Utils';
 
 interface CirclePackMetricProps {
     name: string;
-    metric: string;
     dateRange: DateRange | undefined;
 }
 
@@ -26,7 +25,7 @@ const tooltipTitle = (_: unknown, node: TooltipNode): string => {
     return names.join(' &rarr; ');
 };
 
-export default function CirclePackMetric({ name, metric, dateRange }: CirclePackMetricProps) {
+export default function CirclePackMetric({ name, dateRange }: CirclePackMetricProps) {
     const [value, setValue] = useState(null);
     const refContainer = useRef<HTMLDivElement>(null);
     const [ref, isInView] = useInView();
@@ -37,14 +36,8 @@ export default function CirclePackMetric({ name, metric, dateRange }: CirclePack
         let isCancelled = false;
 
         const fetchData = async () => {
-            const fetcher = metricEndpoints[metric];
-            if (!fetcher) {
-                console.error(`Unknown metric: ${metric}`);
-                return;
-            }
-
             try {
-                const response = await fetcher(dateRange);
+                const response = await getCirclePack(dateRange);
 
                 // Check if the component is still mounted and this is the latest request
                 if (!isCancelled) {
@@ -64,7 +57,7 @@ export default function CirclePackMetric({ name, metric, dateRange }: CirclePack
         return () => {
             isCancelled = true;
         };
-    }, [dateRange, metric, isInView])
+    }, [dateRange, isInView])
 
     // Chart initialization effect - only runs on client side
     useEffect(() => {

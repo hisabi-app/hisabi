@@ -4,7 +4,7 @@ import { Head, usePage } from '@inertiajs/react';
 import Authenticated from '@/Layouts/Authenticated';
 import CategoryBreakdown from '@/components/Insights/CategoryBreakdown';
 import IncomeSplit from '@/components/Insights/IncomeSplit';
-import MoreCharts from '@/components/Insights/MoreCharts';
+import BubbleMap from '@/components/Insights/BubbleMap';
 import NetWorthCard from '@/components/Insights/NetWorthCard';
 import PeriodControl from '@/components/Insights/PeriodControl';
 import SpendingOverTime from '@/components/Insights/SpendingOverTime';
@@ -58,7 +58,7 @@ export default function Insights({ auth, hasData }: { auth: any; hasData: boolea
                     </div>
                 )}
 
-                {hasData && hasHistory && <MoreCharts period={period} index={6} />}
+                {hasData && hasHistory && <BubbleMap period={period} index={6} />}
             </div>
         </Authenticated>
     );

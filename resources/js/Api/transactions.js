@@ -1,5 +1,4 @@
 import { getCsrfToken } from './common.js';
-import { getTotalIncome, getTotalExpenses, getTransactionsCount } from './metrics.js';
 
 export const getTransactions = async (page, searchQuery, filters = {}) => {
     const params = new URLSearchParams({
@@ -118,21 +117,5 @@ export const deleteTransaction = async (id) => {
 
     return {
         data: data
-    };
-}
-
-export const getTransactionStats = async (dateRange) => {
-    const [incomeRes, expensesRes, countRes] = await Promise.all([
-        getTotalIncome(dateRange),
-        getTotalExpenses(dateRange),
-        getTransactionsCount(dateRange)
-    ]);
-
-    return {
-        data: {
-            totalIncome: incomeRes.data,
-            totalExpenses: expensesRes.data,
-            numberOfTransactions: countRes.data
-        }
     };
 }
