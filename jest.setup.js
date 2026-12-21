@@ -1,5 +1,4 @@
 import 'whatwg-fetch';
-import { server } from './resources/js/mocks/server.js'
 
 // Mock location object for API client
 Object.defineProperty(window, 'location', {
@@ -18,7 +17,3 @@ Object.defineProperty(window, 'location', {
 
 // Mock global location for Node environment
 global.location = window.location;
-
-beforeAll(() => server.listen())
-afterEach(() => server.resetHandlers())
-afterAll(() => server.close())

@@ -63,31 +63,8 @@ Route::middleware(['auth'])->group(function () {
         Route::post('/ai/changes/{group}/undo', [\App\Http\Controllers\Api\V1\AiChangeController::class, 'undo'])->whereUuid('group');
 
         Route::prefix('metrics')->group(function () {
-            Route::get('/total-income', [MetricsController::class, 'totalIncome']);
-            Route::get('/total-expenses', [MetricsController::class, 'totalExpenses']);
-            Route::get('/total-savings', [MetricsController::class, 'totalSavings']);
-            Route::get('/total-investment', [MetricsController::class, 'totalInvestment']);
-            Route::get('/total-cash', [MetricsController::class, 'totalCash']);
             Route::get('/net-worth', [MetricsController::class, 'netWorth']);
             Route::get('/net-worth-trend', [MetricsController::class, 'netWorthTrend']);
-            Route::get('/total-income-trend', [MetricsController::class, 'totalIncomeTrend']);
-            Route::get('/total-expenses-trend', [MetricsController::class, 'totalExpensesTrend']);
-            Route::get('/category-trend', [MetricsController::class, 'categoryTrend']);
-            Route::get('/category-daily-trend', [MetricsController::class, 'categoryDailyTrend']);
-            Route::get('/brand-trend', [MetricsController::class, 'brandTrend']);
-            Route::get('/brand-change-rate', [MetricsController::class, 'brandChangeRate']);
-            Route::get('/expenses-by-category', [MetricsController::class, 'expensesByCategory']);
-            Route::get('/income-by-category', [MetricsController::class, 'incomeByCategory']);
-            Route::get('/spending-by-brand', [MetricsController::class, 'spendingByBrand']);
-            Route::get('/transactions-count', [MetricsController::class, 'transactionsCount']);
-            Route::get('/transactions-by-category', [MetricsController::class, 'transactionsByCategory']);
-            Route::get('/transactions-by-brand', [MetricsController::class, 'transactionsByBrand']);
-            Route::get('/highest-transaction', [MetricsController::class, 'highestTransaction']);
-            Route::get('/lowest-transaction', [MetricsController::class, 'lowestTransaction']);
-            Route::get('/average-transaction', [MetricsController::class, 'averageTransaction']);
-            Route::get('/transactions-std-dev', [MetricsController::class, 'transactionsStdDev']);
-            Route::get('/brand-stats', [MetricsController::class, 'brandStats']);
-            Route::get('/category-stats', [MetricsController::class, 'categoryStats']);
             Route::get('/circle-pack', [MetricsController::class, 'circlePack']);
             Route::get('/income-allocation', [MetricsController::class, 'incomeAllocation']);
             Route::get('/category-breakdown', [MetricsController::class, 'categoryBreakdown']);

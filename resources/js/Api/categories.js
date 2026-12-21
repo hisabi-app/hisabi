@@ -1,5 +1,4 @@
 import { getCsrfToken } from './common.js';
-import { getCategoryStats as getCategoryStatsMetric } from './metrics.js';
 
 export const getAllCategories = async () => {
     const response = await fetch('/api/v1/categories/all', {
@@ -96,12 +95,5 @@ export const deleteCategory = async (id) => {
         data: {
             deleteCategory: result.category
         }
-    };
-}
-
-export const getCategoryStats = async (dateRange) => {
-    const response = await getCategoryStatsMetric(dateRange);
-    return {
-        data: response.data
     };
 }
