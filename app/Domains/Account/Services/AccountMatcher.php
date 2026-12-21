@@ -87,9 +87,9 @@ class AccountMatcher
     public static function ownerOf(array $data, array $numbers): ?int
     {
         foreach (['account', 'card'] as $key) {
-            $digits = self::digitsOf($data[$key] ?? null);
+            $run = self::runOf($data[$key] ?? null);
 
-            if ($digits !== null && ($owner = self::match($digits, $numbers)) !== null) {
+            if ($run !== null && ($owner = self::match($run['digits'], $numbers, $run['masked'])) !== null) {
                 return $owner;
             }
         }
@@ -103,17 +103,40 @@ class AccountMatcher
      */
     public static function digitsOf(mixed $value): ?string
     {
+        return self::runOf($value)['digits'] ?? null;
+    }
+
+    /**
+     * The last run of digits in an SMS value long enough to be a number, with whether a mask ("X", "x" or "*")
+     * directly follows it: DIB sometimes only reveals the first digits and masks the rest ("456XXXX"), so that
+     * run is a prefix of the stored number, not the whole thing.
+     *
+     * @return ?array{digits: string, masked: bool}
+     */
+    private static function runOf(mixed $value): ?array
+    {
         if (! is_string($value) && ! is_int($value)) {
             return null;
         }
 
-        if (! preg_match_all('/\d+/', (string) $value, $runs) || $runs[0] === []) {
+        $value = (string) $value;
+
+        if (! preg_match_all('/\d+/', $value, $runs, PREG_OFFSET_CAPTURE) || $runs[0] === []) {
             return null;
         }
 
-        $digits = end($runs[0]);
+        // A masked number can end in a shorter run ("002-100-4567***-02"): skip it and take the one before
+        foreach (array_reverse($runs[0]) as [$digits, $offset]) {
+            if (strlen($digits) < self::MIN_DIGITS) {
+                continue;
+            }
 
-        return strlen($digits) >= self::MIN_DIGITS ? $digits : null;
+            $next = $value[$offset + strlen($digits)] ?? '';
+
+            return ['digits' => $digits, 'masked' => in_array($next, ['X', 'x', '*'], true)];
+        }
+
+        return null;
     }
 
     /**
@@ -125,11 +148,13 @@ class AccountMatcher
     }
 
     /**
-     * The account whose number the digits end with; the longest such number wins.
+     * The account whose number the digits end with (or, when a mask directly follows the digits, whose number
+     * they start with instead, since the digits are then only the number's visible prefix); the longest such
+     * number wins.
      *
      * @param  array<string, int>  $numbers
      */
-    private static function match(string $digits, array $numbers): ?int
+    private static function match(string $digits, array $numbers, bool $masked = false): ?int
     {
         $best = null;
         $bestLength = 0;
@@ -138,7 +163,10 @@ class AccountMatcher
             $number = (string) $number;
             $length = strlen($number);
 
-            if ($length > $bestLength && $length <= strlen($digits) && str_ends_with($digits, $number)) {
+            $suffix = $length <= strlen($digits) && str_ends_with($digits, $number);
+            $prefix = $masked && $length >= strlen($digits) && str_starts_with($number, $digits);
+
+            if ($length > $bestLength && ($suffix || $prefix)) {
                 $best = $accountId;
                 $bestLength = $length;
             }
@@ -173,19 +201,38 @@ class AccountMatcher
     }
 
     /**
-     * The one account the sender's messages of the last 90 days landed on, among those that landed on one.
+     * The one account the sender's messages of the last 90 days landed on: the single account their messages
+     * that reached one all share. A message naming a number that isn't this candidate account (another one,
+     * or none at all) means the sender isn't reliably this account (a registered card and an unregistered
+     * one from the same bank, say), so none is guessed; a message naming no number doesn't count against it.
      */
     private function senderAccount(string $sender): ?int
     {
-        $accountIds = DB::table('sms')
+        $rows = DB::table('sms')
             ->join('transactions', 'transactions.id', '=', 'sms.transaction_id')
             ->where('sms.sender', $sender)
             ->where('sms.received_at', '>=', now()->subDays(self::SENDER_DAYS))
-            ->whereNotNull('transactions.account_id')
-            ->distinct()
-            ->limit(2)
-            ->pluck('transactions.account_id');
+            ->select('sms.meta', 'transactions.account_id')
+            ->get();
 
-        return $accountIds->count() === 1 ? (int) $accountIds->first() : null;
+        $landed = $rows->pluck('account_id')->filter(fn ($id) => $id !== null)->unique();
+
+        if ($landed->count() !== 1) {
+            return null;
+        }
+
+        $candidate = (int) $landed->first();
+        $numbers = $this->numbers();
+
+        foreach ($rows as $row) {
+            $meta = json_decode((string) $row->meta, true);
+            $data = is_array($meta) ? ($meta['data'] ?? []) : [];
+
+            if (self::hasNumber($data) && self::ownerOf($data, $numbers) !== $candidate) {
+                return null;
+            }
+        }
+
+        return $candidate;
     }
 }
