@@ -1,4 +1,4 @@
-import { getTotalExpenses } from '../metrics';
+import { getCirclePack } from '../metrics';
 
 describe('metric date ranges', () => {
     beforeEach(() => {
@@ -16,14 +16,14 @@ describe('metric date ranges', () => {
     it('sends the local calendar dates, not the UTC ones toISOString() would give', async () => {
         jest.spyOn(Date.prototype, 'toISOString').mockReturnValue('2026-10-31T20:00:00.000Z');
 
-        await getTotalExpenses({ from: new Date(2026, 10, 1), to: new Date(2026, 10, 30) });
+        await getCirclePack({ from: new Date(2026, 10, 1), to: new Date(2026, 10, 30) });
 
-        expect(global.fetch.mock.calls[0][0]).toBe('/api/v1/metrics/total-expenses?from=2026-11-01&to=2026-11-30');
+        expect(global.fetch.mock.calls[0][0]).toBe('/api/v1/metrics/circle-pack?from=2026-11-01&to=2026-11-30');
     });
 
     it('keeps a date that is already a calendar date', async () => {
-        await getTotalExpenses({ from: '2026-11-01', to: '2026-11-30' });
+        await getCirclePack({ from: '2026-11-01', to: '2026-11-30' });
 
-        expect(global.fetch.mock.calls[0][0]).toBe('/api/v1/metrics/total-expenses?from=2026-11-01&to=2026-11-30');
+        expect(global.fetch.mock.calls[0][0]).toBe('/api/v1/metrics/circle-pack?from=2026-11-01&to=2026-11-30');
     });
 });
