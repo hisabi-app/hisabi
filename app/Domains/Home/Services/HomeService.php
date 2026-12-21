@@ -81,8 +81,9 @@ class HomeService
             'month' => $this->getMonth($now),
             'insights' => $stage === self::STAGE_FULL ? $this->getInsights($monthStart, $now, $lastMonthStart, $sameTimeLastMonth) : [],
             'budgets' => $budgets,
-            // Rings next to the budgets; a goal that's behind stays out of Needs you
-            'goals' => $this->goalService->getAll(),
+            // Rings next to the budgets; a goal that's behind stays out of Needs you. Ended and long-reached
+            // goals stay off the home (they'd otherwise push running goals out of the limited rings)
+            'goals' => $this->goalService->getCurrent(),
             'recent' => Transaction::query()
                 ->with('brand.category')
                 ->orderByDesc('created_at')

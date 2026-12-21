@@ -14,6 +14,7 @@ use App\Domains\Transaction\Services\Ledger;
 use App\Http\Resources\BudgetResource;
 use App\Http\Resources\GoalResource;
 use App\Domains\Category\Models\Category;
+use Carbon\Carbon;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Str;
@@ -170,7 +171,8 @@ class AssistantService
 
         return array_slice(array_values(array_filter([
             Budget::query()->exists() ? 'How are the budgets?' : null,
-            Goal::query()->exists() ? 'How are my goals?' : null,
+            // Not when every goal has ended, which would offer a question with nothing current to answer
+            Goal::query()->whereDate('due_on', '>=', Carbon::today())->exists() ? 'How are my goals?' : null,
             $topCategory ? "{$topCategory['name']} so far" : null,
             $topCategory ? 'Biggest spends this week' : null,
             $lastMonthSpent > 0 ? 'What’s different from ' . $lastMonthStart->format('F') . '?' : null,
@@ -239,8 +241,11 @@ class AssistantService
             }
         }
 
-        // Last, so the cards before keep their ids; names and amounts only, like every other card
-        $goals = $this->goalService->getAll();
+        // Last, so the cards before keep their ids; names and amounts only, like every other card.
+        // Claude can still answer about past goals, but running ones lead so they fill the six rings first
+        $goals = $this->goalService->getAll()
+            ->sortBy(fn (Goal $goal) => $goal->due_on->lt(Carbon::today()) ? 1 : 0)
+            ->values();
 
         if ($goals->isNotEmpty()) {
             $id = $cards->add(AnswerCards::GOALS, ['goals' => GoalResource::collection($goals)->resolve()]);

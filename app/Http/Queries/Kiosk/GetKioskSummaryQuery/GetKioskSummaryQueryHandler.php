@@ -38,7 +38,8 @@ class GetKioskSummaryQueryHandler
             // The one added last, so the wall shows that a new SMS landed (SMS dates carry no time of day)
             latest: Transaction::query()->with('brand.category')->orderByDesc('id')->first(),
             assistant: $this->assistant(),
-            goals: $this->goalService->getAll()
+            // Only running goals: the wall has few slots, and an ended goal would fill one forever
+            goals: $this->goalService->getCurrent()
         );
     }
 
