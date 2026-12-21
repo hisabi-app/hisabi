@@ -1,4 +1,4 @@
-import { useState, useEffect, useId, forwardRef } from 'react'
+import { useState, useEffect, useLayoutEffect, useId, useRef, forwardRef } from 'react'
 import { CheckIcon, ChevronsUpDownIcon } from 'lucide-react'
 
 import { cn } from '@/lib/utils'
@@ -28,6 +28,28 @@ interface ComboboxProps {
   displayOptionValue?: (item: any) => string
 }
 
+// Every word typed must appear in the option; options that start with it come
+// first, then those with a word that starts with it. cmdk's own fuzzy filter
+// buried exact matches under loose ones and, reordering the list in place,
+// left it scrolled past them.
+export function matchItems<T>(items: T[], search: string, text: (item: T) => string): T[] {
+  const words = search.toLowerCase().split(/\s+/).filter(Boolean)
+  if (words.length === 0) return items
+
+  const query = words.join(' ')
+  const rank = (value: string) => {
+    if (value.startsWith(query)) return 0
+    return value.split(/[^\p{L}\p{N}]+/u).some((word) => word.startsWith(words[0])) ? 1 : 2
+  }
+
+  return items
+    .map((item) => ({ item, value: text(item).toLowerCase() }))
+    .filter(({ value }) => words.every((word) => value.includes(word)))
+    .map(({ item, value }) => ({ item, rank: rank(value) }))
+    .sort((a, b) => a.rank - b.rank)
+    .map(({ item }) => item)
+}
+
 const ComboboxComponent = forwardRef<HTMLDivElement, ComboboxProps>(
   function ComboboxComponent(
     { label, className, items, initialSelectedItem, onChange, displayInputValue, displayOptionValue },
@@ -36,16 +58,29 @@ const ComboboxComponent = forwardRef<HTMLDivElement, ComboboxProps>(
     const id = useId()
     const [open, setOpen] = useState(false)
     const [selectedItem, setSelectedItem] = useState(initialSelectedItem)
+    const [search, setSearch] = useState('')
+    const contentRef = useRef<HTMLDivElement>(null)
 
     // Sync selectedItem when initialSelectedItem changes
     useEffect(() => {
       setSelectedItem(initialSelectedItem)
     }, [initialSelectedItem])
 
+    // The best match is first, so show the top of the list as the search changes
+    useLayoutEffect(() => {
+      const list = contentRef.current?.querySelector('[cmdk-list]')
+      if (list) list.scrollTop = 0
+    }, [search])
+
+    const handleOpenChange = (next: boolean) => {
+      setOpen(next)
+      if (!next) setSearch('')
+    }
+
     const handleSelect = (item: any) => {
       setSelectedItem(item)
       onChange(item)
-      setOpen(false)
+      handleOpenChange(false)
     }
 
     const getDisplayValue = (item: any) => {
@@ -67,7 +102,7 @@ const ComboboxComponent = forwardRef<HTMLDivElement, ComboboxProps>(
             {label}
           </Label>
         )}
-        <Popover open={open} onOpenChange={setOpen}>
+        <Popover open={open} onOpenChange={handleOpenChange} modal>
           <PopoverTrigger asChild>
             <Button
               id={id}
@@ -89,29 +124,31 @@ const ComboboxComponent = forwardRef<HTMLDivElement, ComboboxProps>(
             </Button>
           </PopoverTrigger>
           <PopoverContent className="p-0" align="start" style={{ width: 'var(--radix-popover-trigger-width)' }}>
-            <Command>
-              <CommandInput placeholder="Search..." />
-              <CommandList>
-                <CommandEmpty>No results found.</CommandEmpty>
-                <CommandGroup>
-                  {items.map((item) => (
-                    <CommandItem
-                      key={item.id}
-                      value={getOptionValue(item)}
-                      onSelect={() => handleSelect(item)}
-                    >
-                      <CheckIcon
-                        className={cn(
-                          "mr-2 h-4 w-4",
-                          selectedItem?.id === item.id ? "opacity-100" : "opacity-0"
-                        )}
-                      />
-                      {getOptionValue(item)}
-                    </CommandItem>
-                  ))}
-                </CommandGroup>
-              </CommandList>
-            </Command>
+            <div ref={contentRef}>
+              <Command shouldFilter={false}>
+                <CommandInput placeholder="Search..." value={search} onValueChange={setSearch} />
+                <CommandList>
+                  <CommandEmpty>No results found.</CommandEmpty>
+                  <CommandGroup>
+                    {matchItems(items, search, getOptionValue).map((item) => (
+                      <CommandItem
+                        key={item.id}
+                        value={String(item.id)}
+                        onSelect={() => handleSelect(item)}
+                      >
+                        <CheckIcon
+                          className={cn(
+                            "mr-2 h-4 w-4",
+                            selectedItem?.id === item.id ? "opacity-100" : "opacity-0"
+                          )}
+                        />
+                        {getOptionValue(item)}
+                      </CommandItem>
+                    ))}
+                  </CommandGroup>
+                </CommandList>
+              </Command>
+            </div>
           </PopoverContent>
         </Popover>
       </div>
