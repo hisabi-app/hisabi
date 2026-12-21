@@ -27,6 +27,8 @@ Route::middleware(['auth'])->group(function () {
 
     Route::prefix('api/v1')->group(function () {
         Route::get('/transactions/export', [\App\Http\Controllers\Api\V1\TransactionController::class, 'export']);
+        // Before the resource, whose PUT transactions/{id} would take it
+        Route::put('/transactions/brand', [\App\Http\Controllers\Api\V1\TransactionController::class, 'changeBrand']);
         Route::apiResource('transactions', \App\Http\Controllers\Api\V1\TransactionController::class)
             ->except(['show']);
         Route::get('/brands', [\App\Http\Controllers\Api\V1\BrandController::class, 'index']);
