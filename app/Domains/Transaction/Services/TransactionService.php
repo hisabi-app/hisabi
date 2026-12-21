@@ -5,7 +5,9 @@ namespace App\Domains\Transaction\Services;
 use App\Domains\Transaction\Models\Transaction;
 use DateTimeInterface;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\LazyCollection;
+use Illuminate\Validation\ValidationException;
 use Spatie\QueryBuilder\QueryBuilder;
 use Spatie\QueryBuilder\AllowedFilter;
 
@@ -92,6 +94,21 @@ class TransactionService
         $transaction->update($changes);
 
         return $transaction->fresh();
+    }
+
+    // Moves every one of them to the brand, or none if one is gone. Counted before the UPDATE:
+    // MySQL's affected rows leave out a row that already had this brand.
+    public function changeBrand(array $ids, int $brandId): Collection
+    {
+        $ids = array_values(array_unique($ids));
+
+        if (Transaction::query()->whereIn('id', $ids)->count() !== count($ids)) {
+            throw ValidationException::withMessages(['ids' => 'Some of these transactions no longer exist. Reload and try again.']);
+        }
+
+        Transaction::query()->whereIn('id', $ids)->update(['brand_id' => $brandId]);
+
+        return Transaction::query()->with('brand.category')->whereIn('id', $ids)->get();
     }
 
     public function delete(int $id): Transaction

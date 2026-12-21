@@ -98,6 +98,37 @@ export const updateTransaction = async ({id, amount, brandId, createdAt, note}) 
     };
 }
 
+/**
+ * Moves every one of them to the brand, or none
+ * @param {{ ids: number[], brandId: number }} change
+ */
+export const changeTransactionsBrand = async ({ids, brandId}) => {
+    const response = await fetch('/api/v1/transactions/brand', {
+        method: 'PUT',
+        headers: {
+            'Content-Type': 'application/json',
+            'X-CSRF-TOKEN': getCsrfToken(),
+            'X-Requested-With': 'XMLHttpRequest',
+        },
+        credentials: 'same-origin',
+        body: JSON.stringify({
+            ids,
+            brand_id: brandId
+        })
+    });
+
+    if (!response.ok) {
+        const errorData = await response.json().catch(() => ({}));
+        throw new Error(errorData.message || `HTTP error! status: ${response.status}`);
+    }
+
+    const data = await response.json();
+
+    return {
+        data: data
+    };
+}
+
 export const deleteTransaction = async (id) => {
     const response = await fetch(`/api/v1/transactions/${id}`, {
         method: 'DELETE',

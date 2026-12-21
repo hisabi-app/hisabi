@@ -13,8 +13,11 @@ use App\Http\Commands\Transaction\UpdateTransactionCommand\UpdateTransactionComm
 use App\Http\Commands\Transaction\UpdateTransactionCommand\UpdateTransactionCommandHandler;
 use App\Http\Commands\Transaction\DeleteTransactionCommand\DeleteTransactionCommand;
 use App\Http\Commands\Transaction\DeleteTransactionCommand\DeleteTransactionCommandHandler;
+use App\Http\Commands\Transaction\ChangeTransactionsBrandCommand\ChangeTransactionsBrandCommand;
+use App\Http\Commands\Transaction\ChangeTransactionsBrandCommand\ChangeTransactionsBrandCommandHandler;
 use App\Http\Requests\Api\V1\CreateTransactionRequest;
 use App\Http\Requests\Api\V1\UpdateTransactionRequest;
+use App\Http\Requests\Api\V1\ChangeTransactionsBrandRequest;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\StreamedResponse;
@@ -26,7 +29,8 @@ class TransactionController extends Controller
         private readonly ExportTransactionsQueryHandler $exportTransactionsQueryHandler,
         private readonly CreateTransactionCommandHandler $createTransactionCommandHandler,
         private readonly UpdateTransactionCommandHandler $updateTransactionCommandHandler,
-        private readonly DeleteTransactionCommandHandler $deleteTransactionCommandHandler
+        private readonly DeleteTransactionCommandHandler $deleteTransactionCommandHandler,
+        private readonly ChangeTransactionsBrandCommandHandler $changeTransactionsBrandCommandHandler
     ) {}
 
     public function index(Request $request): JsonResponse
@@ -62,6 +66,16 @@ class TransactionController extends Controller
         );
 
         return $this->updateTransactionCommandHandler->handle($command)->toResponse();
+    }
+
+    public function changeBrand(ChangeTransactionsBrandRequest $request): JsonResponse
+    {
+        $command = new ChangeTransactionsBrandCommand(
+            ids: array_map('intval', $request->validated('ids')),
+            brandId: (int) $request->validated('brand_id')
+        );
+
+        return $this->changeTransactionsBrandCommandHandler->handle($command)->toResponse();
     }
 
     public function destroy(int $id): JsonResponse

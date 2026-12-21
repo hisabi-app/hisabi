@@ -1,18 +1,20 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Head } from '@inertiajs/react';
+import { Head, router } from '@inertiajs/react';
 import { debounce } from 'lodash';
 import { format, isThisYear, isToday, isYesterday, parseISO } from 'date-fns';
 import { MagnifyingGlassIcon, X } from '@phosphor-icons/react';
 
 import Authenticated from '@/Layouts/Authenticated';
+import ChangeBrand from './ChangeBrand';
 import Edit from './Edit';
 import Filters from './Filters';
+import SelectionBar from './SelectionBar';
+import SelectTile from './SelectTile';
 import DetailSheet from '@/components/Home/DetailSheet';
 import type { Detail, UncategorizedBrand } from '@/components/Home/types';
 import EmptyState from '@/components/Wallet/EmptyState';
 import AddButton from '@/components/Shell/AddButton';
 import PageHeader from '@/components/Wallet/PageHeader';
-import Tile from '@/components/Wallet/Tile';
 import { amount, money } from '@/components/Wallet/format';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -54,6 +56,8 @@ export default function Index({ auth }: { auth: any }) {
     const [reloadKey, setReloadKey] = useState(0);
     const [detail, setDetail] = useState<Detail>(null);
     const [uncategorized, setUncategorized] = useState<UncategorizedBrand[]>([]);
+    const [selected, setSelected] = useState<Set<number>>(new Set());
+    const [changingBrand, setChangingBrand] = useState(false);
 
     useEffect(() => {
         getAllBrands()
@@ -85,6 +89,37 @@ export default function Index({ auth }: { auth: any }) {
 
     const onUpdate = (updated: any) => setTransactions((current) => current.map((transaction) => (transaction.id === updated.id ? updated : transaction)));
     const onDelete = (deleted: any) => setTransactions((current) => current.filter((transaction) => transaction.id != deleted.id));
+
+    // Only what's on screen counts as selected, so a search or a reload never moves rows out of sight
+    const chosen = useMemo(() => transactions.filter((transaction) => selected.has(transaction.id)), [transactions, selected]);
+    const selecting = chosen.length > 0;
+    const allSelected = selecting && chosen.length === transactions.length;
+
+    const toggle = (id: number) =>
+        setSelected((current) => {
+            const next = new Set(current);
+            next.has(id) ? next.delete(id) : next.add(id);
+            return next;
+        });
+    const clearSelection = () => setSelected(new Set());
+
+    useEffect(() => {
+        if (!selecting || changingBrand) return;
+
+        const onKeyDown = (event: KeyboardEvent) => event.key === 'Escape' && clearSelection();
+        window.addEventListener('keydown', onKeyDown);
+
+        return () => window.removeEventListener('keydown', onKeyDown);
+    }, [selecting, changingBrand]);
+
+    const onMoved = (moved: any[]) => {
+        const byId = new Map(moved.map((transaction) => [transaction.id, transaction]));
+        setTransactions((current) => current.map((transaction) => byId.get(transaction.id) ?? transaction));
+        setChangingBrand(false);
+        clearSelection();
+        // The sidebar's counts (transactions without a brand) come with the props
+        router.reload({ only: ['nav'] });
+    };
 
     const performSearch = useMemo(
         () =>
@@ -155,6 +190,7 @@ export default function Index({ auth }: { auth: any }) {
             <Head title="Transactions" />
 
             <Edit transaction={editItem} brands={allBrands} onUpdate={onUpdate} onDelete={onDelete} onClose={() => setEditItem(null)} />
+            <ChangeBrand open={changingBrand} transactions={chosen} brands={allBrands} onMoved={onMoved} onClose={() => setChangingBrand(false)} />
             <DetailSheet
                 detail={detail}
                 brands={uncategorized}
@@ -216,13 +252,30 @@ export default function Index({ auth }: { auth: any }) {
                                 const isIncome = category?.type === 'INCOME';
 
                                 return (
-                                    <div key={transaction.id} className="grid grid-cols-[36px_minmax(0,1fr)_auto] items-center gap-x-3 py-2.5">
-                                        <Tile color={category?.color} icon={category?.icon} className="row-span-2" label={category?.name ?? 'No category'} />
-                                        <button type="button" onClick={() => setEditItem(transaction)} className="min-w-0 truncate text-left font-semibold hover:underline">
-                                            {transaction.brand.name}
-                                        </button>
+                                    <div
+                                        key={transaction.id}
+                                        // Once something is selected, a click anywhere on a row adds it or takes it out
+                                        onClick={selecting ? () => toggle(transaction.id) : undefined}
+                                        className={cn('grid grid-cols-[36px_minmax(0,1fr)_auto] items-center gap-x-3 py-2.5', selecting && 'cursor-pointer select-none')}
+                                    >
+                                        <SelectTile
+                                            category={category}
+                                            selected={selected.has(transaction.id)}
+                                            label={`Select ${transaction.brand.name}, ${amount(transaction.amount, 2)}`}
+                                            onToggle={() => toggle(transaction.id)}
+                                            className="row-span-2"
+                                        />
+                                        {selecting ? (
+                                            <span className="min-w-0 truncate font-semibold">{transaction.brand.name}</span>
+                                        ) : (
+                                            <button type="button" onClick={() => setEditItem(transaction)} className="min-w-0 truncate text-left font-semibold hover:underline">
+                                                {transaction.brand.name}
+                                            </button>
+                                        )}
                                         <p className="col-start-2 truncate text-[12.5px] text-muted-foreground">
-                                            {transaction.brand.id === null ? (
+                                            {selecting ? (
+                                                transaction.brand.id === null ? null : (category?.name ?? 'No category')
+                                            ) : transaction.brand.id === null ? (
                                                 <button type="button" onClick={() => setEditItem(transaction)} className="font-semibold text-info hover:underline">
                                                     Choose a brand
                                                 </button>
@@ -233,7 +286,7 @@ export default function Index({ auth }: { auth: any }) {
                                                     Choose a category
                                                 </button>
                                             )}
-                                            {transaction.note && <span> · {transaction.note}</span>}
+                                            {transaction.note && <span>{selecting && transaction.brand.id === null ? '' : ' · '}{transaction.note}</span>}
                                         </p>
                                         <p className={cn('col-start-3 row-span-2 row-start-1 text-right text-sm font-semibold font-rounded tabular', isIncome && 'text-success')}>
                                             {isIncome ? '+' : ''}
@@ -253,7 +306,20 @@ export default function Index({ auth }: { auth: any }) {
                         </Button>
                     </div>
                 )}
+
+                {/* Room for the bar, so it never covers the last rows */}
+                {selecting && <div className="h-16" aria-hidden="true" />}
             </div>
+
+            {selecting && (
+                <SelectionBar
+                    count={chosen.length}
+                    allSelected={allSelected}
+                    onToggleAll={() => (allSelected ? clearSelection() : setSelected(new Set(transactions.map((transaction) => transaction.id))))}
+                    onChangeBrand={() => setChangingBrand(true)}
+                    onClear={clearSelection}
+                />
+            )}
         </Authenticated>
     );
 }
