@@ -7,10 +7,14 @@ use App\Domains\AI\AnswerCards;
 use App\Domains\AI\Tools\Balance;
 use App\Domains\Brand\Models\Brand;
 use App\Domains\Budget\Models\Budget;
+use App\Domains\Goal\Models\Goal;
+use App\Domains\Goal\Services\GoalService;
 use App\Domains\Home\Services\HomeService;
 use App\Domains\Transaction\Services\Ledger;
 use App\Http\Resources\BudgetResource;
+use App\Http\Resources\GoalResource;
 use App\Domains\Category\Models\Category;
+use Carbon\Carbon;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Str;
@@ -35,7 +39,8 @@ class AssistantService
     public function __construct(
         private readonly LookupService $lookup,
         private readonly HomeService $homeService,
-        private readonly Ledger $ledger
+        private readonly Ledger $ledger,
+        private readonly GoalService $goalService
     ) {}
 
     /**
@@ -164,12 +169,14 @@ class AssistantService
         [$lastMonthStart] = $this->homeService->sameTimeLastMonth($now);
         $lastMonthSpent = $this->ledger->spending([$lastMonthStart, $lastMonthStart->copy()->endOfMonth()]);
 
-        return array_values(array_filter([
+        return array_slice(array_values(array_filter([
             Budget::query()->exists() ? 'How are the budgets?' : null,
+            // Not when every goal has ended, which would offer a question with nothing current to answer
+            Goal::query()->whereDate('due_on', '>=', Carbon::today())->exists() ? 'How are my goals?' : null,
             $topCategory ? "{$topCategory['name']} so far" : null,
             $topCategory ? 'Biggest spends this week' : null,
             $lastMonthSpent > 0 ? 'What’s different from ' . $lastMonthStart->format('F') . '?' : null,
-        ]));
+        ])), 0, 4);
     }
 
     /**
@@ -234,6 +241,25 @@ class AssistantService
             }
         }
 
+        // Last, so the cards before keep their ids; names and amounts only, like every other card.
+        // Claude can still answer about past goals, but running ones lead so they fill the six rings first
+        $goals = $this->goalService->getAll()
+            ->sortBy(fn (Goal $goal) => $goal->due_on->lt(Carbon::today()) ? 1 : 0)
+            ->values();
+
+        if ($goals->isNotEmpty()) {
+            $id = $cards->add(AnswerCards::GOALS, ['goals' => GoalResource::collection($goals)->resolve()]);
+            $lines[] = "{$id}: goals (what their categories hold now, all time, against the amount to reach by the day): "
+                . $goals->map(fn (Goal $goal) => sprintf(
+                    '%s %s of %s by %s, %s',
+                    $goal->name,
+                    $this->number($goal->progress()),
+                    $this->number($goal->amount),
+                    $goal->due_on->format('j M Y'),
+                    $this->goalStatus($goal)
+                ))->implode('; ');
+        }
+
         return $lines;
     }
 
@@ -246,6 +272,17 @@ class AssistantService
             ->merge(Brand::query()->withCount('transactions')->orderByDesc('transactions_count')->limit(60)->pluck('name'));
 
         return Str::limit('Household money: ' . $names->unique()->implode(', '), 800, '');
+    }
+
+    // "on track", "behind by 900", "reached", "ended 1,800 short": the words the Budgets page uses
+    private function goalStatus(Goal $goal): string
+    {
+        return match ($goal->status()) {
+            Goal::BEHIND => 'behind by ' . $this->number($goal->behindBy()),
+            Goal::ENDED => 'ended ' . $this->number($goal->shortBy()) . ' short',
+            Goal::REACHED => 'reached',
+            default => 'on track',
+        };
     }
 
     private function number(mixed $value): string

@@ -4,6 +4,7 @@ namespace App\Http\Queries\Kiosk\GetKioskSummaryQuery;
 
 use App\Domains\AI\Services\AssistantService;
 use App\Domains\Budget\Services\BudgetService;
+use App\Domains\Goal\Services\GoalService;
 use App\Domains\Category\Models\Category;
 use App\Domains\Home\Services\HomeService;
 use App\Domains\Transaction\Models\Transaction;
@@ -14,6 +15,7 @@ class GetKioskSummaryQueryHandler
     public function __construct(
         private readonly Ledger $ledger,
         private readonly BudgetService $budgetService,
+        private readonly GoalService $goalService,
         private readonly HomeService $homeService,
         private readonly AssistantService $assistantService
     ) {}
@@ -35,7 +37,9 @@ class GetKioskSummaryQueryHandler
                 ->all(),
             // The one added last, so the wall shows that a new SMS landed (SMS dates carry no time of day)
             latest: Transaction::query()->with('brand.category')->orderByDesc('id')->first(),
-            assistant: $this->assistant()
+            assistant: $this->assistant(),
+            // Only running goals: the wall has few slots, and an ended goal would fill one forever
+            goals: $this->goalService->getCurrent()
         );
     }
 

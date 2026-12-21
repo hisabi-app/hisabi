@@ -1,4 +1,5 @@
 import { BudgetStatus, getBudgetStatus, toNumber } from './budgets';
+import type { GoalStatus } from './goals';
 
 export interface KioskBudget {
     id: number;
@@ -86,6 +87,31 @@ export const toKioskBudgets = (budgets: any[]): KioskBudget[] =>
             };
         })
         .sort((a, b) => STATUS_ORDER.indexOf(a.status) - STATUS_ORDER.indexOf(b.status));
+
+export interface KioskGoal {
+    id: number;
+    name: string;
+    amount: number;
+    progress: number;
+    status: GoalStatus;
+    behindBy: number;
+    shortBy: number;
+    color: string | null;
+    icon: string | null;
+}
+
+export const toKioskGoals = (goals: any[]): KioskGoal[] =>
+    goals.map((goal) => ({
+        id: goal.id,
+        name: goal.name,
+        amount: toNumber(goal.amount),
+        progress: toNumber(goal.progress),
+        status: goal.status,
+        behindBy: toNumber(goal.behind_by),
+        shortBy: toNumber(goal.short_by),
+        color: goal.color ?? null,
+        icon: goal.icon ?? null,
+    }));
 
 export const compareWithLastMonth = (spent: number, spentLastMonth: number): Comparison | null => {
     // Nothing to compare with, e.g. the first month of using the app

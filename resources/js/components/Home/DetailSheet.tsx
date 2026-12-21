@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { Sheet, SheetContent } from '@/components/ui/sheet';
 import AssignBrands from './AssignBrands';
 import BudgetDetail from './BudgetDetail';
+import GoalDetail from '@/components/Goals/GoalDetail';
 import type { Detail, UncategorizedBrand } from './types';
 
 interface DetailSheetProps {
@@ -24,6 +25,7 @@ export default function DetailSheet({ detail, brands, onClose }: DetailSheetProp
         <Sheet open={detail !== null} onOpenChange={(open) => !open && onClose()}>
             <SheetContent side="right" aria-describedby={undefined} className="gap-0 overflow-y-auto p-0 sm:max-w-[400px]">
                 {shown?.kind === 'budget' && <BudgetDetail id={shown.id} />}
+                {shown?.kind === 'goal' && <GoalDetail id={shown.id} />}
                 {shown?.kind === 'brands' && <AssignBrands brands={brands} onClose={onClose} />}
             </SheetContent>
         </Sheet>

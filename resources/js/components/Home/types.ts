@@ -1,3 +1,4 @@
+import type { Goal } from '@/Utils/goals';
 import type { BudgetStatus } from '@/Utils/budgets';
 
 export type Stage = 'new' | 'early' | 'full';
@@ -75,8 +76,9 @@ export interface HomeData {
     };
     insights: Insight[];
     budgets: Budget[];
+    goals: Goal[];
     recent: Transaction[];
     suggestion: { category: CategorySummary | null; spent: number } | null;
 }
 
-export type Detail = { kind: 'budget'; id: number } | { kind: 'brands' } | null;
+export type Detail = { kind: 'budget'; id: number } | { kind: 'goal'; id: number } | { kind: 'brands' } | null;

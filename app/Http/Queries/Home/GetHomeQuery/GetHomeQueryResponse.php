@@ -3,6 +3,7 @@
 namespace App\Http\Queries\Home\GetHomeQuery;
 
 use App\Http\Resources\BudgetResource;
+use App\Http\Resources\GoalResource;
 use App\Http\Resources\TransactionResource;
 use Illuminate\Http\JsonResponse;
 
@@ -18,6 +19,7 @@ readonly class GetHomeQueryResponse
             'data' => [
                 ...$this->home,
                 'budgets' => BudgetResource::collection($this->home['budgets']),
+                'goals' => GoalResource::collection($this->home['goals']),
                 'recent' => TransactionResource::collection($this->home['recent']),
             ],
         ]);

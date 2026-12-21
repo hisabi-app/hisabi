@@ -31,6 +31,7 @@ export type AnswerCard =
     | { type: 'amount'; label: string; total: number; comparison: LabelledComparison | null; daily: number[]; previous_daily: number[] }
     | { type: 'bars'; label: string; rows: BarRow[] }
     | { type: 'budgets'; budgets: any[] }
+    | { type: 'goals'; goals: any[] }
     | { type: 'transactions'; label: string; rows: TransactionRow[] }
     | { type: 'trend'; label: string; total: number; comparison: LabelledComparison | null; points: TrendPoint[]; running: boolean }
     | { type: 'sentence'; text: string };

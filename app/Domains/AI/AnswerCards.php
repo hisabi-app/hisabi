@@ -12,6 +12,7 @@ class AnswerCards
     public const AMOUNT = 'amount';
     public const BARS = 'bars';
     public const BUDGETS = 'budgets';
+    public const GOALS = 'goals';
     public const TRANSACTIONS = 'transactions';
     public const TREND = 'trend';
     public const SENTENCE = 'sentence';

@@ -4,6 +4,7 @@ namespace App\Http\Queries\Kiosk\GetKioskSummaryQuery;
 
 use App\Domains\Transaction\Models\Transaction;
 use App\Http\Resources\BudgetResource;
+use App\Http\Resources\GoalResource;
 use App\Http\Resources\TransactionResource;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\JsonResponse;
@@ -18,7 +19,8 @@ readonly class GetKioskSummaryQueryResponse
         private array $lastMonthDaily = [],
         private array $categories = [],
         private ?Transaction $latest = null,
-        private array $assistant = ['enabled' => false, 'voice' => false, 'suggestions' => []]
+        private array $assistant = ['enabled' => false, 'voice' => false, 'suggestions' => []],
+        private ?Collection $goals = null
     ) {}
 
     public function toResponse(): JsonResponse
@@ -35,6 +37,8 @@ readonly class GetKioskSummaryQueryResponse
                 // When it was added; its own date often has no time of day
                 'latest_at' => $this->latest?->updated_at?->toIso8601String(),
                 'assistant' => $this->assistant,
+                // New: a kiosk still on yesterday's page ignores it until its 4am reload
+                'goals' => GoalResource::collection($this->goals ?? collect()),
             ],
         ]);
     }

@@ -6,7 +6,7 @@ import { categoryColor } from '@/components/Wallet/categoryColor';
 import { amount } from '@/components/Wallet/format';
 import { useSize } from '@/hooks/useSize';
 import { getCategoryIcon } from '@/Utils/categoryIcons';
-import { toKioskBudgets } from '@/Utils/kiosk';
+import { toKioskBudgets, toKioskGoals } from '@/Utils/kiosk';
 import { cn } from '@/lib/utils';
 
 import BudgetRingsCard from './BudgetRingsCard';
@@ -91,6 +91,8 @@ function Card({ card, alone }: { card: AnswerCard; alone: boolean }) {
             return <CategoryBarsCard label={card.label} rows={card.rows} />;
         case 'budgets':
             return <BudgetRingsCard budgets={toKioskBudgets(card.budgets)} large={alone} />;
+        case 'goals':
+            return <BudgetRingsCard budgets={[]} goals={toKioskGoals(card.goals)} large={alone} />;
         case 'transactions':
             return <TransactionsCard label={card.label} rows={card.rows} />;
         case 'sentence':

@@ -23,6 +23,20 @@ class GoalService
         return $goals;
     }
 
+    /**
+     * Running goals and goals reached before their day: what the home and the kiosk show, so a goal that ended
+     * or was reached months ago doesn't sit ahead of the ones still running (ended goals stay on the Budgets page).
+     */
+    public function getCurrent(): Collection
+    {
+        $goals = Goal::query()->with('categories')->orderBy('due_on')->orderBy('id')
+            ->whereDate('due_on', '>=', Carbon::today())
+            ->get();
+        $this->addProgress($goals);
+
+        return $goals;
+    }
+
     public function find(int $id): Goal
     {
         $goal = Goal::query()->with('categories')->findOrFail($id);

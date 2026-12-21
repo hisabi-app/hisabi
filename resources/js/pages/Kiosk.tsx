@@ -18,7 +18,7 @@ import { askQuestion, getKioskSummary, getSpeech, transcribeQuestion } from '@/A
 import { setAudioSession, useVoiceRecorder } from '@/hooks/useVoiceRecorder';
 import { getAppCurrency } from '@/Utils';
 import { toNumber } from '@/Utils/budgets';
-import { compareWithLastMonth, isNight, KioskBudget, KioskCategory, msUntilDailyReload, toKioskBudgets } from '@/Utils/kiosk';
+import { compareWithLastMonth, isNight, KioskBudget, KioskCategory, KioskGoal, msUntilDailyReload, toKioskBudgets, toKioskGoals } from '@/Utils/kiosk';
 import { cn } from '@/lib/utils';
 
 const REFRESH_INTERVAL = 60 * 60 * 1000;
@@ -48,6 +48,7 @@ interface Summary {
     spent: number;
     spentLastMonthToDate: number;
     budgets: KioskBudget[];
+    goals: KioskGoal[];
     daily: number[];
     lastMonthDaily: number[];
     categories: KioskCategory[];
@@ -96,6 +97,7 @@ export default function Kiosk() {
                         spent: toNumber(data.spent),
                         spentLastMonthToDate: toNumber(data.spent_last_month_to_date),
                         budgets: toKioskBudgets(data.budgets),
+                        goals: toKioskGoals(data.goals ?? []),
                         daily: data.daily ?? [],
                         lastMonthDaily: data.last_month_daily ?? [],
                         categories: data.categories ?? [],
@@ -148,7 +150,7 @@ export default function Kiosk() {
     }, []);
 
     const night = isNight(now);
-    const hasBudgets = (summary?.budgets.length ?? 0) > 0;
+    const hasRings = (summary?.budgets.length ?? 0) + (summary?.goals.length ?? 0) > 0;
     // Until something is spent this month there's no categories page, and the overview stays up
     const rotates = (summary?.categories.length ?? 0) > 0;
     const currentPage = rotates ? page : 'overview';
@@ -342,7 +344,7 @@ export default function Kiosk() {
                         <div className="grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)]">
                             <KioskPage
                                 shown={!asking && currentPage === 'overview'}
-                                className={cn('grid grid-rows-[minmax(0,1fr)] gap-[1.1em]', hasBudgets && 'grid-cols-[1.15fr_1fr]')}
+                                className={cn('grid grid-rows-[minmax(0,1fr)] gap-[1.1em]', hasRings && 'grid-cols-[1.15fr_1fr]')}
                             >
                                 <AmountCard
                                     label="Spent so far"
@@ -361,7 +363,7 @@ export default function Kiosk() {
                                             : undefined
                                     }
                                 />
-                                {hasBudgets && <BudgetRingsCard budgets={summary.budgets} />}
+                                {hasRings && <BudgetRingsCard budgets={summary.budgets} goals={summary.goals} />}
                             </KioskPage>
                             {rotates && (
                                 <KioskPage shown={!asking && currentPage === 'categories'} className="flex flex-col">
