@@ -6,6 +6,7 @@ use App\Domains\Brand\Models\Brand;
 use App\Domains\Budget\Models\Budget;
 use App\Domains\Budget\Services\BudgetService;
 use App\Domains\Goal\Models\Goal;
+use App\Domains\Goal\Services\GoalService;
 use App\Domains\Sms\Models\Sms;
 use App\Domains\Transaction\Models\Transaction;
 use App\Domains\Transaction\Services\Ledger;
@@ -27,7 +28,8 @@ class HomeService
 
     public function __construct(
         private readonly BudgetService $budgetService,
-        private readonly Ledger $ledger
+        private readonly Ledger $ledger,
+        private readonly GoalService $goalService
     ) {}
 
     /**
@@ -79,6 +81,8 @@ class HomeService
             'month' => $this->getMonth($now),
             'insights' => $stage === self::STAGE_FULL ? $this->getInsights($monthStart, $now, $lastMonthStart, $sameTimeLastMonth) : [],
             'budgets' => $budgets,
+            // Rings next to the budgets; a goal that's behind stays out of Needs you
+            'goals' => $this->goalService->getAll(),
             'recent' => Transaction::query()
                 ->with('brand.category')
                 ->orderByDesc('created_at')

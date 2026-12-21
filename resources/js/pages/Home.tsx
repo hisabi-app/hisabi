@@ -126,7 +126,8 @@ export default function Home({ auth }: { auth: any }) {
     } else {
         const isFull = data.stage === 'full';
         const showInsights = isFull && data.insights.length > 0;
-        const hasBudgets = data.budgets.length > 0;
+        // Goals sit with the budgets; data.goals is missing from a cached response of an older server
+        const hasRings = data.budgets.length > 0 || (data.goals ?? []).length > 0;
         const suggestion = data.suggestion && (
             <BudgetSuggestion suggestion={data.suggestion} index={showInsights ? 4 : 3} onDismissed={() => setData({ ...data, suggestion: null })} />
         );
@@ -143,7 +144,17 @@ export default function Home({ auth }: { auth: any }) {
                 </div>
 
                 <div className="grid gap-3.5 md:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)] md:[&:has(>:only-child)]:grid-cols-1">
-                    {hasBudgets ? <BudgetRings budgets={data.budgets} index={4} onOpen={(id) => setDetail({ kind: 'budget', id })} /> : showInsights && suggestion}
+                    {hasRings ? (
+                        <BudgetRings
+                            budgets={data.budgets}
+                            goals={data.goals ?? []}
+                            index={4}
+                            onOpen={(id) => setDetail({ kind: 'budget', id })}
+                            onOpenGoal={(id) => setDetail({ kind: 'goal', id })}
+                        />
+                    ) : (
+                        showInsights && suggestion
+                    )}
                     {data.recent.length > 0 && <Recent transactions={data.recent} index={5} onChooseCategory={() => setDetail({ kind: 'brands' })} />}
                 </div>
             </>

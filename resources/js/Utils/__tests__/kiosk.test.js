@@ -7,6 +7,7 @@ import {
     msUntilDailyReload,
     startListening,
     toKioskBudgets,
+    toKioskGoals,
     trendDomain,
     trendLabelIndices,
     voiceLevel,
@@ -167,4 +168,12 @@ it('trendDomain starts totals at zero and keeps a balance close around its value
     expect(low).toBe(40000 - 750);
     expect(high).toBe(45000 + 750);
     expect(trendDomain([5000, 5000], true)).toEqual([4500, 5500]);
+});
+
+it('toKioskGoals reads amounts that arrive as strings and keeps the status', () => {
+    const [goal] = toKioskGoals([
+        { id: 7, name: 'Rainy day', amount: '10000.000', progress: '6,500.50', status: 'behind', behind_by: 900, short_by: 0, color: 'green', icon: null },
+    ]);
+
+    expect(goal).toEqual({ id: 7, name: 'Rainy day', amount: 10000, progress: 6500.5, status: 'behind', behindBy: 900, shortBy: 0, color: 'green', icon: null });
 });

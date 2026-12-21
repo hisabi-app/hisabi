@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { Link } from '@inertiajs/react';
 import { format, parseISO } from 'date-fns';
 
 import { Button } from '@/components/ui/button';
@@ -14,7 +15,8 @@ import GoalChart from './GoalChart';
 import { type Goal, type GoalDetail as Detail, goalStatusClass, goalStatusText } from '@/Utils/goals';
 
 // A goal in full: what its categories hold against its amount, the line they've climbed, and what counted since it started
-export default function GoalDetail({ id, onEdit }: { id: number; onEdit: (goal: Goal) => void }) {
+// Without onEdit (opened from the home) it links to the Budgets page, where goals are changed
+export default function GoalDetail({ id, onEdit }: { id: number; onEdit?: (goal: Goal) => void }) {
     const [data, setData] = useState<Detail | null>(null);
     const [error, setError] = useState(false);
 
@@ -92,9 +94,15 @@ export default function GoalDetail({ id, onEdit }: { id: number; onEdit: (goal: 
             </section>
 
             <div>
-                <Button variant="secondary" onClick={() => onEdit(goal)}>
-                    Edit goal
-                </Button>
+                {onEdit ? (
+                    <Button variant="secondary" onClick={() => onEdit(goal)}>
+                        Edit goal
+                    </Button>
+                ) : (
+                    <Link href="/budgets" className="text-[13px] font-semibold text-info hover:underline">
+                        See it with your budgets
+                    </Link>
+                )}
             </div>
         </div>
     );
