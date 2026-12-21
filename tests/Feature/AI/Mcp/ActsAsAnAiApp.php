@@ -61,7 +61,7 @@ trait ActsAsAnAiApp
      */
     protected function snapshot(): array
     {
-        return collect(['categories', 'brands', 'transactions', 'sms', 'budgets', 'budget_category'])
+        return collect(['categories', 'brands', 'transactions', 'sms', 'budgets', 'budget_category', 'goals', 'goal_category'])
             ->mapWithKeys(fn (string $table) => [$table => DB::table($table)->orderBy('id')->get()->map(fn ($row) => (array) $row)->all()])
             ->all();
     }

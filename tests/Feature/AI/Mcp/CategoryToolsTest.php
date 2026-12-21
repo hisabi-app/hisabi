@@ -11,6 +11,7 @@ use App\Domains\AI\Mcp\Tools\UpdateCategory;
 use App\Domains\Brand\Models\Brand;
 use App\Domains\Budget\Models\Budget;
 use App\Domains\Category\Models\Category;
+use App\Domains\Goal\Models\Goal;
 use App\Domains\Transaction\Models\Transaction;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -288,6 +289,28 @@ class CategoryToolsTest extends TestCase
             ->assertStructuredContentPath('undone.summary', 'Deleted the category Groceries (2 brands now have no category)');
 
         // The category with its id, both brands back in it, and the budget_category rows with their ids and timestamps
+        $this->assertEquals($before, $this->snapshot());
+    }
+
+    public function test_deleting_a_category_names_the_goals_counting_it_and_undo_puts_them_back(): void
+    {
+        $goal = Goal::factory()->create(['name' => 'Rainy day', 'starts_on' => '2026-12-01', 'due_on' => '2027-03-31']);
+        DB::table('goal_category')->insert([
+            'goal_id' => $goal->id, 'category_id' => $this->groceries->id, 'created_at' => '2026-12-01 08:00:00', 'updated_at' => '2026-12-01 08:00:00',
+        ]);
+        $before = $this->snapshot();
+
+        HisabiServer::tool(DeleteCategory::class, ['id' => $this->groceries->id])
+            ->assertOk()
+            ->assertStructuredContentPath('would_delete', 'the category Groceries (expenses), with 2 brands and 3 transactions, counted by the Food and Treats budgets and the Rainy day goal');
+
+        $group = $this->value(HisabiServer::tool(ConfirmDelete::class, ['confirmation_id' => $this->askToDelete($this->groceries)])->assertOk(), 'change.group');
+        $this->assertSame(0, DB::table('goal_category')->count());
+        $this->assertTrue(Goal::whereKey($goal->id)->exists());
+
+        HisabiServer::tool(UndoChange::class, ['group' => $group])->assertOk();
+
+        // The goal counts Groceries again, with the same goal_category row
         $this->assertEquals($before, $this->snapshot());
     }
 

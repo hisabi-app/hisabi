@@ -11,6 +11,7 @@ use App\Domains\Brand\Services\BrandService;
 use App\Domains\Budget\Models\Budget;
 use App\Domains\Category\Models\Category;
 use App\Domains\Category\Services\CategoryService;
+use App\Domains\Goal\Models\Goal;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Str;
@@ -28,7 +29,7 @@ use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
     'The first of two steps to delete a category, given by its id (from list_categories) or name. It deletes nothing: it answers with '
     . 'what would go and a confirmation id. Ask the person; only if they agree, call confirm_delete with that id. Its brands stay, with '
     . 'no category: Needs you lists them, and their transactions count in no total until each gets one (categorize_brands). Budgets '
-    . 'that count it stop counting it. The id works once, within ' . PendingDeletes::MINUTES . ' minutes.'
+    . 'and goals that count it stop counting it. The id works once, within ' . PendingDeletes::MINUTES . ' minutes.'
 )]
 // Nothing changes until confirm_delete, which is the step an app should ask about
 #[IsReadOnly]
@@ -54,7 +55,7 @@ class DeleteCategory extends TidyTool implements ConfirmsDelete
         $category = $this->categoryFrom($request)->loadCount(['brands', 'transactions']);
         $budgets = $this->budgetsCounting($category);
 
-        $what = $this->describeCategory($category, $budgets);
+        $what = $this->describeCategory($category, $budgets, $this->goalsCounting($category));
         $pending = $this->deletes->hold(self::KIND, $category->id, $what, $request->user()->getAuthIdentifier(), $this->clientId($request));
         $brands = (int) $category->brands_count;
 
@@ -89,7 +90,7 @@ class DeleteCategory extends TidyTool implements ConfirmsDelete
         $category = Category::query()->withCount(['brands', 'transactions'])->find($id)
             ?? throw ValidationException::withMessages(['confirmation_id' => 'That category has been deleted already.']);
 
-        if (($now = $this->describeCategory($category, $this->budgetsCounting($category))) !== $what) {
+        if (($now = $this->describeCategory($category, $this->budgetsCounting($category), $this->goalsCounting($category))) !== $what) {
             throw ValidationException::withMessages(['confirmation_id' => "That category has changed since: it's now {$now}. "
                 . 'Nothing was deleted; call delete_category again, so the person agrees to what would go now.']);
         }
@@ -101,6 +102,7 @@ class DeleteCategory extends TidyTool implements ConfirmsDelete
         $change->columnChanged(Brand::class, 'category_id', array_fill_keys($deleted['brand_ids'], $id), null);
         $this->recordStamps($change, Brand::class, array_intersect_key($stamps, array_flip($deleted['brand_ids'])));
         $change->rowsDeleted('budget_category', $deleted['budget_category']);
+        $change->rowsDeleted('goal_category', $deleted['goal_category']);
         // After the brands, so undo brings the category back before it puts its brands back in it
         $change->deleted($row);
 
@@ -131,14 +133,28 @@ class DeleteCategory extends TidyTool implements ConfirmsDelete
             ->get();
     }
 
-    // "the category Pets (expenses), with 4 brands and 52 transactions, counted by the Pets and Food budgets": what the person agrees to delete
-    private function describeCategory(Category $category, Collection $budgets): string
+    private function goalsCounting(Category $category): Collection
+    {
+        return Goal::query()
+            ->whereHas('categories', fn ($query) => $query->whereKey($category->id))
+            ->orderBy('name')
+            ->orderBy('id')
+            ->get();
+    }
+
+    // "the category Pets (expenses), with 4 brands and 52 transactions, counted by the Pets and Food budgets and the Vet fund goal":
+    // what the person agrees to delete
+    private function describeCategory(Category $category, Collection $budgets, Collection $goals): string
     {
         // "Holiday budget" is said as "Holiday", so it isn't "the Holiday budget budget"
         $budgetNames = $budgets->map(fn (Budget $budget) => trim(preg_replace('/\s*budget$/iu', '', $budget->name)) ?: $budget->name);
+        $countedBy = array_filter([
+            $budgets->isEmpty() ? null : 'the ' . self::names($budgetNames, 10) . ' ' . Str::plural('budget', $budgets->count()),
+            $goals->isEmpty() ? null : 'the ' . self::names($goals->pluck('name'), 10) . ' ' . Str::plural('goal', $goals->count()),
+        ]);
 
         return "the category {$category->name} (" . $this->typeWord($category->type) . '), with '
             . self::counted((int) $category->brands_count, 'brand') . ' and ' . self::counted((int) $category->transactions_count, 'transaction')
-            . ($budgets->isEmpty() ? '' : ', counted by the ' . self::names($budgetNames, 10) . ' ' . Str::plural('budget', $budgets->count()));
+            . ($countedBy === [] ? '' : ', counted by ' . implode(' and ', $countedBy));
     }
 }

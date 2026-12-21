@@ -5,6 +5,7 @@ namespace App\Domains\Home\Services;
 use App\Domains\Brand\Models\Brand;
 use App\Domains\Budget\Models\Budget;
 use App\Domains\Budget\Services\BudgetService;
+use App\Domains\Goal\Models\Goal;
 use App\Domains\Sms\Models\Sms;
 use App\Domains\Transaction\Models\Transaction;
 use App\Domains\Transaction\Services\Ledger;
@@ -51,7 +52,8 @@ class HomeService
     {
         return [
             'stage' => $this->getStage(),
-            'has_budgets' => Budget::exists(),
+            // Goals live on the Budgets page too
+            'has_budgets' => Budget::exists() || Goal::exists(),
             'counts' => [
                 'budgets' => $this->budgetService->getCurrent()->filter(fn (Budget $budget) => $budget->needsAttention())->count(),
                 'brands' => $this->uncategorizedBrands()->count(),

@@ -48,6 +48,12 @@ Route::middleware(['auth'])->group(function () {
         Route::post('/budgets', [\App\Http\Controllers\Api\V1\BudgetController::class, 'store']);
         Route::put('/budgets/{id}', [\App\Http\Controllers\Api\V1\BudgetController::class, 'update'])->whereNumber('id');
         Route::delete('/budgets/{id}', [\App\Http\Controllers\Api\V1\BudgetController::class, 'destroy'])->whereNumber('id');
+        Route::get('/goals', [\App\Http\Controllers\Api\V1\GoalController::class, 'index']);
+        Route::get('/goals/balance', [\App\Http\Controllers\Api\V1\GoalController::class, 'balance']);
+        Route::get('/goals/{id}/detail', [\App\Http\Controllers\Api\V1\GoalController::class, 'detail'])->whereNumber('id');
+        Route::post('/goals', [\App\Http\Controllers\Api\V1\GoalController::class, 'store']);
+        Route::put('/goals/{id}', [\App\Http\Controllers\Api\V1\GoalController::class, 'update'])->whereNumber('id');
+        Route::delete('/goals/{id}', [\App\Http\Controllers\Api\V1\GoalController::class, 'destroy'])->whereNumber('id');
         Route::put('/user/profile', [\App\Http\Controllers\Api\V1\UserController::class, 'updateProfile']);
         Route::get('/kiosk', [\App\Http\Controllers\Api\V1\KioskController::class, 'index']);
         Route::middleware('throttle:kiosk-ask')->group(function () {

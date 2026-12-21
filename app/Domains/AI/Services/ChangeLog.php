@@ -25,12 +25,12 @@ class ChangeLog
     private const REFERENCES = [
         'transactions' => [['sms', 'transaction_id']],
         'brands' => [['transactions', 'brand_id']],
-        'categories' => [['brands', 'category_id'], ['budget_category', 'category_id']],
+        'categories' => [['brands', 'category_id'], ['budget_category', 'category_id'], ['goal_category', 'category_id']],
         'budgets' => [['budget_category', 'budget_id']],
     ];
 
     // Rows a change created are removed children first, so their parents are free to go
-    private const REMOVAL_ORDER = ['sms', 'budget_category', 'transactions', 'budgets', 'brands', 'categories'];
+    private const REMOVAL_ORDER = ['sms', 'budget_category', 'goal_category', 'transactions', 'budgets', 'brands', 'categories'];
 
     // What each table's rows point at: undo refuses rather than bring a row back, or leave one,
     // pointing at a parent that's gone (no foreign key enforces this at the database level)
@@ -39,12 +39,14 @@ class ChangeLog
         'brands' => ['category_id' => 'categories'],
         'sms' => ['transaction_id' => 'transactions'],
         'budget_category' => ['budget_id' => 'budgets', 'category_id' => 'categories'],
+        'goal_category' => ['goal_id' => 'goals', 'category_id' => 'categories'],
     ];
 
     // A table whose rows aren't a model each: two rows with the same values in these columns count the
     // same thing twice (no unique index stops it), so undo refuses to restore a row that would make a pair
     private const SAME_ROW = [
         'budget_category' => ['budget_id', 'category_id'],
+        'goal_category' => ['goal_id', 'category_id'],
     ];
 
     /**
