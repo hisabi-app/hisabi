@@ -35,11 +35,17 @@ class ChangeLog
     // What each table's rows point at: undo refuses rather than bring a row back, or leave one,
     // pointing at a parent that's gone (no foreign key enforces this at the database level)
     private const PARENTS = [
-        'transactions' => ['brand_id' => 'brands'],
+        'transactions' => ['brand_id' => 'brands', 'account_id' => 'accounts'],
         'brands' => ['category_id' => 'categories'],
         'sms' => ['transaction_id' => 'transactions'],
         'budget_category' => ['budget_id' => 'budgets', 'category_id' => 'categories'],
         'goal_category' => ['goal_id' => 'goals', 'category_id' => 'categories'],
+    ];
+
+    // Parents a real foreign key enforces: checked before a deleted row comes back as well, or the insert itself
+    // would fail with no reason to give
+    private const FOREIGN_KEYS = [
+        'transactions' => ['account_id'],
     ];
 
     // A table whose rows aren't a model each: two rows with the same values in these columns count the
@@ -195,8 +201,11 @@ class ChangeLog
             throw new CannotUndoChange($this->name($model, $row->subject_id).' is already back.');
         }
 
+        $old = $row->attribute_changes->get('old');
+        $this->assertHaveParents($model->getTable(), [$old], self::FOREIGN_KEYS[$model->getTable()] ?? []);
+
         // Back with its old id, so whatever pointed at it finds it again
-        DB::table($model->getTable())->insert($row->attribute_changes->get('old'));
+        DB::table($model->getTable())->insert($old);
 
         return [['table' => $model->getTable(), 'id' => $row->subject_id]];
     }
@@ -329,13 +338,17 @@ class ChangeLog
     }
 
     /**
-     * Refuses when one of $rows (each with its id) points at a parent that doesn't exist.
+     * Refuses when one of $rows (each with its id) points at a parent that doesn't exist; only through the
+     * columns in $only when given.
      *
      * @param  array<int, array<string, mixed>>  $rows
+     * @param  ?array<int, string>  $only
      */
-    private function assertHaveParents(string $table, array $rows): void
+    private function assertHaveParents(string $table, array $rows, ?array $only = null): void
     {
-        foreach (self::PARENTS[$table] ?? [] as $column => $parentTable) {
+        $parents = self::PARENTS[$table] ?? [];
+
+        foreach ($only === null ? $parents : array_intersect_key($parents, array_flip($only)) as $column => $parentTable) {
             $values = collect($rows)->pluck($column)->filter(fn ($value) => $value !== null)->unique()->values();
 
             if ($values->isEmpty()) {

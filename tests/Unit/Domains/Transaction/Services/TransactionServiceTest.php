@@ -2,6 +2,7 @@
 
 namespace Tests\Unit\Domains\Transaction\Services;
 
+use App\Domains\Account\Models\Account;
 use App\Domains\Transaction\Models\Transaction;
 use App\Domains\Transaction\Services\TransactionService;
 use App\Domains\Brand\Models\Brand;
@@ -19,6 +20,31 @@ class TransactionServiceTest extends TestCase
     {
         parent::setUp();
         $this->service = new TransactionService();
+    }
+
+    public function test_a_new_transaction_is_money_in_for_an_income_brand_and_out_otherwise(): void
+    {
+        $salary = Brand::factory()->create(['category_id' => Category::factory()->create(['type' => Category::INCOME])->id]);
+        $shop = Brand::factory()->create(['category_id' => Category::factory()->create(['type' => Category::EXPENSES])->id]);
+        $unsorted = Brand::factory()->create(['category_id' => null]);
+
+        $this->assertSame(Transaction::IN, $this->service->create(100, $salary->id, '2026-12-01')->fresh()->direction);
+        $this->assertSame(Transaction::OUT, $this->service->create(100, $shop->id, '2026-12-01')->fresh()->direction);
+        $this->assertSame(Transaction::OUT, $this->service->create(100, $unsorted->id, '2026-12-01')->fresh()->direction);
+        // Given, it's kept, as is the account
+        $account = Account::factory()->create();
+        $refund = $this->service->create(100, $shop->id, '2026-12-01', accountId: $account->id, direction: Transaction::IN)->fresh();
+        $this->assertSame([Transaction::IN, $account->id], [$refund->direction, $refund->account_id]);
+    }
+
+    public function test_an_update_changes_the_account_only_when_asked(): void
+    {
+        $account = Account::factory()->create();
+        $transaction = Transaction::factory()->create(['account_id' => $account->id]);
+
+        $this->assertSame($account->id, $this->service->update($transaction->id, amount: 5)->account_id);
+        $this->assertNull($this->service->update($transaction->id, accountId: null, changeAccount: true)->account_id);
+        $this->assertSame(Transaction::IN, $this->service->update($transaction->id, direction: Transaction::IN)->direction);
     }
 
     public function test_it_returns_paginated_transactions(): void

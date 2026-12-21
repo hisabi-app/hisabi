@@ -158,9 +158,17 @@ class ApplyImport extends ImportTool
                 $newBrands[] = $this->newBrandNote($brand);
             }
 
-            $transaction = $this->transactions->create(amount: $line['amount'], brandId: $brand->id, createdAt: $line['date'], note: $line['note']);
+            // The brand's category is at hand, so the direction costs no query per line
+            $category = $brand->category_id !== null ? $categoriesById->get((int) $brand->category_id) : null;
+            $transaction = $this->transactions->create(
+                amount: $line['amount'],
+                brandId: $brand->id,
+                createdAt: $line['date'],
+                note: $line['note'],
+                direction: Transaction::directionFor($category?->type),
+            );
             $change->created($transaction);
-            $transaction->setRelation('brand', $brand->setRelation('category', $brand->category_id !== null ? $categoriesById->get((int) $brand->category_id) : null));
+            $transaction->setRelation('brand', $brand->setRelation('category', $category));
 
             $added[] = ['index' => $index, 'transaction' => $this->row($transaction)];
         }

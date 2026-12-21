@@ -5,7 +5,7 @@ import { ChatCircleTextIcon, DotsThreeIcon, MonitorIcon, PencilSimpleIcon, PlusI
 import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet';
 import { cn } from '@/lib/utils';
 import type { AddKind } from '@/hooks/useDataChanged';
-import { isCurrent, isVisible, MAIN_ITEMS, MANAGE_ITEMS, type Navigation, type NavItem } from './navigation';
+import { ACCOUNTS_ITEM, isCurrent, isVisible, MAIN_ITEMS, MANAGE_ITEMS, type Navigation, type NavItem } from './navigation';
 
 const SHORT_LABELS: Record<string, string> = { transactions: 'Activity' };
 
@@ -53,7 +53,9 @@ export default function Dock({ nav, onAdd }: { nav: Navigation; onAdd: (kind: Ad
     const main = MAIN_ITEMS.filter((item) => isVisible(item, nav));
     const [home, transactions, ...rest] = main;
     const fourth = rest.find((item) => item.key === 'budgets');
-    const inMore = [...rest.filter((item) => item !== fourth), ...MANAGE_ITEMS];
+    const inMore = [...rest.filter((item) => item !== fourth), ACCOUNTS_ITEM, ...MANAGE_ITEMS];
+    // An account with something to look at nudges More, like a brand without a category does
+    const waiting = nav.counts.brands > 0 || (nav.accounts ?? []).some((account) => account.attention);
 
     const add = (kind: AddKind) => {
         setSheet(null);
@@ -84,7 +86,7 @@ export default function Dock({ nav, onAdd }: { nav: Navigation; onAdd: (kind: Ad
                 >
                     <DotsThreeIcon size={20} weight="bold" aria-hidden="true" />
                     More
-                    {nav.counts.brands > 0 && <span className="absolute top-1 right-[26%] size-2 rounded-full bg-primary" aria-label="Something is waiting" />}
+                    {waiting && <span className="absolute top-1 right-[26%] size-2 rounded-full bg-primary" aria-label="Something is waiting" />}
                 </button>
             </nav>
 

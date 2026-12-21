@@ -2,13 +2,18 @@
 
 namespace Tests\Feature\Home;
 
+use App\Domains\Account\Models\Account;
+use App\Domains\Account\Models\BalanceCheck;
+use App\Domains\Account\Services\AccountService;
 use App\Domains\Brand\Models\Brand;
 use App\Domains\Budget\Models\Budget;
 use App\Domains\Category\Models\Category;
+use App\Domains\Home\Services\HomeService;
 use App\Domains\Transaction\Models\Transaction;
 use App\Models\User;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Inertia\Testing\AssertableInertia;
 use Tests\TestCase;
 
@@ -80,9 +85,67 @@ class NavigationPropsTest extends TestCase
             ->where('nav.counts.budgets', 2));
     }
 
+    public function test_it_lists_the_open_accounts_with_their_balances_in_the_pages_order(): void
+    {
+        $everyday = Account::factory()->create(['name' => 'Everyday', 'kind' => Account::CURRENT]);
+        BalanceCheck::create(['account_id' => $everyday->id, 'at' => '2026-11-01 23:59:59', 'balance' => 2500, 'source' => BalanceCheck::TYPED]);
+        $card = Account::factory()->create(['name' => 'Travel card', 'kind' => Account::CREDIT_CARD]);
+        Transaction::factory()->create(['account_id' => $card->id, 'direction' => Transaction::OUT, 'amount' => 120, 'created_at' => '2026-11-10 10:00:00']);
+        $loan = Account::factory()->create(['name' => 'Home loan', 'kind' => Account::LOAN]);
+        $savings = Account::factory()->create(['name' => 'Rainy day', 'kind' => Account::SAVINGS]);
+        Account::factory()->create(['name' => 'Old', 'kind' => Account::CURRENT, 'closed_on' => '2026-01-01']);
+
+        $this->assertNav(fn (AssertableInertia $page) => $page
+            ->where('nav.accounts', [
+                ['id' => $everyday->id, 'name' => 'Everyday', 'kind' => 'current', 'group' => 'cash', 'shown' => 2500, 'is_debt' => false, 'attention' => false],
+                ['id' => $savings->id, 'name' => 'Rainy day', 'kind' => 'savings', 'group' => 'cash', 'shown' => 0, 'is_debt' => false, 'attention' => false],
+                ['id' => $card->id, 'name' => 'Travel card', 'kind' => 'credit_card', 'group' => 'cards', 'shown' => 120, 'is_debt' => true, 'attention' => false],
+                ['id' => $loan->id, 'name' => 'Home loan', 'kind' => 'loan', 'group' => 'loans', 'shown' => 0, 'is_debt' => true, 'attention' => false],
+            ]));
+    }
+
+    public function test_with_no_accounts_the_list_is_empty(): void
+    {
+        $this->assertNav(fn (AssertableInertia $page) => $page->where('nav.accounts', []));
+    }
+
+    public function test_the_accounts_take_three_queries_however_many_there_are(): void
+    {
+        $queries = function (): array {
+            DB::flushQueryLog();
+            DB::enableQueryLog();
+            app(HomeService::class)->getNavigation();
+            $all = count(DB::getQueryLog());
+
+            DB::flushQueryLog();
+            app(AccountService::class)->navigation();
+            $accounts = count(DB::getQueryLog());
+            DB::disableQueryLog();
+
+            return [$all, $accounts];
+        };
+
+        $this->accountWithActivity(Account::CURRENT);
+        [$withOne, $accountsWithOne] = $queries();
+        $this->assertSame(3, $accountsWithOne);
+
+        foreach ([Account::SAVINGS, Account::CREDIT_CARD, Account::CREDIT_CARD, Account::LOAN, Account::INVESTMENT, Account::PROPERTY, Account::CASH] as $kind) {
+            $this->accountWithActivity($kind);
+        }
+
+        $this->assertSame([$withOne, 3], $queries());
+    }
+
     public function test_guests_get_no_navigation(): void
     {
         $this->get('/login')->assertInertia(fn (AssertableInertia $page) => $page->where('nav', null));
+    }
+
+    private function accountWithActivity(string $kind): void
+    {
+        $account = Account::factory()->create(['kind' => $kind]);
+        BalanceCheck::create(['account_id' => $account->id, 'at' => '2026-11-01 23:59:59', 'balance' => 1000, 'source' => BalanceCheck::TYPED]);
+        Transaction::factory()->create(['account_id' => $account->id, 'amount' => 25, 'created_at' => '2026-11-05 10:00:00']);
     }
 
     private function assertNav(callable $assert): void

@@ -147,6 +147,11 @@ class LookupService
         $from = $monthStart->copy()->subMonthsNoOverflow(self::BALANCE_MONTHS - 1);
         $signs = self::BALANCES[$kind] ?? self::BALANCES['net_worth'];
 
+        // Once there are accounts, a balance is what they hold (the Ledger's account totals)
+        if ($category === null && $brand === null && $this->ledger->hasAccounts()) {
+            return $this->accountBalance(array_key_exists($kind, self::BALANCES) ? $kind : 'net_worth', $from, $now, $monthStart);
+        }
+
         // A category or brand adds up as it is; a balance adds and takes away by kind of money
         $parts = match (true) {
             // With a category too, the brand counts only while it's in that category, same as transactions()
@@ -179,6 +184,32 @@ class LookupService
             'total' => $until($now->format('Y-m-d')),
             'month_start' => $until($monthStart->copy()->subDay()->format('Y-m-d')),
             'points' => $points,
+        ];
+    }
+
+    /**
+     * balance() from the accounts: now, at the end of last month, and at the end of each month, this one's being now.
+     *
+     * @return array{total: float, month_start: float, points: array<int, array{label: string, value: float}>}
+     */
+    private function accountBalance(string $kind, Carbon $from, Carbon $now, Carbon $monthStart): array
+    {
+        $periods = $this->periods($from, $now, 'month');
+        $lastMonthEnd = $monthStart->copy()->subDay()->format('Y-m-d');
+        $days = collect($periods)->slice(0, -1)->pluck('end')->push($lastMonthEnd)->unique()->sort()->values()->push(null)->all();
+        $totals = array_combine(
+            array_map(fn (?string $day) => $day ?? 'now', $days),
+            $this->ledger->accountTotals($kind, $days)
+        );
+        $last = count($periods) - 1;
+
+        return [
+            'total' => round($totals['now'], 2),
+            'month_start' => round($totals[$lastMonthEnd], 2),
+            'points' => array_map(fn (array $period, int $i) => [
+                'label' => $period['label'],
+                'value' => round($i === $last ? $totals['now'] : $totals[$period['end']], 2),
+            ], $periods, array_keys($periods)),
         ];
     }
 

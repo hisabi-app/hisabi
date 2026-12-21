@@ -11,7 +11,8 @@ interface TileProps {
     label?: string;
 }
 
-const SIZES = {
+// Shared with the accounts' ink tiles, so both sit the same in a row
+export const TILE_SIZES = {
     sm: { box: 'size-7 rounded-lg', icon: 15 },
     md: { box: 'size-9 rounded-[10px]', icon: 18 },
     lg: { box: 'size-11 rounded-xl', icon: 22 },
@@ -19,7 +20,7 @@ const SIZES = {
 
 // A category's icon on its color. Without a category it's a quiet "?" tile.
 export default function Tile({ color, icon, size = 'md', className, label }: TileProps) {
-    const { box, icon: iconSize } = SIZES[size];
+    const { box, icon: iconSize } = TILE_SIZES[size];
 
     if (!color && !icon) {
         return (

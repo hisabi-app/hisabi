@@ -2,6 +2,7 @@
 
 namespace App\Domains\Transaction\Services;
 
+use App\Domains\Brand\Models\Brand;
 use App\Domains\Transaction\Models\Transaction;
 use DateTimeInterface;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
@@ -59,18 +60,33 @@ class TransactionService
             ->lazy(500);
     }
 
-    public function create(float $amount, int $brandId, DateTimeInterface|string $createdAt, ?string $note = null): Transaction
-    {
+    /**
+     * Without a direction, money in for an income brand and out for the rest (one query for the brand's
+     * category; a caller that already has it passes the direction).
+     */
+    public function create(
+        float $amount,
+        int $brandId,
+        DateTimeInterface|string $createdAt,
+        ?string $note = null,
+        ?int $accountId = null,
+        ?string $direction = null,
+    ): Transaction {
         return Transaction::query()->create([
             'amount' => $amount,
             'brand_id' => $brandId,
             'created_at' => $createdAt,
             'note' => $note,
+            'account_id' => $accountId,
+            'direction' => $direction ?? Transaction::directionFor(
+                Brand::query()->join('categories', 'categories.id', '=', 'brands.category_id')->whereKey($brandId)->value('categories.type')
+            ),
         ]);
     }
 
     /**
-     * Changes only what's given: null leaves a field as it is, and an empty note clears it.
+     * Changes only what's given: null leaves a field as it is, and an empty note clears it. The account is
+     * changed only when $changeAccount is set, so null can take a transaction off its account.
      */
     public function update(
         int $id,
@@ -78,6 +94,9 @@ class TransactionService
         ?int $brandId = null,
         DateTimeInterface|string|null $createdAt = null,
         ?string $note = null,
+        ?int $accountId = null,
+        ?string $direction = null,
+        bool $changeAccount = false,
     ): Transaction {
         $transaction = Transaction::query()->findOrFail($id);
 
@@ -85,7 +104,12 @@ class TransactionService
             'amount' => $amount,
             'brand_id' => $brandId,
             'created_at' => $createdAt,
+            'direction' => $direction,
         ], fn ($value) => $value !== null);
+
+        if ($changeAccount) {
+            $changes['account_id'] = $accountId;
+        }
 
         if ($note !== null) {
             $changes['note'] = $note === '' ? null : $note;

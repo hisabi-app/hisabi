@@ -45,8 +45,9 @@ The logo is the original Hisabi wordmark with three green bars: `public/images/l
 - Rows inside a card are split by 1px `border` lines, not separate cards.
 - Floating chrome (sidebar, dock, menus, panels) uses `shadow-float` / `shadow-panel`.
 - Buttons are pills: primary is ink, secondary is a soft grey pill.
-- Add (paste a bank SMS, add by hand) is part of the page: an Add button in the header of Home and Transactions on laptops (`components/Shell/AddButton.tsx`), the + in the middle of the dock on phones. The sidebar is navigation only.
+- Add (paste a bank SMS, add by hand) is part of the page: an Add button in the header of Home and Transactions on laptops (`components/Shell/AddButton.tsx`), the + in the middle of the dock on phones. The sidebar holds navigation and, between the main items and Manage, the open accounts with their balances (whole units in rounded tabular figures, debts with a −); the group's label links to the Accounts page (with no accounts yet it's the label alone, the way to add the first one), and the group scrolls on its own when long. Phones reach Accounts from the dock's More sheet.
 - Category tiles: 36px rounded squares (10px radius) with a white icon.
+- Account tiles: the same sizes, ink (`bg-primary`) with the kind's white icon (`components/Accounts/KindTile.tsx`). Never a category color: color stays with categories and status.
 
 ## Layout
 
@@ -57,7 +58,7 @@ The logo is the original Hisabi wordmark with three green bars: `public/images/l
 ## Components (`resources/js/components/Wallet`)
 
 - `PageHeader`: eyebrow, title and actions.
-- `Panel`: a white card with a title row, an optional count pill and a "See all" link.
+- `Panel`: a white card with a title row, an optional count pill, a figure at the end (`aside`, such as a group's total) and a "See all" link.
 - `Tile`: a category's icon on its color, or a quiet "?" tile without a category.
 - `Ring`: a budget ring that draws in.
 - `CountUp`: numbers that count up on arrival and roll to new values.

@@ -1,6 +1,7 @@
 <?php
 
 use Illuminate\Support\Facades\Route;
+use App\Http\Controllers\AccountController;
 use App\Http\Controllers\BrandController;
 use App\Http\Controllers\BudgetController;
 use App\Http\Controllers\CategoryController;
@@ -23,6 +24,8 @@ Route::middleware(['auth'])->group(function () {
     Route::get('/brands', [BrandController::class, 'index'])->name('brands');
     Route::get('/categories', [CategoryController::class, 'index'])->name('categories');
     Route::get('/settings', [SettingsController::class, 'index'])->name('settings');
+    Route::get('/accounts', [AccountController::class, 'index'])->name('accounts');
+    Route::get('/accounts/{account}', [AccountController::class, 'show'])->name('accounts.show')->whereNumber('account');
     Route::get('/kiosk', [KioskController::class, 'index'])->name('kiosk');
 
     Route::prefix('api/v1')->group(function () {
@@ -56,6 +59,20 @@ Route::middleware(['auth'])->group(function () {
         Route::post('/goals', [\App\Http\Controllers\Api\V1\GoalController::class, 'store']);
         Route::put('/goals/{id}', [\App\Http\Controllers\Api\V1\GoalController::class, 'update'])->whereNumber('id');
         Route::delete('/goals/{id}', [\App\Http\Controllers\Api\V1\GoalController::class, 'destroy'])->whereNumber('id');
+        Route::get('/accounts', [\App\Http\Controllers\Api\V1\AccountController::class, 'index']);
+        Route::get('/accounts/net-worth', [\App\Http\Controllers\Api\V1\AccountController::class, 'netWorth']);
+        Route::get('/accounts/past', [\App\Http\Controllers\Api\V1\AccountController::class, 'past']);
+        Route::post('/accounts', [\App\Http\Controllers\Api\V1\AccountController::class, 'store']);
+        Route::get('/accounts/{id}', [\App\Http\Controllers\Api\V1\AccountController::class, 'show'])->whereNumber('id');
+        Route::put('/accounts/{id}', [\App\Http\Controllers\Api\V1\AccountController::class, 'update'])->whereNumber('id');
+        Route::delete('/accounts/{id}', [\App\Http\Controllers\Api\V1\AccountController::class, 'destroy'])->whereNumber('id');
+        Route::post('/accounts/{id}/close', [\App\Http\Controllers\Api\V1\AccountController::class, 'close'])->whereNumber('id');
+        Route::post('/accounts/{id}/reopen', [\App\Http\Controllers\Api\V1\AccountController::class, 'reopen'])->whereNumber('id');
+        Route::get('/accounts/{id}/activity', [\App\Http\Controllers\Api\V1\AccountController::class, 'activity'])->whereNumber('id');
+        Route::get('/accounts/{id}/series', [\App\Http\Controllers\Api\V1\AccountController::class, 'series'])->whereNumber('id');
+        Route::post('/accounts/{id}/checks', [\App\Http\Controllers\Api\V1\AccountController::class, 'addCheck'])->whereNumber('id');
+        Route::post('/accounts/{id}/past', [\App\Http\Controllers\Api\V1\AccountController::class, 'assignPast'])->whereNumber('id');
+        Route::delete('/balance-checks/{id}', [\App\Http\Controllers\Api\V1\AccountController::class, 'destroyCheck'])->whereNumber('id');
         Route::put('/user/profile', [\App\Http\Controllers\Api\V1\UserController::class, 'updateProfile']);
         Route::get('/kiosk', [\App\Http\Controllers\Api\V1\KioskController::class, 'index']);
         Route::middleware('throttle:kiosk-ask')->group(function () {

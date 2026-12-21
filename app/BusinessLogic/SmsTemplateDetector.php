@@ -19,11 +19,12 @@ class SmsTemplateDetector implements SmsTemplateDetectorContract
             return null;
         }
 
-        $smsInformation = $this->extractSmsInformation($detectedTemplate, $sms);
+        $smsInformation = $this->extractSmsInformation($detectedTemplate['body'], $sms);
 
         return SmsTemplate::make(
-            $detectedTemplate,
+            $detectedTemplate['body'],
             $smsInformation,
+            $detectedTemplate['direction'],
         );
     }
 
@@ -58,19 +59,21 @@ class SmsTemplateDetector implements SmsTemplateDetectorContract
     }
 
     /**
+     * The first template the message matches, as SmsTemplates reads it.
+     *
      * @param $sms
-     * @return array|string|null
+     * @return array{body: string, direction: string, transfer: ?string}|null
      */
-    private function getDetectedTemplate($sms): array|string|null
+    private function getDetectedTemplate($sms): ?array
     {
         $detectedTemplate = null;
 
         // Multi-line templates go first, so a block of lines is read as one message
-        $templates = collect(config('hisabi.sms_templates'))
-            ->sortByDesc(fn ($template) => substr_count($template, "\n"));
+        $templates = SmsTemplates::all()
+            ->sortByDesc(fn (array $template) => SmsTemplates::lines($template['body']));
 
         foreach($templates as $template) {
-            $maskedSmsTemplate = $this->getMaskedSmsTemplate($template);
+            $maskedSmsTemplate = $this->getMaskedSmsTemplate($template['body']);
 
             if(preg_match("/{$maskedSmsTemplate}/", $sms)) {
                 $detectedTemplate = $template;

@@ -2,6 +2,7 @@
 
 namespace App\Domains\Home\Services;
 
+use App\Domains\Account\Services\AccountService;
 use App\Domains\Brand\Models\Brand;
 use App\Domains\Budget\Models\Budget;
 use App\Domains\Budget\Services\BudgetService;
@@ -29,7 +30,8 @@ class HomeService
     public function __construct(
         private readonly BudgetService $budgetService,
         private readonly Ledger $ledger,
-        private readonly GoalService $goalService
+        private readonly GoalService $goalService,
+        private readonly AccountService $accountService
     ) {}
 
     /**
@@ -48,7 +50,8 @@ class HomeService
     }
 
     /**
-     * What the sidebar and dock need on every page: the stage and the counts of things waiting.
+     * What the sidebar and dock need on every page: the stage, the counts of things waiting, and the open
+     * accounts with their balances (three queries for those, however many accounts).
      */
     public function getNavigation(): array
     {
@@ -60,6 +63,7 @@ class HomeService
                 'budgets' => $this->budgetService->getCurrent()->filter(fn (Budget $budget) => $budget->needsAttention())->count(),
                 'brands' => $this->uncategorizedBrands()->count(),
             ],
+            'accounts' => $this->accountService->navigation(),
         ];
     }
 
