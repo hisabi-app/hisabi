@@ -57,4 +57,13 @@ class SmsTemplates
     {
         return substr_count($body, "\n") + 1;
     }
+
+    /**
+     * The direction of the template whose body (with its placeholders, as stored in an Sms's meta at parse time)
+     * is exactly $body; null when no configured template reads that way any more (it was edited or removed since).
+     */
+    public static function directionOf(string $body): ?string
+    {
+        return self::all()->first(fn (array $template) => $template['body'] === $body)['direction'] ?? null;
+    }
 }

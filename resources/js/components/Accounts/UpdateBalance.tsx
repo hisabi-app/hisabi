@@ -11,6 +11,7 @@ import type { Account } from './types';
 
 // The owner's own day, which the server's clock may not agree with
 const today = () => format(new Date(), 'yyyy-MM-dd');
+const now = () => format(new Date(), 'HH:mm:ss');
 
 const DESCRIPTIONS = {
     Balance: 'What your bank shows on that day. Transactions move it from there.',
@@ -49,7 +50,8 @@ export default function UpdateBalance({ open, account, onClose, onSaved }: Updat
 
         setSaving(true);
         setError(null);
-        addBalanceCheck(account.id, { balance: Number(balance), on })
+        // Typed for today: sits at this moment, not the day's end, so a later transaction the same day still counts
+        addBalanceCheck(account.id, { balance: Number(balance), on, time: on === today() ? now() : undefined })
             .then((result: { account: Account }) => onSaved(result.account))
             .catch((reason: unknown) => {
                 const first = reason instanceof AccountRequestError ? Object.values(reason.errors as Record<string, string[]>)[0]?.[0] : null;

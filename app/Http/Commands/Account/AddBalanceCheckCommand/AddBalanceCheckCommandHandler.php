@@ -17,7 +17,7 @@ class AddBalanceCheckCommandHandler
     {
         return DB::transaction(function () use ($command) {
             $account = Account::query()->findOrFail($command->id);
-            $check = $this->accountService->addCheck($account, $command->balance, $command->on ?? Carbon::today()->toDateString());
+            $check = $this->accountService->addCheck($account, $command->balance, $command->on ?? Carbon::today()->toDateString(), $command->time);
 
             return new AddBalanceCheckCommandResponse($check->fresh(), $this->accountService->find($account->id));
         });

@@ -2,6 +2,7 @@
 
 namespace App\Domains\Account\Services;
 
+use App\BusinessLogic\SmsTemplates;
 use App\Domains\Account\Models\Account;
 use App\Domains\Account\Models\BalanceCheck;
 use App\Domains\Transaction\Models\Transaction;
@@ -124,7 +125,8 @@ class AccountService
     }
 
     /**
-     * A new account. $balance, as the screen shows it (owed for a debt), becomes its first check, at the end of $on (today without it).
+     * A new account. $balance, as the screen shows it (owed for a debt), becomes its first check, at the end of
+     * $on (today without it), or at $time on the owner's own today so later transactions that day still count.
      *
      * @param  array<int, string|int>  $numbers
      */
@@ -138,6 +140,7 @@ class AccountService
         bool $excludeFromTotals = false,
         ?float $balance = null,
         ?string $on = null,
+        ?string $time = null,
     ): Account {
         $numbers = $this->checkedNumbers($numbers);
 
@@ -155,7 +158,7 @@ class AccountService
         ]);
 
         if ($balance !== null) {
-            $this->addCheck($account, $balance, $on ?? Carbon::today()->toDateString());
+            $this->addCheck($account, $balance, $on ?? Carbon::today()->toDateString(), $time);
         }
 
         return $this->find($account->id);
@@ -227,13 +230,15 @@ class AccountService
     }
 
     /**
-     * "On $on the balance was $balance", as the screen shows it (owed for a debt): a check at the end of that day.
+     * "On $on the balance was $balance", as the screen shows it (owed for a debt): a check at the end of that
+     * day, or at $time (the owner's own wall clock) when $on is their today, so a transaction typed in later
+     * the same day still counts.
      */
-    public function addCheck(Account $account, float $balance, string $on, string $source = BalanceCheck::TYPED): BalanceCheck
+    public function addCheck(Account $account, float $balance, string $on, ?string $time = null, string $source = BalanceCheck::TYPED): BalanceCheck
     {
         return BalanceCheck::create([
             'account_id' => $account->id,
-            'at' => Carbon::parse($on)->format('Y-m-d') . ' 23:59:59',
+            'at' => Carbon::parse($on)->format('Y-m-d') . ' ' . ($time ?? '23:59:59'),
             'balance' => $balance,
             'source' => $source,
         ]);
@@ -273,8 +278,12 @@ class AccountService
         [$unassigned] = $this->matchPast($account->numbers ?? [], $account->id);
         $moved = 0;
 
-        foreach (array_chunk($unassigned, 1000) as $ids) {
-            $moved += Transaction::query()->whereIn('id', $ids)->whereNull('account_id')->update(['account_id' => $account->id]);
+        // Moved rows take the direction a new SMS would get: the migration's backfill could only guess it from the brand.
+        // preserveKeys: groupBy re-indexes a group from 0 otherwise, losing the transaction ids its keys are
+        foreach (collect($unassigned)->groupBy(fn (string $direction) => $direction, true) as $direction => $group) {
+            foreach (array_chunk($group->keys()->all(), 1000) as $ids) {
+                $moved += Transaction::query()->whereIn('id', $ids)->whereNull('account_id')->update(['account_id' => $account->id, 'direction' => $direction]);
+            }
         }
 
         return $moved;
@@ -482,9 +491,11 @@ class AccountService
     /**
      * Reads every stored SMS that made a transaction, a chunk at a time, and finds the ones whose numbers point at
      * $numbers (the {account} first, then the {card}, with every other account's numbers in play too, as AccountMatcher
-     * reads a new SMS). Returns the ids of those without an account, and how many are on another account.
+     * reads a new SMS). Returns those without an account (id => the direction a new SMS would get: the template
+     * stored at parse time, or the transaction's own stored direction when no template matches it any more), and
+     * how many are on another account.
      *
-     * @return array{0: array<int, int>, 1: int}
+     * @return array{0: array<int, string>, 1: int}
      */
     private function matchPast(array $numbers, ?int $accountId): array
     {
@@ -513,24 +524,28 @@ class AccountService
             ->when($accountId !== null, fn ($query) => $query->where(fn ($query) => $query
                 ->whereNull('transactions.account_id')
                 ->orWhere('transactions.account_id', '!=', $accountId)))
-            ->select('sms.id', 'sms.meta', 'transactions.id as transaction_id', 'transactions.account_id')
+            ->select('sms.id', 'sms.meta', 'transactions.id as transaction_id', 'transactions.account_id', 'transactions.direction')
             ->chunkById(1000, function (Collection $rows) use ($owners, &$unassigned, &$elsewhere) {
                 foreach ($rows as $row) {
-                    $data = json_decode((string) $row->meta, true)['data'] ?? [];
+                    $meta = json_decode((string) $row->meta, true);
+                    $data = is_array($meta) ? ($meta['data'] ?? []) : [];
 
                     if (! is_array($data) || AccountMatcher::ownerOf($data, $owners) !== self::ASKED) {
                         continue;
                     }
 
                     if ($row->account_id === null) {
-                        $unassigned[(int) $row->transaction_id] = true;
+                        // The migration's backfill could only guess the direction from the brand; the template it
+                        // was parsed against (its body, kept in meta) says it properly, when it's still configured
+                        $direction = (is_array($meta) ? SmsTemplates::directionOf((string) ($meta['body'] ?? '')) : null) ?? $row->direction;
+                        $unassigned[(int) $row->transaction_id] = $direction;
                     } else {
                         $elsewhere[(int) $row->transaction_id] = true;
                     }
                 }
             }, 'sms.id', 'id');
 
-        return [array_keys($unassigned), count($elsewhere)];
+        return [$unassigned, count($elsewhere)];
     }
 
     // The place of a page's oldest transaction, which the next page starts before: YmdHis-id

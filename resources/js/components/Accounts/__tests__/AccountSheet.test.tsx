@@ -99,3 +99,26 @@ it('offers the earlier transactions its numbers name, and moves them on a yes', 
     await waitFor(() => expect(onSaved).toHaveBeenCalledWith(saved));
     expect(mockedAssign).toHaveBeenCalledWith(9);
 });
+
+it('sends the time with a balance typed for today, so a later transaction that day still counts', async () => {
+    mockedCreate.mockResolvedValue({ account: saved, past: { count: 0, elsewhere: 0 } });
+    startCard();
+    typeNumber('9081');
+    fireEvent.change(screen.getByLabelText('Owed (AED)'), { target: { value: '100' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add account' }));
+
+    await waitFor(() => expect(mockedCreate).toHaveBeenCalled());
+    expect(mockedCreate.mock.calls[0][0]).toEqual(expect.objectContaining({ time: expect.stringMatching(/^\d{2}:\d{2}:\d{2}$/) }));
+});
+
+it('sends no time for a balance typed on an earlier day', async () => {
+    mockedCreate.mockResolvedValue({ account: saved, past: { count: 0, elsewhere: 0 } });
+    startCard();
+    typeNumber('9081');
+    fireEvent.change(screen.getByLabelText('Owed on'), { target: { value: '2026-12-01' } });
+    fireEvent.change(screen.getByLabelText('Owed (AED)'), { target: { value: '100' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add account' }));
+
+    await waitFor(() => expect(mockedCreate).toHaveBeenCalled());
+    expect(mockedCreate.mock.calls[0][0]).not.toHaveProperty('time');
+});

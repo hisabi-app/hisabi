@@ -18,6 +18,8 @@ class AddBalanceCheckRequest extends FormRequest
             'balance' => 'required|numeric|gt:-1000000000000|lt:1000000000000|decimal:0,3',
             // The owner's own day, today without it; the check sits at its end
             'on' => 'nullable|date_format:Y-m-d',
+            // The owner's own wall-clock time, sent only when `on` is their today: the check sits there instead of at 23:59:59
+            'time' => 'nullable|date_format:H:i:s',
         ];
     }
 }

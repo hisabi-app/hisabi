@@ -23,6 +23,7 @@ class CreateAccountCommandHandler
             excludeFromTotals: (bool) ($command->data['exclude_from_totals'] ?? false),
             balance: isset($command->data['balance']) ? (float) $command->data['balance'] : null,
             on: $command->data['on'] ?? null,
+            time: $command->data['time'] ?? null,
         ));
 
         // Read after the write, outside its transaction: every stored SMS that names a number

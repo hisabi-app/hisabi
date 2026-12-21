@@ -18,6 +18,7 @@ import type { Account, AccountInput, AccountKind, PastTransactions, SavedAccount
 
 // The owner's own day, which the server's clock may not agree with
 const today = () => format(new Date(), 'yyyy-MM-dd');
+const now = () => format(new Date(), 'HH:mm:ss');
 
 const NUMBER = /^\d{3,6}$/;
 
@@ -180,7 +181,8 @@ export default function AccountSheet({ open, account, onClose, onSaved }: Accoun
         const numbers = hasNumbers(kind) ? commitPending() : [];
         if (numbers === null) return;
 
-        const input: AccountInput = {
+        // `time` isn't in AccountInput's own contract: it rides along only when the balance is typed for today
+        const input: AccountInput & { time?: string } = {
             name: form.name.trim(),
             kind,
             numbers,
@@ -192,6 +194,8 @@ export default function AccountSheet({ open, account, onClose, onSaved }: Accoun
         if (!account && form.balance.trim() !== '') {
             input.balance = Number(form.balance);
             input.on = form.on;
+            // Typed for today: sits at this moment, not the day's end, so a later transaction the same day still counts
+            if (form.on === today()) input.time = now();
         }
 
         setSaving(true);

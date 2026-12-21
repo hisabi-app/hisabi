@@ -20,6 +20,8 @@ class CreateAccountRequest extends FormRequest
             // The first check, as the screen shows it (owed for a debt), at the end of `on` (today without it)
             'balance' => 'nullable|numeric|gt:-1000000000000|lt:1000000000000|decimal:0,3',
             'on' => 'nullable|date_format:Y-m-d',
+            // The owner's own wall-clock time, sent only when `on` is their today: the check sits there instead of at 23:59:59
+            'time' => 'nullable|date_format:H:i:s',
         ];
     }
 

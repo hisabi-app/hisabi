@@ -114,6 +114,7 @@ class AccountController extends Controller
             id: $id,
             balance: (float) $request->validated('balance'),
             on: $request->validated('on'),
+            time: $request->validated('time'),
         );
 
         return $handler->handle($command)->toResponse();

@@ -62,8 +62,9 @@ export const getAccountActivity = (id, before = null) =>
 export const getAccountSeries = async (id, period = '6m') =>
     (await request(`/api/v1/accounts/${id}/series?period=${encodeURIComponent(period)}`)).points;
 
-// A typed balance (shown units) on a day: { check, account }
-export const addBalanceCheck = (id, { balance, on }) => request(`/api/v1/accounts/${id}/checks`, 'POST', { balance, on });
+// A typed balance (shown units) on a day: { check, account }. `time` (the browser's local HH:mm:ss) is sent only
+// for the owner's own today, so the check sits at that moment instead of the day's end and later transactions still count.
+export const addBalanceCheck = (id, { balance, on, time }) => request(`/api/v1/accounts/${id}/checks`, 'POST', { balance, on, time });
 
 export const deleteBalanceCheck = async (id) => (await request(`/api/v1/balance-checks/${id}`, 'DELETE')).account;
 

@@ -252,6 +252,42 @@ class AccountControllerTest extends TestCase
         $this->deleteJson('/api/v1/balance-checks/999')->assertNotFound();
     }
 
+    public function test_a_balance_typed_for_today_sits_at_that_moment_so_a_later_transaction_still_counts(): void
+    {
+        $account = $this->account(['name' => 'Everyday']);
+
+        // Typed at 10:00 today, not the day's end: a transaction before it is already inside it, one after moves it
+        $this->postJson("/api/v1/accounts/{$account->id}/checks", ['balance' => 5000, 'on' => '2026-12-20', 'time' => '10:00:00'])
+            ->assertCreated()
+            ->assertJsonPath('check.at', '2026-12-20T10:00:00+00:00');
+
+        $this->flow($account, 'out', 10, '2026-12-20 09:00:00');
+        $this->flow($account, 'out', 200, '2026-12-20 14:00:00');
+
+        $this->getJson("/api/v1/accounts/{$account->id}")->assertOk()->assertJsonPath('account.balance', 4800);
+
+        $series = $this->getJson("/api/v1/accounts/{$account->id}/series?period=1m")->assertOk()->json('points');
+        $this->assertSame(4800, end($series)['value']);
+    }
+
+    public function test_an_accounts_own_starting_balance_typed_for_today_also_sits_at_that_moment(): void
+    {
+        $response = $this->postJson('/api/v1/accounts', [
+            'name' => 'Everyday',
+            'kind' => 'current',
+            'balance' => 5000,
+            'on' => '2026-12-20',
+            'time' => '10:00:00',
+        ])->assertCreated()->assertJsonPath('account.balance', 5000);
+        $id = $response->json('account.id');
+
+        $this->assertSame('2026-12-20 10:00:00', BalanceCheck::sole()->at->format('Y-m-d H:i:s'));
+
+        $this->flow(Account::find($id), 'out', 200, '2026-12-20 14:00:00');
+
+        $this->getJson("/api/v1/accounts/{$id}")->assertOk()->assertJsonPath('account.balance', 4800);
+    }
+
     public function test_the_activity_lists_transactions_and_checks_newest_first_with_running_balances(): void
     {
         $card = $this->account(['name' => 'Travel card', 'kind' => Account::CREDIT_CARD]);
@@ -395,6 +431,62 @@ class AccountControllerTest extends TestCase
         // Once moved, they're on it: nothing left to offer, and editing names its own numbers
         $this->getJson("/api/v1/accounts/past?numbers[]=4821&numbers[]=1290&account={$id}")->assertExactJson(['count' => 0, 'elsewhere' => 1]);
         $this->postJson('/api/v1/accounts/999/past')->assertNotFound();
+    }
+
+    public function test_moving_past_transactions_takes_the_direction_a_new_sms_would_get_not_the_migrations_guess(): void
+    {
+        // Before the accounts feature, the migration could only guess from the brand: 'out' for this one (it has
+        // no category), although its SMS was a credit
+        $uncategorised = Brand::factory()->create(['category_id' => null]);
+        $credit = Transaction::factory()->create(['brand_id' => $uncategorised->id, 'direction' => 'out', 'amount' => 120]);
+        Sms::create([
+            'body' => 'Refund of AED 120.00 has been credited to your account no. XXX5501 on 03/12/2026 10:00.',
+            'meta' => ['body' => '{brand} of AED {amount} has been credited to your {account} on {date} {time}.', 'data' => ['account' => 'account no. XXX5501']],
+            'transaction_id' => $credit->id,
+        ]);
+
+        $account = $this->account(['name' => 'Everyday', 'numbers' => ['5501']], 10000, '2026-12-01');
+
+        $this->postJson("/api/v1/accounts/{$account->id}/past")->assertOk()->assertJsonPath('moved', 1);
+
+        $this->assertSame($account->id, $credit->fresh()->account_id);
+        $this->assertSame('in', $credit->fresh()->direction);
+        // The check (10,000) plus the credit, not minus it
+        $this->getJson("/api/v1/accounts/{$account->id}")->assertOk()->assertJsonPath('account.balance', 10120);
+    }
+
+    public function test_moving_past_transactions_flips_a_debit_template_landed_on_an_income_brand_to_out(): void
+    {
+        $income = Brand::factory()->create(['category_id' => Category::factory()->create(['type' => Category::INCOME])->id]);
+        $debit = Transaction::factory()->create(['brand_id' => $income->id, 'direction' => 'in', 'amount' => 50]);
+        Sms::create([
+            'body' => 'Purchase of AED 50.00 with Debit Card ending 5501 at Side Hustle Co,',
+            'meta' => ['body' => 'Purchase of AED {amount} with {card} at {brand},', 'data' => ['card' => 'Debit Card ending 5501']],
+            'transaction_id' => $debit->id,
+        ]);
+
+        $account = $this->account(['name' => 'Everyday', 'numbers' => ['5501']]);
+
+        $this->postJson("/api/v1/accounts/{$account->id}/past")->assertOk()->assertJsonPath('moved', 1);
+
+        $this->assertSame('out', $debit->fresh()->direction);
+    }
+
+    public function test_moving_past_transactions_keeps_the_stored_direction_when_no_template_matches_it_any_more(): void
+    {
+        $brand = Brand::factory()->create(['category_id' => null]);
+        $transaction = Transaction::factory()->create(['brand_id' => $brand->id, 'direction' => 'out', 'amount' => 75]);
+        Sms::create([
+            'body' => 'Something credited to account XXX5501',
+            'meta' => ['body' => 'A retired template {account}, no longer in config', 'data' => ['account' => 'account XXX5501']],
+            'transaction_id' => $transaction->id,
+        ]);
+
+        $account = $this->account(['name' => 'Everyday', 'numbers' => ['5501']]);
+
+        $this->postJson("/api/v1/accounts/{$account->id}/past")->assertOk()->assertJsonPath('moved', 1);
+
+        $this->assertSame('out', $transaction->fresh()->direction);
     }
 
     public function test_the_pages(): void
