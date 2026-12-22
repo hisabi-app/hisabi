@@ -736,6 +736,10 @@ class Ledger
             $before
                 ? $query->whereRaw('(c.at < ? or (c.at = ? and ' . self::PLACE_ID . ' <= ?))', [$time, $time, $id])
                 : $query->whereRaw('(c.at > ? or (c.at = ? and ' . self::PLACE_ID . ' > ?))', [$time, $time, $id]);
+        } else {
+            // B7: with no place (balance now), bind to the account's latest moment first (an index-only MAX(at)
+            // lookup, as latestCheck() does), so the tie-break only sorts the checks sitting at that one moment
+            $query->whereRaw('c.at = (select max(c2.at) from balance_checks c2 where c2.account_id = accounts.id)');
         }
 
         return $query->orderByRaw(self::placeOrder($before ? 'desc' : 'asc'));

@@ -223,9 +223,15 @@ class CheckPlacementTest extends TestCase
             // Never a full scan of c (balance_checks), whatever else the plan does (a joined "ct", a sub-select, …)
             $this->assertFalse($plan->contains(fn (string $line) => str_starts_with($line, 'SCAN c')), $plan->implode(' | '));
 
-            if ($plan->contains(fn (string $line) => str_starts_with($line, 'SEARCH c USING INDEX balance_checks_account_id_at_index'))) {
+            $searches = $plan->filter(fn (string $line) => str_starts_with($line, 'SEARCH c USING INDEX balance_checks_account_id_at_index'));
+
+            if ($searches->isNotEmpty()) {
                 $onIndex++;
             }
+
+            // B7: every one of those searches narrows by `at` too, not just `account_id` — bound first to the
+            // handful of checks around one moment, never a scan of every check the account has
+            $this->assertTrue($searches->every(fn (string $line) => str_contains($line, 'account_id=? AND at')), $plan->implode(' | '));
         }
 
         // The anchor (withBalances), the base and the window itself bind to the (account_id, at) index
