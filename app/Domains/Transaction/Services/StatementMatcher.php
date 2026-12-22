@@ -67,7 +67,8 @@ class StatementMatcher
         $order = [];
         $dayOf = [];
         foreach ($transactions as $position => $transaction) {
-            $byCents[self::cents($transaction->amount)][] = $transaction;
+            // By size, not sign: a refund is stored negative (B8), but a statement line is always positive
+            $byCents[self::cents(abs($transaction->amount))][] = $transaction;
             $order[$transaction->id] = $position;
             $dayOf[$transaction->id] = self::dayNumber($transaction->created_at->format('Y-m-d'));
         }
@@ -82,7 +83,8 @@ class StatementMatcher
 
             for ($bucket = $cents - 2; $bucket <= $cents + 2; $bucket++) {
                 foreach ($byCents[$bucket] ?? [] as $transaction) {
-                    if (abs($transaction->amount - $line['amount']) > self::AMOUNT_TOLERANCE + 0.000001) {
+                    // Same reason: compare sizes, so a refund of the line's amount is found instead of missed as "new"
+                    if (abs(abs($transaction->amount) - $line['amount']) > self::AMOUNT_TOLERANCE + 0.000001) {
                         continue;
                     }
 
