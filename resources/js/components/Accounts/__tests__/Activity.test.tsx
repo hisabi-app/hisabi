@@ -3,13 +3,20 @@ import '@testing-library/jest-dom/jest-globals';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import * as React from 'react';
 
-import { deleteBalanceCheck, getAccountActivity } from '@/Api/accounts';
+import { acceptBalanceCheck, AccountRequestError, addCheckDifference, deleteBalanceCheck, getAccountActivity } from '@/Api/accounts';
 import Activity from '../Activity';
 
 // The components are built for Vite's automatic JSX runtime; Jest's babel preset here uses the classic one
 (globalThis as unknown as { React: typeof React }).React = React;
 
-jest.mock('@/Api/accounts', () => ({ getAccountActivity: jest.fn(), deleteBalanceCheck: jest.fn() }));
+jest.mock('@/Api/accounts', () => ({
+    // The real error and its words for the screen
+    ...(jest.requireActual('@/Api/accounts') as object),
+    getAccountActivity: jest.fn(),
+    deleteBalanceCheck: jest.fn(),
+    addCheckDifference: jest.fn(),
+    acceptBalanceCheck: jest.fn(),
+}));
 // The real package doesn't parse under jsdom/babel here
 jest.mock('@inertiajs/react', () => ({
     Link: ({ children, ...props }: { children?: React.ReactNode }) => <a {...props}>{children}</a>,
@@ -17,6 +24,8 @@ jest.mock('@inertiajs/react', () => ({
 
 const mockedActivity = getAccountActivity as unknown as jest.Mock<(...args: unknown[]) => Promise<unknown>>;
 const mockedDelete = deleteBalanceCheck as unknown as jest.Mock<(...args: unknown[]) => Promise<unknown>>;
+const mockedDifference = addCheckDifference as unknown as jest.Mock<(...args: unknown[]) => Promise<unknown>>;
+const mockedAccept = acceptBalanceCheck as unknown as jest.Mock<(...args: unknown[]) => Promise<unknown>>;
 
 afterEach(() => {
     cleanup();
@@ -122,4 +131,158 @@ it('asks where a waiting leg went', async () => {
 
     expect(await screen.findByText('Where did it go?')).toHaveClass('text-info');
     expect(screen.getByRole('button', { name: /Transfer/ })).toHaveTextContent('1 Dec');
+});
+
+const year = new Date().getFullYear();
+
+const check = (id: number, overrides: Record<string, unknown> = {}) => ({
+    type: 'check',
+    key: `c-${id}`,
+    at: `${year}-12-03T10:00:00Z`,
+    id,
+    balance: 12410,
+    source: 'sms',
+    state: 'matches',
+    difference: 0,
+    ...overrides,
+});
+
+const offCheck = (overrides: Record<string, unknown> = {}) => check(12, { state: 'off', difference: -23.4, ...overrides });
+
+// A promise the test settles when it wants to look at the saving state
+const deferred = () => {
+    let resolve: (value: unknown) => void = () => {};
+    const promise = new Promise((done) => {
+        resolve = done;
+    });
+
+    return { promise, resolve };
+};
+
+it('says what each check found: matches, off by in warning text, marked right, or nothing to compare', async () => {
+    mockedActivity.mockResolvedValue({
+        items: [
+            check(14),
+            offCheck(),
+            check(11, { source: 'typed', state: 'accepted', difference: 40 }),
+            check(10, { source: 'typed', state: null, difference: null, at: `${year}-12-01T23:59:59Z` }),
+        ],
+        next: null,
+    });
+
+    render(<Activity accountId={3} version={0} isDebt={false} index={2} />);
+
+    expect(await screen.findByText('Matches')).toBeVisible();
+    expect(screen.getByText('Off by 23.40')).toHaveClass('text-warning');
+    expect(screen.getByText('Marked right')).not.toHaveClass('text-warning');
+    expect(screen.getByText('Matches').parentElement).toHaveTextContent('3 Dec · From an SMS · Matches');
+    // The first check has nothing before it to compare
+    expect(screen.getByText('1 Dec')).toBeVisible();
+    // Without a way to save, an off check offers nothing
+    expect(screen.queryByRole('button', { name: 'Add the difference' })).not.toBeInTheDocument();
+});
+
+it('adds the difference of a check that’s off, then refreshes the page', async () => {
+    const onCheckSettled = jest.fn();
+    const saving = deferred();
+    mockedActivity.mockResolvedValue({ items: [check(14), offCheck()], next: null });
+    mockedDifference.mockReturnValue(saving.promise);
+
+    render(<Activity accountId={3} version={0} isDebt={false} index={2} onCheckSettled={onCheckSettled} />);
+
+    // Only the check that's off offers it
+    expect(await screen.findAllByRole('button', { name: 'Add the difference' })).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Add the difference' }));
+
+    // Posts the row's own figure, not one recomputed from fresh data
+    expect(mockedDifference).toHaveBeenCalledWith(12, -23.4);
+    expect(screen.getByRole('button', { name: 'Adding…' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'It’s right' })).toBeDisabled();
+
+    saving.resolve({ transaction: { id: 77 }, account: { id: 3 } });
+
+    expect(await screen.findByText('Difference added')).toBeVisible();
+    expect(onCheckSettled).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('button', { name: 'It’s right' })).not.toBeInTheDocument();
+});
+
+it('marks a check right, and shows what the server says once the page reloads', async () => {
+    const onCheckSettled = jest.fn();
+    mockedActivity.mockResolvedValue({ items: [offCheck({ source: 'typed' })], next: null });
+    mockedAccept.mockResolvedValue({ account: { id: 3 } });
+
+    const { rerender } = render(
+        <Activity accountId={3} version={0} isDebt={false} index={2} onCheckRemoved={jest.fn()} onCheckSettled={onCheckSettled} />,
+    );
+
+    // A typed check that's off can still be removed
+    expect(await screen.findByRole('button', { name: /Remove the balance of 12,410.00/ })).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'It’s right' }));
+
+    await waitFor(() => expect(onCheckSettled).toHaveBeenCalled());
+    expect(mockedAccept).toHaveBeenCalledWith(12);
+    expect(mockedDifference).not.toHaveBeenCalled();
+
+    mockedActivity.mockResolvedValue({ items: [offCheck({ source: 'typed', state: 'accepted' })], next: null });
+    rerender(<Activity accountId={3} version={1} isDebt={false} index={2} onCheckRemoved={jest.fn()} onCheckSettled={onCheckSettled} />);
+
+    // "Marked right" now comes from the server's state, in the row's line, not as a finished action
+    await waitFor(() => expect(screen.getByText('Marked right')).not.toHaveClass('text-success'));
+    expect(screen.queryByRole('button', { name: 'Add the difference' })).not.toBeInTheDocument();
+});
+
+it('says when it couldn’t, with the server’s reason when it gives one, and keeps both actions', async () => {
+    const onCheckSettled = jest.fn();
+    mockedActivity.mockResolvedValue({ items: [offCheck()], next: null });
+    mockedDifference.mockRejectedValue(new AccountRequestError('Invalid', 422, { difference: ['The balances changed since. Look again.'] }));
+    mockedAccept.mockRejectedValue(new AccountRequestError('Server Error', 500));
+
+    render(<Activity accountId={3} version={0} isDebt={false} index={2} onCheckSettled={onCheckSettled} />);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Add the difference' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('The balances changed since. Look again.');
+    expect(mockedDifference).toHaveBeenCalledWith(12, -23.4);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'It’s right' }));
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Couldn’t save that. Try again.'));
+
+    expect(onCheckSettled).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Add the difference' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'It’s right' })).toBeEnabled();
+});
+
+it('brings the check Review points at into view, loading older pages until it’s there', async () => {
+    const scrollIntoView = jest.fn();
+    Element.prototype.scrollIntoView = scrollIntoView as unknown as typeof Element.prototype.scrollIntoView;
+    mockedActivity.mockResolvedValueOnce({ items: [check(14, { at: `${year}-12-20T10:00:00Z` })], next: 'older' });
+    mockedActivity.mockResolvedValueOnce({ items: [offCheck({ id: 40, key: 'c-40' })], next: 'oldest' });
+
+    render(<Activity accountId={3} version={0} isDebt={false} index={2} focus={{ checkId: 40, nonce: 1 }} />);
+
+    await waitFor(() => expect(scrollIntoView).toHaveBeenCalledTimes(1));
+    expect(mockedActivity).toHaveBeenCalledWith(3, 'older');
+    // Found: no page past it
+    expect(mockedActivity).toHaveBeenCalledTimes(2);
+
+    const row = screen.getByText('Off by 23.40').closest('.rounded-xl');
+    expect(row).toHaveClass('bg-secondary');
+    expect(row?.parentElement).toHaveFocus();
+});
+
+it('finds the day’s check that’s off when Review has no id, and stops past its day', async () => {
+    Element.prototype.scrollIntoView = jest.fn() as unknown as typeof Element.prototype.scrollIntoView;
+    mockedActivity.mockResolvedValue({
+        items: [offCheck({ at: `${year}-12-03T18:00:00Z` }), check(11, { at: `${year}-12-03T09:00:00Z`, state: null })],
+        next: 'older',
+    });
+
+    const { rerender } = render(<Activity accountId={3} version={0} isDebt={false} index={2} focus={{ day: `${year}-12-03`, nonce: 1 }} />);
+
+    await waitFor(() => expect(screen.getByText('Off by 23.40').closest('.rounded-xl')).toHaveClass('bg-secondary'));
+    expect(mockedActivity).toHaveBeenCalledTimes(1);
+
+    // A day that isn't loaded and is newer than the last row: nothing older is fetched for it
+    rerender(<Activity accountId={3} version={0} isDebt={false} index={2} focus={{ day: `${year}-12-10`, nonce: 2 }} />);
+    await new Promise((done) => setTimeout(done, 0));
+    expect(mockedActivity).toHaveBeenCalledTimes(1);
 });

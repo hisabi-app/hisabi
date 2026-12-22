@@ -3,6 +3,7 @@
 namespace Tests\Feature\AI\Mcp;
 
 use App\Domains\Account\Models\Account;
+use App\Domains\Account\Models\BalanceCheck;
 use App\Domains\Account\Services\AccountService;
 use App\Domains\AI\Mcp\HisabiServer;
 use App\Domains\AI\Mcp\Tools\ApplyImport;
@@ -136,6 +137,29 @@ class ImportAccountsTest extends TestCase
         $this->assertSame([$this->everyday->id, Transaction::IN], [$credit->fresh()->account_id, $credit->fresh()->direction]);
         $this->assertSame($this->savings->id, $elsewhere->fresh()->account_id);
         $this->assertSame(2, Transaction::query()->where('amount', 80)->count());
+
+        HisabiServer::tool(UndoChange::class, ['group' => $this->value($response, 'change.group')])->assertOk();
+
+        $this->assertEquals($before, $this->snapshot());
+    }
+
+    public function test_a_transaction_put_on_the_account_brings_the_balance_its_sms_carries_and_undo_takes_it_away(): void
+    {
+        $onNone = $this->transaction($this->cornerShop, null, 47.35, '2026-12-03 18:42:05');
+        Sms::factory()->create([
+            'body' => 'Purchase of AED 47.35 with Debit Card ending 7777 at CORNER SHOP, DUBAI. Avl Balance is AED 3,210.40.',
+            'transaction_id' => $onNone->id,
+        ]);
+        $before = $this->snapshot();
+
+        $previewId = $this->value($this->preview('Everyday', [$this->line('2026-12-03', 47.35, 'POS CORNER SHOP DXB')])
+            ->assertOk()
+            ->assertStructuredContentPath('lines.0.puts_on_account', true), 'preview_id');
+
+        $response = HisabiServer::tool(ApplyImport::class, ['preview_id' => $previewId])->assertOk();
+
+        $check = BalanceCheck::sole();
+        $this->assertSame([$this->everyday->id, $onNone->id, 3210.4], [$check->account_id, $check->transaction_id, $check->balance]);
 
         HisabiServer::tool(UndoChange::class, ['group' => $this->value($response, 'change.group')])->assertOk();
 

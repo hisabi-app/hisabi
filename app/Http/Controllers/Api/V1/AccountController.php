@@ -2,10 +2,14 @@
 
 namespace App\Http\Controllers\Api\V1;
 
+use App\Http\Commands\Account\AcceptBalanceCheckCommand\AcceptBalanceCheckCommand;
+use App\Http\Commands\Account\AcceptBalanceCheckCommand\AcceptBalanceCheckCommandHandler;
 use App\Http\Commands\Account\AddAccountNumberCommand\AddAccountNumberCommand;
 use App\Http\Commands\Account\AddAccountNumberCommand\AddAccountNumberCommandHandler;
 use App\Http\Commands\Account\AddBalanceCheckCommand\AddBalanceCheckCommand;
 use App\Http\Commands\Account\AddBalanceCheckCommand\AddBalanceCheckCommandHandler;
+use App\Http\Commands\Account\AddCheckDifferenceCommand\AddCheckDifferenceCommand;
+use App\Http\Commands\Account\AddCheckDifferenceCommand\AddCheckDifferenceCommandHandler;
 use App\Http\Commands\Account\AssignPastTransactionsCommand\AssignPastTransactionsCommand;
 use App\Http\Commands\Account\AssignPastTransactionsCommand\AssignPastTransactionsCommandHandler;
 use App\Http\Commands\Account\CloseAccountCommand\CloseAccountCommand;
@@ -35,6 +39,7 @@ use App\Http\Queries\Account\GetPastTransactionsQuery\GetPastTransactionsQuery;
 use App\Http\Queries\Account\GetPastTransactionsQuery\GetPastTransactionsQueryHandler;
 use App\Http\Requests\Api\V1\AddAccountNumberRequest;
 use App\Http\Requests\Api\V1\AddBalanceCheckRequest;
+use App\Http\Requests\Api\V1\AddCheckDifferenceRequest;
 use App\Http\Requests\Api\V1\CloseAccountRequest;
 use App\Http\Requests\Api\V1\CreateAccountRequest;
 use App\Http\Requests\Api\V1\GetAccountActivityRequest;
@@ -131,5 +136,19 @@ class AccountController extends Controller
     public function destroyCheck(DeleteBalanceCheckCommandHandler $handler, int $id): JsonResponse
     {
         return $handler->handle(new DeleteBalanceCheckCommand(id: $id))->toResponse();
+    }
+
+    // "Add the difference": the gap before a check, as a transaction on that day
+    public function addCheckDifference(AddCheckDifferenceRequest $request, AddCheckDifferenceCommandHandler $handler, int $id): JsonResponse
+    {
+        $command = new AddCheckDifferenceCommand(id: $id, difference: (float) $request->validated('difference'));
+
+        return $handler->handle($command)->toResponse();
+    }
+
+    // "It's right": the gap before a check is let be
+    public function acceptCheck(AcceptBalanceCheckCommandHandler $handler, int $id): JsonResponse
+    {
+        return $handler->handle(new AcceptBalanceCheckCommand(id: $id))->toResponse();
     }
 }

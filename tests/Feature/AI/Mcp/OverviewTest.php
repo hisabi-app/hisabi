@@ -2,6 +2,8 @@
 
 namespace Tests\Feature\AI\Mcp;
 
+use App\Domains\Account\Models\Account;
+use App\Domains\Account\Models\BalanceCheck;
 use App\Domains\AI\Mcp\HisabiServer;
 use App\Domains\AI\Mcp\Tools\Overview;
 use App\Domains\Brand\Models\Brand;
@@ -218,6 +220,24 @@ class OverviewTest extends TestCase
 
         $unread->delete();
         $this->assertSame([], $this->overview()['needs_you']);
+    }
+
+    public function test_needs_you_lists_cards_due_and_accounts_whose_bank_says_otherwise(): void
+    {
+        $everyday = Account::factory()->create(['name' => 'Everyday', 'numbers' => ['4821']]);
+        BalanceCheck::create(['account_id' => $everyday->id, 'at' => '2026-03-01 23:59:59', 'balance' => 1000, 'source' => BalanceCheck::TYPED]);
+        $spent = Transaction::factory()->create(['brand_id' => $this->cornerShop->id, 'amount' => 100, 'account_id' => $everyday->id, 'created_at' => '2026-03-20 10:00:00']);
+        BalanceCheck::create(['account_id' => $everyday->id, 'at' => '2026-03-20 10:00:00', 'transaction_id' => $spent->id, 'balance' => 876.6, 'source' => BalanceCheck::SMS]);
+        $card = Account::factory()->create(['name' => 'Travel card', 'kind' => Account::CREDIT_CARD, 'numbers' => ['9048'], 'statement_day' => 10, 'due_day' => 2]);
+        Transaction::factory()->create(['brand_id' => $this->cornerShop->id, 'amount' => 2960, 'account_id' => $card->id, 'created_at' => '2026-03-05 10:00:00']);
+
+        $needsYou = collect($this->overview()['needs_you'])->keyBy('kind');
+
+        $this->assertSame(['kind' => 'cards_due', 'count' => 1, 'cards' => [['account' => 'Travel card', 'amount' => 2960, 'due_on' => '2026-04-02']]], $needsYou['cards_due']);
+        $this->assertSame(['kind' => 'accounts_off', 'count' => 1, 'accounts' => [['account' => 'Everyday', 'day' => '2026-03-20', 'bank' => 876.6, 'hisabi' => 900, 'difference' => -23.4]]], $needsYou['accounts_off']);
+        // Names and amounts, never a card's or an account's numbers
+        $this->assertStringNotContainsString('9048', json_encode($needsYou->all()));
+        $this->assertStringNotContainsString('4821', json_encode($needsYou->all()));
     }
 
     public function test_it_costs_no_more_than_the_home_and_the_same_however_much_there_is(): void

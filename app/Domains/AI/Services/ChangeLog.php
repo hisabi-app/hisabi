@@ -30,10 +30,13 @@ class ChangeLog
         'categories' => [['brands', 'category_id'], ['budget_category', 'category_id'], ['goal_category', 'category_id']],
         'budgets' => [['budget_category', 'budget_id']],
         'accounts' => [['transactions', 'account_id'], ['balance_checks', 'account_id']],
+        // A balance check read from an SMS since points at it
+        'sms' => [['balance_checks', 'sms_id']],
     ];
 
-    // Rows a change created are removed children first, so their parents are free to go
-    private const REMOVAL_ORDER = ['sms', 'balance_checks', 'transfers', 'transfer_dismissals', 'budget_category', 'goal_category', 'transactions', 'budgets', 'brands', 'categories', 'accounts'];
+    // Rows a change created are removed children first, so their parents are free to go (a check read from an SMS
+    // before the SMS, whose delete would empty its sms_id)
+    private const REMOVAL_ORDER = ['balance_checks', 'sms', 'transfers', 'transfer_dismissals', 'budget_category', 'goal_category', 'transactions', 'budgets', 'brands', 'categories', 'accounts'];
 
     // What each table's rows point at: undo refuses rather than bring a row back, or leave one,
     // pointing at a parent that's gone (no foreign key enforces this at the database level)
@@ -57,10 +60,12 @@ class ChangeLog
         'transfer_dismissals' => ['out_transaction_id', 'in_transaction_id'],
     ];
 
-    // Columns a unique index keeps to one row each: a leg is on one transfer at most. Checked before a row is
-    // written back, so undo says why rather than failing on the index
+    // Columns a unique index keeps to one row each: a leg is on one transfer at most, an SMS gives one balance check
+    // at most (read again onto another account since, say). Checked before a row is written back, so undo says why
+    // rather than failing on the index
     private const UNIQUE = [
         'transfers' => ['out_transaction_id', 'in_transaction_id'],
+        'balance_checks' => ['sms_id'],
     ];
 
     // A table whose rows aren't a model each: two rows with the same values in these columns count the

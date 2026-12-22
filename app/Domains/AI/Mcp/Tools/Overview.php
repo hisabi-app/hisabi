@@ -26,7 +26,10 @@ use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
     . 'last month (with the comparison in words, once there\'s a last month to compare with), and income so far. '
     . 'needs_you: what\'s waiting for the owner, only what\'s there (empty when nothing is): brands without a category, with the '
     . 'latest few names (their transactions count in no total until they have one; list_brands with uncategorized lists them all), '
-    . 'budgets over or ahead of pace, with their status in words, card and account numbers SMS name that no account has (with how many '
+    . 'budgets over or ahead of pace, with their status in words, cards whose payment is due within 5 days (cards_due: what\'s left '
+    . 'of the statement to pay and the day), accounts whose bank said a different balance than Hisabi adds up to in the last 60 days '
+    . '(accounts_off: each account\'s latest, with the day, the bank\'s and Hisabi\'s balance and bank minus Hisabi; a transaction is '
+    . 'likely missing or extra around that day), card and account numbers SMS name that no account has (with how many '
     . 'transactions each, and the latest one\'s brand and day; update_account with add_numbers gives one its account), pairs that look '
     . 'like a transfer between the owner\'s accounts (money out on one and the same money in on another within 4 days, the newest few '
     . 'with their ids: link_transfer links a pair, dismiss_transfer says it isn\'t one), sides of transfers still waiting for their '
@@ -87,8 +90,8 @@ class Overview extends AskTool
     }
 
     /**
-     * Needs you, each only when there's something: brands, budgets, new numbers, transfers that look like one, legs
-     * waiting for their other side, no account, no brand, SMS.
+     * Needs you, each only when there's something: brands, budgets, cards due, accounts off, new numbers, transfers that
+     * look like one, legs waiting for their other side, no account, no brand, SMS.
      *
      * @param  array<string, mixed>  $needsYou  HomeService::getNeedsYou()
      * @param  Collection<int, Budget>  $current  the current budgets, categories loaded
@@ -110,6 +113,28 @@ class Overview extends AskTool
                 'kind' => 'budgets',
                 'count' => $budgets->count(),
                 'budgets' => $budgets->map(fn (Budget $budget) => self::budgetRow($budget))->all(),
+            ] : null,
+            $needsYou['due_soon']['count'] > 0 ? [
+                'kind' => 'cards_due',
+                'count' => $needsYou['due_soon']['count'],
+                // Names and amounts only, never the card's numbers
+                'cards' => array_map(fn (array $due) => [
+                    'account' => $due['account']['name'],
+                    'amount' => $due['amount'],
+                    'due_on' => $due['on'],
+                ], array_slice($needsYou['due_soon']['items'], 0, self::NAMES)),
+            ] : null,
+            $needsYou['off_by']['count'] > 0 ? [
+                'kind' => 'accounts_off',
+                'count' => $needsYou['off_by']['count'],
+                'accounts' => array_map(fn (array $gap) => [
+                    'account' => $gap['account']['name'],
+                    'day' => $gap['day'],
+                    // As the bank shows it: held, or owed for a card
+                    'bank' => $gap['bank'],
+                    'hisabi' => $gap['app'],
+                    'difference' => $gap['difference'],
+                ], array_slice($needsYou['off_by']['items'], 0, self::NAMES)),
             ] : null,
             $needsYou['new_numbers']['count'] > 0 ? [
                 'kind' => 'new_numbers',

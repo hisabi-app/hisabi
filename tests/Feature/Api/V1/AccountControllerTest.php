@@ -74,7 +74,9 @@ class AccountControllerTest extends TestCase
             ->assertJsonPath('closed.0.closed_on', '2026-06-01');
 
         $card = collect($response->json('groups.1.accounts'))->firstWhere('id', $travel->id);
-        $this->assertSame(self::ACCOUNT_KEYS, array_keys($card));
+        // The list's rows also say what each one is off by, and what a card has due soon
+        $this->assertSame([...self::ACCOUNT_KEYS, 'off_by', 'due'], array_keys($card));
+        $this->assertSame([null, null], [$card['off_by'], $card['due']]);
         $this->assertSame(['kind' => 'credit_card', 'group' => 'cards', 'is_debt' => true, 'balance' => -1200, 'shown' => 1200, 'credit_limit' => 20000, 'available' => 18800, 'due_day' => 5, 'has_checks' => true],
             array_intersect_key($card, array_flip(['kind', 'group', 'is_debt', 'balance', 'shown', 'credit_limit', 'available', 'due_day', 'has_checks'])));
         $this->assertSame(['4821', '1290'], collect($response->json('groups.0.accounts'))->firstWhere('id', $everyday->id)['numbers']);
@@ -316,7 +318,8 @@ class AccountControllerTest extends TestCase
             ->assertJsonPath('items.0.at', '2026-12-03T10:00:00+00:00')
             ->assertJsonPath('items.1.transaction.brand', ['id' => null, 'name' => 'No brand', 'category' => null])
             ->assertJsonPath('items.3.transaction.brand.category.type', 'EXPENSES')
-            ->assertJsonPath('items.2', ['type' => 'check', 'key' => 'c-' . $check->id, 'id' => $check->id, 'at' => '2026-12-01T23:59:59+00:00', 'balance' => 150, 'source' => 'typed']);
+            // The card's first check: nothing before it to compare with
+            ->assertJsonPath('items.2', ['type' => 'check', 'key' => 'c-' . $check->id, 'id' => $check->id, 'at' => '2026-12-01T23:59:59+00:00', 'balance' => 150, 'source' => 'typed', 'state' => null, 'difference' => null]);
 
         $this->getJson('/api/v1/accounts/999/activity')->assertNotFound();
         $this->getJson("/api/v1/accounts/{$card->id}/activity?before=nonsense")->assertUnprocessable();

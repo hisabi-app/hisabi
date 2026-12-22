@@ -4,8 +4,10 @@ namespace Database\Seeders;
 
 use App\Domains\Account\Models\Account;
 use App\Domains\Account\Models\BalanceCheck;
+use App\Domains\Account\Services\BalanceReader;
 use App\Domains\Brand\Models\Brand;
 use App\Domains\Category\Models\Category;
+use App\Domains\Sms\Models\Sms;
 use App\Domains\Transaction\Models\Transaction;
 use App\Domains\Transaction\Services\Ledger;
 use App\Domains\Transfer\Services\TransferService;
@@ -29,6 +31,9 @@ class DemoAccountSeeder extends Seeder
 
     // Moved from the current account into savings each month, the day after the salary lands
     private const MONTHLY_SAVING = 1000;
+
+    // What the bank's SMS on one day says the current account holds, against what Hisabi adds up to (invented)
+    private const OFF_BY = -23.40;
 
     // Which account each category's spending is on; income and bills on the current account, most spending on the cards
     private const CATEGORY_ACCOUNTS = [
@@ -113,6 +118,7 @@ class DemoAccountSeeder extends Seeder
         $this->moveToSavings($start);
         $this->valueByHand($start);
         $this->leaveSomethingToCheck();
+        $this->readBalancesFromSms();
     }
 
     private function createAccounts(Carbon $startedOn): void
@@ -120,6 +126,11 @@ class DemoAccountSeeder extends Seeder
         $position = [];
 
         foreach (self::ACCOUNTS as $key => $details) {
+            // The travel card's payment is due in a few days, so Needs you and its page say so
+            if ($key === 'travel') {
+                [$details['statement_day'], $details['due_day']] = self::daysDueSoon();
+            }
+
             $group = Account::groupOf($details['kind']);
             $this->accounts[$key] = Account::create([
                 'name' => $details['name'],
@@ -231,14 +242,14 @@ class DemoAccountSeeder extends Seeder
     }
 
     /**
-     * The savings account grows by what goes to the Savings category each month and what's moved into it; the fund
-     * by what's invested, and a little market movement each quarter; the home and its loan are valued twice a year.
+     * The savings account's statement each month says what's been moved into it, so its checks match (a savings
+     * account's checks are compared with its transactions); the fund grows by what's invested, and a little market
+     * movement each quarter; the home and its loan are valued twice a year.
      */
     private function valueByHand(Carbon $start): void
     {
         $ledger = app(Ledger::class);
-        $saved = fn (Carbon $day) => $ledger->sum($ledger->ofType(Category::SAVINGS)->where('created_at', '<=', $day))
-            + $ledger->sum($ledger->ofAccount($this->accounts['rainy']->id)->where('kind', Transaction::TRANSFER)->where('created_at', '<=', $day));
+        $saved = fn (Carbon $day) => $ledger->sum($ledger->ofAccount($this->accounts['rainy']->id)->where('kind', Transaction::TRANSFER)->where('created_at', '<=', $day));
         $invested = fn (Carbon $day) => $ledger->sum($ledger->ofType(Category::INVESTMENT)->where('created_at', '<=', $day));
 
         for ($day = $start->copy()->day(8)->endOfDay(), $month = 0; $day->lte(now()); $day->addMonthNoOverflow(), $month++) {
@@ -254,6 +265,72 @@ class DemoAccountSeeder extends Seeder
                 $this->check('home', self::ACCOUNTS['home']['start'] + 25000 * $half, $day);
                 $this->check('loan', self::ACCOUNTS['loan']['start'] - 30000 * $half, $day);
             }
+        }
+    }
+
+    /**
+     * A statement day about three weeks back and a due day a few days ahead (each from 1 to 28, so every month has it).
+     *
+     * @return array{0: int, 1: int}
+     */
+    private static function daysDueSoon(): array
+    {
+        $due = collect([3, 2, 4, 1, 5])->map(fn (int $days) => now()->addDays($days))->first(fn (Carbon $day) => $day->day <= 28);
+
+        return [min(now()->subDays(20)->day, 28), $due->day];
+    }
+
+    /**
+     * Bank SMS for the latest purchases on the current account and the travel card, each with the balance the bank
+     * would write after it, read into balance checks the way a synced SMS is: they match, except the current
+     * account's on one day a few days back, which says 23.40 less than Hisabi adds up to (Needs you: "off by").
+     * Oldest first, so each balance is worked out with the checks before it.
+     */
+    private function readBalancesFromSms(): void
+    {
+        $ledger = app(Ledger::class);
+        $reader = app(BalanceReader::class);
+        $everyday = $this->accounts['everyday'];
+        $travel = $this->accounts['travel'];
+
+        $purchases = Transaction::query()
+            ->with('brand')
+            ->whereIn('account_id', [$everyday->id, $travel->id])
+            ->where('kind', Transaction::STANDARD)
+            ->where('direction', Transaction::OUT)
+            ->where('created_at', '>=', now()->subDays(21)->startOfDay())
+            ->where('created_at', '<', today())
+            ->get();
+
+        // A synced SMS is dated when it arrived; the demo's purchases all sit at midnight, where a check can't tell them apart
+        foreach ($purchases as $transaction) {
+            $transaction->update(['created_at' => $transaction->created_at->copy()->setTime(rand(8, 21), rand(0, 59), rand(0, 59))]);
+        }
+
+        $purchases = $purchases->sortBy(fn (Transaction $transaction) => [$transaction->created_at->format('Y-m-d H:i:s'), $transaction->id])->values();
+
+        // The current account's last purchase at least four days ago is where the bank says otherwise
+        $off = $purchases->where('account_id', $everyday->id)->filter(fn (Transaction $transaction) => $transaction->created_at->lte(now()->subDays(4)))->last();
+
+        foreach ($purchases as $transaction) {
+            $card = $transaction->account_id === $travel->id;
+            $account = $card ? $travel : $everyday;
+            $shown = $account->toShown($ledger->balanceAt($account, $transaction->created_at, $transaction->id)) + ($transaction->is($off) ? self::OFF_BY : 0);
+            $amount = number_format($transaction->amount, 2, '.', '');
+            $merchant = strtoupper($transaction->brand?->name ?? 'SHOP');
+
+            Sms::create([
+                'body' => $card
+                    ? "Payment of AED {$amount} to {$merchant} with Credit Card ending 9048. Avl Cr. Limit is AED " . number_format($account->credit_limit - $shown, 2) . '.'
+                    : "Purchase of AED {$amount} with Debit Card ending 4821 at {$merchant}, DUBAI. Avl Balance is AED " . number_format($shown, 2) . '.',
+                'meta' => [
+                    'body' => $card ? 'Payment of AED {amount} to {brand} with {card}.' : 'Purchase of AED {amount} with {card} at {brand},',
+                    'data' => ['amount' => $amount, 'brand' => $merchant, 'card' => $card ? 'Credit Card ending 9048' : 'Debit Card ending 4821'],
+                ],
+                'transaction_id' => $transaction->id,
+            ]);
+
+            $reader->follow([$transaction->id]);
         }
     }
 

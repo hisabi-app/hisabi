@@ -1,8 +1,8 @@
 import { expect, it, jest } from '@jest/globals';
 import * as React from 'react';
 
-import { newNumberDetail, newNumberItems, noAccountItem, withoutAccountTitle } from '../accountItems';
-import type { NewNumber } from '../types';
+import { dueSoonItems, newNumberDetail, newNumberItems, noAccountItem, offByItems, withoutAccountTitle } from '../accountItems';
+import type { DueSoon, NewNumber, OffBy } from '../types';
 
 // The tiles are JSX built for Vite's automatic runtime; Jest's babel preset here uses the classic one
 (globalThis as unknown as { React: typeof React }).React = React;
@@ -72,4 +72,70 @@ it('says how many transactions have no account, and where to choose', () => {
     expect(withoutAccountTitle(1)).toBe('1 transaction without an account');
     expect(noAccountItem(0, onChoose)).toEqual([]);
     expect(noAccountItem(undefined, onChoose)).toEqual([]);
+});
+
+const travelCard = { id: 5, name: 'Travel card', kind: 'credit_card' as const };
+const everyday = { id: 3, name: 'Everyday', kind: 'current' as const };
+
+const dueSoon = (overrides: Partial<DueSoon> = {}): DueSoon => ({ account: travelCard, amount: 2960, on: '2026-12-26', ...overrides });
+
+const offBy = (overrides: Partial<OffBy> = {}): OffBy => ({
+    account: everyday,
+    check_id: 12,
+    day: '2026-12-03',
+    bank: 12410,
+    app: 12433.4,
+    difference: -23.4,
+    ...overrides,
+});
+
+it('says when a card is due and what’s left to pay, and sees the card', () => {
+    const onSee = jest.fn();
+    const [item] = dueSoonItems({ count: 1, items: [dueSoon()] }, onSee, today);
+
+    expect(item.title).toBe('Travel card due in 4 days');
+    expect(item.detail).toBe('2,960.00 by 26 Dec');
+    expect(item.action).toBe('See');
+
+    item.onAction();
+    expect(onSee).toHaveBeenCalledWith(dueSoon());
+});
+
+it('says a card due today or tomorrow in those words, past the year’s end without the year', () => {
+    const items = dueSoonItems(
+        { count: 2, items: [dueSoon({ on: '2026-12-22' }), dueSoon({ account: { ...travelCard, id: 6, name: 'Gold card' }, on: '2026-12-23' })] },
+        jest.fn(),
+        today,
+    );
+
+    expect(items.map((item) => item.title)).toEqual(['Travel card due today', 'Gold card due tomorrow']);
+    expect(dueSoonItems({ count: 1, items: [dueSoon({ on: '2027-01-05' })] }, jest.fn(), new Date(2027, 0, 1))[0].detail).toBe('2,960.00 by 5 Jan');
+});
+
+it('says how far off an account is and what the bank said, and reviews that check', () => {
+    const onReview = jest.fn();
+    const [item] = offByItems({ count: 1, items: [offBy()] }, onReview, today);
+
+    expect(item.title).toBe('Everyday is off by 23.40');
+    expect(item.detail).toBe('The bank said 12,410.00 on 3 Dec');
+    expect(item.action).toBe('Review');
+    // Off the other way reads the same
+    expect(offByItems({ count: 1, items: [offBy({ difference: 1250 })] }, jest.fn(), today)[0].title).toBe('Everyday is off by 1,250.00');
+
+    item.onAction();
+    expect(onReview).toHaveBeenCalledWith(offBy());
+});
+
+it('gives each account its own item, keyed by its check so a new gap is a new item', () => {
+    const items = offByItems({ count: 2, items: [offBy(), offBy({ account: travelCard, check_id: 40, bank: 3240 })] }, jest.fn(), today);
+
+    expect(items.map((item) => item.key)).toEqual(['off-by-3-12', 'off-by-5-40']);
+    expect(items[1].detail).toBe('The bank said 3,240.00 on 3 Dec');
+});
+
+it('shows no due or off items without any, or from an older server', () => {
+    expect(dueSoonItems({ count: 0, items: [] }, jest.fn())).toEqual([]);
+    expect(dueSoonItems(undefined, jest.fn())).toEqual([]);
+    expect(offByItems({ count: 0, items: [] }, jest.fn())).toEqual([]);
+    expect(offByItems(undefined, jest.fn())).toEqual([]);
 });

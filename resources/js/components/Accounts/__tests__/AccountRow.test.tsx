@@ -67,6 +67,37 @@ it('says when an account is left out of net worth', () => {
     expect(screen.getByText('Not in net worth')).toBeVisible();
 });
 
+it('says how far off the bank is in warning text, and opens the account at that check', () => {
+    render(<AccountRow account={account({ off_by: { difference: -23.4, day: '2026-12-03', check_id: 12 }, exclude_from_totals: true })} />);
+
+    expect(screen.getByText('Off by 23.40')).toHaveClass('text-warning');
+    expect(screen.getByText('Not in net worth')).toBeVisible();
+    expect(screen.queryByText('••5678')).not.toBeInTheDocument();
+    expect(screen.getByRole('link')).toHaveAttribute('href', '/accounts/3?check=12');
+});
+
+it('shows a card’s payment due soon in place of its due day', () => {
+    render(
+        <AccountRow
+            account={account({
+                kind: 'credit_card',
+                group: 'cards',
+                is_debt: true,
+                balance: -3240,
+                shown: 3240,
+                numbers: ['9081'],
+                due_day: 5,
+                due: { amount: 2960, on: '2027-01-05' },
+            })}
+            today={new Date(2026, 11, 22)}
+        />,
+    );
+
+    expect(screen.getByText('2,960.00 due 5 Jan')).not.toHaveClass('text-warning');
+    expect(screen.queryByText('Due 5 Jan')).not.toBeInTheDocument();
+    expect(screen.getByRole('link')).toHaveAttribute('href', '/accounts/3');
+});
+
 it('draws the kind on ink, never a category color', () => {
     render(<KindTile kind="loan" />);
 

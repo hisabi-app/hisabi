@@ -1,20 +1,30 @@
 import { describe, expect, it } from '@jest/globals';
 
 import {
+    accountHref,
+    accountLead,
     accountLine,
+    checkFromSearch,
+    checkHref,
+    checkStateText,
     countOf,
     cycleLine,
     dayLabel,
     dayOf,
     deleteSummary,
+    dueBy,
+    dueIn,
     dueLabel,
+    dueLine,
     lastDigits,
     limitLine,
     limitPercentage,
     nextDue,
+    offBy,
     ordinal,
     sidebarAmount,
     signedAmount,
+    statusText,
 } from '../format';
 import { balanceWord, hasNumbers, kindLook } from '../kinds';
 
@@ -124,5 +134,66 @@ describe('account words and figures', () => {
         expect(balanceWord('savings')).toBe('Balance');
         expect(hasNumbers('cash')).toBe(true);
         expect(hasNumbers('investment')).toBe(false);
+    });
+
+    it('says whether the account matches the bank, in words', () => {
+        const today = new Date(2026, 11, 22);
+
+        expect(offBy(-23.4)).toBe('Off by 23.40');
+        expect(offBy(1250)).toBe('Off by 1,250.00');
+        expect(statusText({ state: 'matches', day: '2026-12-03', difference: null }, today)).toBe('Matches the bank on 3 Dec');
+        expect(statusText({ state: 'off', day: '2026-12-03', difference: -23.4 }, today)).toBe('Off by 23.40 since 3 Dec');
+        expect(statusText({ state: 'off', day: '2025-11-30', difference: 5 }, today)).toBe('Off by 5.00 since 30 Nov 2025');
+        expect(statusText({ state: 'none', day: null, difference: null }, today)).toBeNull();
+        // From an older server
+        expect(statusText(undefined, today)).toBeNull();
+    });
+
+    it('says what a check found', () => {
+        expect(checkStateText('matches', 0)).toBe('Matches');
+        expect(checkStateText('off', 23.4)).toBe('Off by 23.40');
+        expect(checkStateText('accepted', -23.4)).toBe('Marked right');
+        // Nothing before it to compare, or an older server
+        expect(checkStateText(null, null)).toBeNull();
+        expect(checkStateText(undefined, undefined)).toBeNull();
+    });
+
+    it('says what a card owes and when, without the year it never needs', () => {
+        const due = { amount: 2960, on: '2027-01-05' };
+
+        expect(dueLine(due)).toBe('2,960.00 due 5 Jan');
+        expect(dueBy(due)).toBe('2,960.00 by 5 Jan');
+        expect(dueIn('2027-01-05', new Date(2027, 0, 1, 21, 15))).toBe('due in 4 days');
+        expect(dueIn('2027-01-05', new Date(2027, 0, 4))).toBe('due tomorrow');
+        expect(dueIn('2027-01-05', new Date(2027, 0, 5, 23, 0))).toBe('due today');
+    });
+
+    it('opens an account at a check, and reads it back', () => {
+        expect(checkHref(3, 12)).toBe('/accounts/3?check=12');
+        expect(checkFromSearch('?check=12')).toBe(12);
+        expect(checkFromSearch('?check=abc')).toBeNull();
+        expect(checkFromSearch('')).toBeNull();
+    });
+
+    it('leads an account’s line with a gap, then a payment due soon, before its due day or number', () => {
+        const today = new Date(2026, 11, 22);
+        const off = { difference: -23.4, day: '2026-12-03', check_id: 12 };
+        const due = { amount: 2960, on: '2027-01-05' };
+        const card = account({ kind: 'credit_card', numbers: ['9081'], due_day: 5 });
+
+        expect(accountLine(account({ off_by: off }), today)).toBe('Off by 23.40');
+        expect(accountLead(account({ off_by: off }), today)).toEqual({ text: 'Off by 23.40', warning: true });
+        expect(accountLine({ ...card, off_by: off, due }, today)).toBe('Off by 23.40');
+        expect(accountLead({ ...card, due }, today)).toEqual({ text: '2,960.00 due 5 Jan', warning: false });
+        expect(accountLine({ ...card, off_by: null, due: null }, today)).toBe('Due 5 Jan');
+        expect(accountLine(account({ off_by: off, exclude_from_totals: true }), today)).toBe('Off by 23.40 · Not in net worth');
+        expect(accountLine(account({ closed_on: '2026-12-01', off_by: off }), today)).toBe('Closed 1 Dec');
+        expect(accountLead(account({ kind: 'property', numbers: [] }), today)).toBeNull();
+    });
+
+    it('opens an account that’s off at its check', () => {
+        expect(accountHref({ id: 3, off_by: { difference: -23.4, day: '2026-12-03', check_id: 12 } })).toBe('/accounts/3?check=12');
+        expect(accountHref({ id: 3, off_by: null })).toBe('/accounts/3');
+        expect(accountHref({ id: 3 })).toBe('/accounts/3');
     });
 });

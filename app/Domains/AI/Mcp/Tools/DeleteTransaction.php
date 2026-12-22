@@ -2,6 +2,7 @@
 
 namespace App\Domains\AI\Mcp\Tools;
 
+use App\Domains\Account\Models\BalanceCheck;
 use App\Domains\AI\Mcp\Tools\Contracts\ConfirmsDelete;
 use App\Domains\AI\Services\ChangeLog;
 use App\Domains\AI\Services\ChangeRecorder;
@@ -93,6 +94,9 @@ class DeleteTransaction extends WriteTool implements ConfirmsDelete
                 . 'Nothing was deleted; call delete_transaction again, so the person agrees to what would go now.']);
         }
 
+        // A balance check read from its SMS points at it, and loses it with the delete: undo ties it back
+        $checks = BalanceCheck::query()->where('transaction_id', $id)->pluck('transaction_id', 'id')->map(fn ($id) => (int) $id)->all();
+        $change->columnChanged(BalanceCheck::class, 'transaction_id', $checks, null);
         $change->deleted($this->transactions->delete($id));
 
         return [

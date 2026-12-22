@@ -19,7 +19,10 @@ use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
     'Every account the owner keeps in Hisabi (current, savings, cash, credit card, investment, property or loan), open ones first: '
     . 'its id (for the account tools, and the account of a transaction), name, kind, group, currency, balance now as its bank shows it '
     . '(what it holds, or for a card or a loan what\'s owed: is_debt says which), the card and account numbers its SMS carry, the card\'s '
-    . 'limit, statement and due days, whether it\'s left out of net worth, and the day it closed (null while open).'
+    . 'limit, statement and due days, whether it\'s left out of net worth, and the day it closed (null while open). An open account '
+    . 'also says off_by when its bank said a different balance than Hisabi adds up to in the last 60 days (the latest: day, the '
+    . 'bank\'s and Hisabi\'s balance, bank minus Hisabi) and due when a card\'s payment is due within 5 days (amount and day), '
+    . 'each null otherwise.'
 )]
 #[IsReadOnly]
 class ListAccounts extends AskTool
@@ -33,9 +36,20 @@ class ListAccounts extends AskTool
 
     public function handle(Request $request): ResponseFactory
     {
-        // Every balance in one go: three queries however many accounts
+        // Every balance in one go, and what needs a look: a fixed number of queries however many accounts
+        $accounts = $this->accounts->all();
+        $attention = $this->accounts->attention($accounts->reject(fn (Account $account) => $account->isClosed()));
+
         return $this->answer([
-            'accounts' => $this->accounts->all()->map(fn (Account $account) => $this->accountRow($account))->all(),
+            'accounts' => $accounts->map(function (Account $account) use ($attention) {
+                $gap = $attention['off_by'][$account->id] ?? null;
+
+                return [
+                    ...$this->accountRow($account),
+                    'off_by' => $gap ? ['day' => $gap['day'], 'bank' => $gap['bank'], 'hisabi' => $gap['app'], 'difference' => $gap['difference']] : null,
+                    'due' => isset($attention['due'][$account->id]) ? ['amount' => $attention['due'][$account->id]['amount'], 'on' => $attention['due'][$account->id]['on']] : null,
+                ];
+            })->all(),
         ]);
     }
 }

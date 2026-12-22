@@ -28,14 +28,22 @@ use Illuminate\Support\Facades\DB;
  *
  * Balances: an account's balance at a moment is the latest balance check at or before it plus the money in and
  * less the money out since; with no check before it, the earliest check after it less what came in between; with
- * no check at all, everything from 0. A transaction sits at (created_at, id); a check tied to a transaction right
- * after it; a typed check at its moment, after every transaction at or before it. Balances are asset-style:
- * a debt (card, loan) is negative here, and Account::shown() flips it to what's owed.
+ * no check at all, everything from 0. A transaction sits at (created_at, id). A check's place is `balance_checks.at`
+ * (THE PLACEMENT RULE, kept by BalanceReader/TransactionService/TransferService): a typed, statement or AI check,
+ * its own moment; an SMS check whose transaction has a time, that transaction's created_at; one whose transaction
+ * is at 00:00:00, its SMS's own time that date, else that date's end. Checks tied at the same place sort SMS first,
+ * then by sms_id, then by id — the order they came, not necessarily the bank's. Balances are asset-style: a debt
+ * (card, loan) is negative here, and Account::shown() flips it to what's owed.
  */
 class Ledger
 {
     public const DAY = 'day';
     public const MONTH = 'month';
+
+    // How a day's checks compare with the transactions (gaps())
+    public const MATCHES = 'matches';
+    public const OFF = 'off';
+    public const ACCEPTED = 'accepted';
 
     /**
      * What each balance adds and takes away, by category type: net worth is income less spending (money saved or
@@ -62,9 +70,12 @@ class Ledger
     // What a transaction adds to its account's balance: the amount in, or less the amount out
     public const FLOW = "CASE WHEN transactions.direction = 'in' THEN transactions.amount ELSE -transactions.amount END";
 
-    // A check's place: a tied check right after its transaction, a typed one after everything at its moment
-    private const CHECK_TIME = 'COALESCE(ct.created_at, c.at)';
-    private const CHECK_ID = 'COALESCE(ct.id, 9223372036854775807)';
+    // THE PLACEMENT RULE: `balance_checks.at` always holds the check's place already (BalanceReader writes it, and
+    // keeps it in step with TransactionService/TransferService). The id it sits after: a timed tied check sits
+    // right after its own transaction; every other check (untied, or a midnight one moved off its transaction's
+    // moment) sits after everything at its moment.
+    private const CHECK_TIME = 'c.at';
+    private const PLACE_ID = 'CASE WHEN c.transaction_id IS NOT NULL AND ct.created_at = c.at THEN ct.id ELSE 9223372036854775807 END';
 
     // The id of a place after every transaction at its moment
     private const LAST = PHP_INT_MAX;
@@ -355,7 +366,7 @@ class Ledger
         $ids = $accounts->keys()->all();
         $checks = $this->checkPlaces()->whereIn('c.account_id', $ids)->get()
             ->map(fn ($row) => self::place($row))
-            ->sort(fn ($a, $b) => [$a->time, $a->id, $a->check] <=> [$b->time, $b->id, $b->check])
+            ->sort(fn ($a, $b) => [$a->time, $a->id, $a->smsRank, $a->smsId, $a->check] <=> [$b->time, $b->id, $b->smsRank, $b->smsId, $b->check])
             ->groupBy('account');
 
         $daily = DB::table('transactions')
@@ -410,24 +421,32 @@ class Ledger
     {
         return $this->checksOf($accountId)
             ->when($after !== null, fn (Builder $query) => $query->whereRaw(
-                '(' . self::CHECK_TIME . ' > ? or (' . self::CHECK_TIME . ' = ? and ' . self::CHECK_ID . ' >= ?))',
+                '(' . self::CHECK_TIME . ' > ? or (' . self::CHECK_TIME . ' = ? and ' . self::PLACE_ID . ' >= ?))',
                 [$after[0], $after[0], $after[1]]
             ))
             ->when($before !== null, fn (Builder $query) => $query->whereRaw(
-                '(' . self::CHECK_TIME . ' < ? or (' . self::CHECK_TIME . ' = ? and ' . self::CHECK_ID . ' < ?))',
+                '(' . self::CHECK_TIME . ' < ? or (' . self::CHECK_TIME . ' = ? and ' . self::PLACE_ID . ' < ?))',
                 [$before[0], $before[0], $before[1]]
             ))
-            ->orderByRaw(self::CHECK_TIME . ', ' . self::CHECK_ID . ', c.id')
+            ->orderByRaw(self::placeOrder('asc'))
             ->get();
     }
 
     /**
-     * The check an account's balance now starts from: the one that sits last.
+     * The check an account's balance now starts from: the one that sits last. Bound to the account's latest moment
+     * first (an index-only MAX(at) lookup), so the full tie-break only ever runs over the handful of checks there.
      */
     public function latestCheck(int $accountId): ?BalanceCheck
     {
+        $maxAt = DB::table('balance_checks')->where('account_id', $accountId)->max('at');
+
+        if ($maxAt === null) {
+            return null;
+        }
+
         return $this->checksOf($accountId)
-            ->orderByRaw(self::CHECK_TIME . ' desc, ' . self::CHECK_ID . ' desc, c.id desc')
+            ->where('c.at', $maxAt)
+            ->orderByRaw(self::placeOrder('desc'))
             ->first();
     }
 
@@ -437,6 +456,115 @@ class Ledger
     public static function flowOf(Transaction $transaction): float
     {
         return $transaction->direction === Transaction::IN ? $transaction->amount : -$transaction->amount;
+    }
+
+    /**
+     * How each account's checks compare with its transactions, for every day since $from (to the end of $to's day,
+     * or now) with a check, oldest first. Current, savings, cash and card accounts only: the others' checks are
+     * valuations. A day's bank figure is its last check by THE PLACEMENT RULE's order (checks tied at the same
+     * place sort SMS first, then by sms_id, then by id — the order they came, not necessarily the bank's); the
+     * app's is the previous check day's last (or the window's base) plus the money in and out since, up to that
+     * last check.
+     *
+     * - matches: the day's last check agrees with the app to the cent;
+     * - off: it doesn't, a gap of 0.01 or more; bank is still the last check (never an earlier one that happens
+     *   to agree: there's no "a day matches when any of its checks agrees" any more);
+     * - accepted: any of the day's checks was marked right ("It's right"), the day accepted as a whole;
+     * - null: the account's first check, with nothing before it to compare (app and difference null too).
+     *
+     * The next day always starts from this day's last check, whatever its state — the bank's own word, trusted over
+     * the app's running math. Amounts are as the screen shows them (owed for a debt); difference is bank − app.
+     * checks are the ids of the day's checks in the order they sit, the last one (check_id) last; since is the
+     * moment the app's side counts from (the end of the check before). Three queries however many accounts (none
+     * without a compared one).
+     *
+     * @param  iterable<int, Account>  $accounts
+     * @return array<int, array<int, array{day: string, check_id: int, checks: array<int, int>, bank: float, app: ?float, difference: ?float, state: ?string, since: ?string}>>
+     */
+    public function gaps(iterable $accounts, Carbon $from, ?Carbon $to = null): array
+    {
+        $accounts = collect($accounts)->filter(fn (Account $account) => $account->isCompared())->keyBy('id');
+        $start = $from->copy()->startOfDay();
+        $windows = $this->checkWindows($accounts, self::stamp($start), $to?->copy()->endOfDay()->format('Y-m-d H:i:s'));
+
+        return $accounts->map(fn (Account $account) => $this->checkDays($account, $windows[$account->id]))->all();
+    }
+
+    /**
+     * The cards whose payment is due soon on $today: a card with a statement day and a due day, what it owed at the end
+     * of its latest statement date on or before $today, less the money in on it since (payments, transfer legs and
+     * refunds), when that's above zero and the first due day after the statement is within the next 5 days, $today
+     * included. Read like gaps() (a check stands after everything at its moment), in three queries however many cards
+     * (none when no card is close to its due date).
+     *
+     * @param  iterable<int, Account>  $accounts
+     * @return array<int, array{amount: float, on: string, statement: string}> account id => what's left to pay and by when
+     */
+    public function dueSoon(iterable $accounts, Carbon $today): array
+    {
+        return $this->attention($accounts, null, $today)['due'];
+    }
+
+    /**
+     * gaps() since $from (none without it) and dueSoon() on $today from one read: what Needs you, the sidebar and an
+     * account's page ask about. Three queries however many accounts, none when no account is compared.
+     *
+     * @param  iterable<int, Account>  $accounts
+     * @return array{gaps: array<int, array<int, array<string, mixed>>>, due: array<int, array{amount: float, on: string, statement: string}>}
+     */
+    public function attention(iterable $accounts, ?Carbon $from, Carbon $today): array
+    {
+        $today = $today->copy()->startOfDay();
+        $accounts = collect($accounts)->filter(fn (Account $account) => $account->isCompared())->keyBy('id');
+
+        // The cards close to their due date, by their statement and due days alone
+        $statements = [];
+        foreach ($accounts as $account) {
+            $statement = $account->statementDate($today);
+            $due = $statement ? $account->dueDateAfter($statement) : null;
+
+            if ($due !== null && $due->gte($today) && $due->lte($today->copy()->addDays(Account::DUE_SOON_DAYS))) {
+                $statements[$account->id] = [$statement, $due];
+            }
+        }
+
+        $read = $from === null ? $accounts->only(array_keys($statements)) : $accounts;
+        $starts = array_map(fn (array $dates) => $dates[0], $statements);
+        $start = collect([$from?->copy()->startOfDay(), ...array_values($starts)])->filter()->min();
+
+        if ($read->isEmpty() || $start === null) {
+            return ['gaps' => [], 'due' => []];
+        }
+
+        $windows = $this->checkWindows($read, self::stamp($start), null);
+        $gaps = [];
+
+        if ($from !== null) {
+            $since = self::stamp($from->copy()->startOfDay());
+
+            foreach ($read as $account) {
+                // The days before $from only lead up to it
+                $gaps[$account->id] = array_values(array_filter(
+                    $this->checkDays($account, $windows[$account->id]),
+                    fn (array $day) => $day['day'] . ' 00:00:00' >= $since,
+                ));
+            }
+        }
+
+        $due = [];
+        foreach ($statements as $id => [$statement, $dueOn]) {
+            $account = $accounts[$id];
+            $window = $windows[$id];
+            $end = $statement->format('Y-m-d') . ' 23:59:59';
+            $owed = $account->toShown($this->balanceInWindow($account, $window, $end));
+            $left = round($owed - $window->moneyInAfter($end), 3);
+
+            if (round($left, 2) > 0) {
+                $due[$id] = ['amount' => self::money($left), 'on' => $dueOn->toDateString(), 'statement' => $statement->toDateString()];
+            }
+        }
+
+        return ['gaps' => $gaps, 'due' => $due];
     }
 
     /**
@@ -451,10 +579,8 @@ class Ledger
         }
 
         $transaction = DB::table('transactions')->whereIn('account_id', $accountIds)->min('created_at');
-        $check = DB::table('balance_checks as c')
-            ->leftJoin('transactions as ct', 'ct.id', '=', 'c.transaction_id')
-            ->whereIn('c.account_id', $accountIds)
-            ->min(DB::raw(self::CHECK_TIME));
+        // `at` already holds the check's place (THE PLACEMENT RULE): no join needed
+        $check = DB::table('balance_checks')->whereIn('account_id', $accountIds)->min('at');
 
         $first = collect([$transaction, $check])->filter()->map(fn ($time) => substr((string) $time, 0, 10))->min();
 
@@ -586,6 +712,10 @@ class Ledger
 
     /**
      * The check an account's balance at $place starts from: the latest at or before it, or the earliest after it.
+     * B7: bound first to the one tier of checks that could possibly win — the floor (or ceiling) right around
+     * $place, found by an index-only MAX(at)/MIN(at) lookup — so the full tie-break (which needs the join to
+     * transactions) only ever runs over a handful of rows: an index range scan on (account_id, at), not a scan of
+     * the account's whole history however long.
      */
     private function anchor(?array $place, bool $before): QueryBuilder
     {
@@ -597,14 +727,22 @@ class Ledger
 
         if ($place !== null) {
             [$time, $id] = $place;
+
+            $bound = $before
+                ? 'c.at >= coalesce((select max(c2.at) from balance_checks c2 where c2.account_id = accounts.id and c2.at < ?), ?) and c.at <= ?'
+                : 'c.at <= coalesce((select min(c2.at) from balance_checks c2 where c2.account_id = accounts.id and c2.at > ?), ?) and c.at >= ?';
+            $query->whereRaw($bound, [$time, $time, $time]);
+
             $before
-                ? $query->whereRaw('(' . self::CHECK_TIME . ' < ? or (' . self::CHECK_TIME . ' = ? and ' . self::CHECK_ID . ' <= ?))', [$time, $time, $id])
-                : $query->whereRaw('(' . self::CHECK_TIME . ' > ? or (' . self::CHECK_TIME . ' = ? and ' . self::CHECK_ID . ' > ?))', [$time, $time, $id]);
+                ? $query->whereRaw('(c.at < ? or (c.at = ? and ' . self::PLACE_ID . ' <= ?))', [$time, $time, $id])
+                : $query->whereRaw('(c.at > ? or (c.at = ? and ' . self::PLACE_ID . ' > ?))', [$time, $time, $id]);
+        } else {
+            // B7: with no place (balance now), bind to the account's latest moment first (an index-only MAX(at)
+            // lookup, as latestCheck() does), so the tie-break only sorts the checks sitting at that one moment
+            $query->whereRaw('c.at = (select max(c2.at) from balance_checks c2 where c2.account_id = accounts.id)');
         }
 
-        $direction = $before ? 'desc' : 'asc';
-
-        return $query->orderByRaw(self::CHECK_TIME . " {$direction}, " . self::CHECK_ID . " {$direction}, c.id {$direction}");
+        return $query->orderByRaw(self::placeOrder($before ? 'desc' : 'asc'));
     }
 
     // One account's checks as models, with their place
@@ -615,17 +753,208 @@ class Ledger
             ->leftJoin('transactions as ct', 'ct.id', '=', 'c.transaction_id')
             ->where('c.account_id', $accountId)
             ->select('c.*')
-            ->selectRaw(self::CHECK_TIME . ' as place_time, ' . self::CHECK_ID . ' as place_id');
+            ->selectRaw(self::CHECK_TIME . ' as place_time, ' . self::PLACE_ID . ' as place_id');
     }
 
     /**
-     * Checks with their place: the tied transaction's moment and id, or their own moment after everything at it.
+     * The full order checks sit in (THE PLACEMENT RULE's tie-break): by their place (at, then the id it sits
+     * after), then, tied, SMS checks before the rest, by sms_id, then by id — the order they came, not necessarily
+     * the bank's. $direction is 'asc' for the order they sit in, 'desc' to find the one that sits last.
+     */
+    private static function placeOrder(string $direction): string
+    {
+        return self::CHECK_TIME . " {$direction}, " . self::PLACE_ID . " {$direction}, (c.sms_id is null) {$direction}, c.sms_id {$direction}, c.id {$direction}";
+    }
+
+    /**
+     * What gaps() and dueSoon() read, for each account from $start (Y-m-d 00:00:00) to $end (null for now), in three
+     * queries however many accounts: the last check before $start (each account's, by a subquery), the checks since
+     * and those, and the flows (one sum per account from its last check up to $start, and each transaction since).
+     *
+     * @param  Collection<int, Account>  $accounts  keyed by id
+     * @return array<int, CheckWindow>
+     */
+    private function checkWindows(Collection $accounts, string $start, ?string $end): array
+    {
+        if ($accounts->isEmpty()) {
+            return [];
+        }
+
+        $ids = $accounts->keys()->all();
+
+        $baseIds = DB::table('accounts')
+            ->whereIn('accounts.id', $ids)
+            ->select('accounts.id')
+            ->selectSub($this->anchor([$start, 0], true), 'base_check_id')
+            ->pluck('base_check_id', 'id')
+            ->filter()
+            ->map(fn ($id) => (int) $id);
+
+        $checks = $this->checkPlaces()
+            ->addSelect('c.accepted_at')
+            ->where(function (QueryBuilder $query) use ($ids, $start, $end, $baseIds) {
+                $query->where(function (QueryBuilder $query) use ($ids, $start, $end) {
+                    $query->whereIn('c.account_id', $ids)->whereRaw(self::CHECK_TIME . ' >= ?', [$start]);
+
+                    if ($end !== null) {
+                        $query->whereRaw(self::CHECK_TIME . ' <= ?', [$end]);
+                    }
+                });
+
+                if ($baseIds->isNotEmpty()) {
+                    $query->orWhereIn('c.id', $baseIds->values()->all());
+                }
+            })
+            ->get()
+            ->map(fn ($row) => (object) [...(array) self::place($row), 'accepted' => $row->accepted_at !== null])
+            ->sort(fn ($a, $b) => [$a->time, $a->id, $a->smsRank, $a->smsId, $a->check] <=> [$b->time, $b->id, $b->smsRank, $b->smsId, $b->check])
+            ->groupBy('account');
+
+        $bases = $baseIds->map(fn (int $checkId, int $accountId) => ($checks[$accountId] ?? collect())->firstWhere('checkId', $checkId));
+
+        // Before $start, a sum per account from the end of its base's moment (from the start without one); then each
+        // transaction since, one UNION ALL
+        $before = DB::table('transactions')
+            ->selectRaw('transactions.account_id, NULL as created_at, SUM(' . self::FLOW . ') as flow')
+            ->where('transactions.created_at', '<', $start)
+            ->where(function (QueryBuilder $query) use ($ids, $bases) {
+                foreach ($ids as $accountId) {
+                    $query->orWhere(function (QueryBuilder $query) use ($accountId, $bases) {
+                        $query->where('transactions.account_id', $accountId);
+
+                        if ($base = $bases->get($accountId)) {
+                            $query->where('transactions.created_at', '>', $base->time);
+                        }
+                    });
+                }
+            })
+            ->groupBy('transactions.account_id');
+
+        $since = DB::table('transactions')
+            ->selectRaw('transactions.account_id, transactions.created_at, ' . self::FLOW . ' as flow')
+            ->whereIn('transactions.account_id', $ids)
+            ->where('transactions.created_at', '>=', $start)
+            ->when($end !== null, fn (QueryBuilder $query) => $query->where('transactions.created_at', '<=', $end));
+
+        $flows = $before->unionAll($since)->get()->groupBy('account_id');
+
+        $windows = [];
+        foreach ($ids as $accountId) {
+            $base = $bases->get($accountId);
+            $rows = $flows->get($accountId, collect());
+            $moments = $rows->whereNotNull('created_at')
+                ->map(fn ($row) => [(string) $row->created_at, (float) $row->flow])
+                ->sortBy(fn (array $row) => $row[0])
+                ->values()
+                ->all();
+
+            $windows[$accountId] = new CheckWindow(
+                $base,
+                ($checks[$accountId] ?? collect())->reject(fn ($check) => $base !== null && $check->checkId === $base->checkId)->values()->all(),
+                $start,
+                (float) $rows->whereNull('created_at')->sum('flow'),
+                $moments,
+            );
+        }
+
+        return $windows;
+    }
+
+    /**
+     * One account's check days in its window, as gaps() describes them.
+     *
+     * B1/B2/B5: a day's bank figure is its last check by THE PLACEMENT RULE's order, full stop — there's no
+     * "a day matches when any of its checks agrees", and no earlier-in-the-day accepted check moving where the day
+     * starts from: every day starts from the previous check day's last check (window->base, or the previous
+     * iteration's own last). A day is `accepted` as a whole when any of its checks (not only the last) was marked
+     * right; that doesn't change where the next day starts from either — it always carries the last check's own
+     * word forward, trusting the bank over the app's running math, off or not.
+     *
+     * @return array<int, array{day: string, check_id: int, checks: array<int, int>, bank: float, app: ?float, difference: ?float, state: ?string, since: ?string}>
+     */
+    private function checkDays(Account $account, CheckWindow $window): array
+    {
+        // Where the next day starts from: a moment and the balance there (asset-style)
+        $previous = $window->base ? [$window->base->time, $account->fromShown($window->base->balance)] : null;
+        $days = [];
+
+        foreach (collect($window->checks)->groupBy(fn ($check) => substr($check->time, 0, 10)) as $day => $checks) {
+            $checks = $checks->values();
+            $last = $checks->last();
+            $accepted = $checks->contains(fn ($check) => $check->accepted);
+
+            $result = [
+                'day' => (string) $day,
+                'check_id' => $last->checkId,
+                'checks' => $checks->pluck('checkId')->all(),
+                'bank' => $last->balance,
+                'app' => null,
+                'difference' => null,
+                'state' => null,
+                'since' => $previous[0] ?? null,
+            ];
+
+            if ($previous === null) {
+                $days[] = $result;
+                $previous = [$last->time, $account->fromShown($last->balance)];
+
+                continue;
+            }
+
+            $expected = $previous[1] + $window->upTo($last->time) - $window->upTo($previous[0]);
+            $agrees = abs(round($account->fromShown($last->balance) - $expected, 3)) < 0.01;
+
+            $result['app'] = self::money($account->toShown($expected));
+            $result['difference'] = self::money(round($last->balance - $account->toShown($expected), 3));
+            $result['state'] = match (true) {
+                $accepted => self::ACCEPTED,
+                $agrees => self::MATCHES,
+                default => self::OFF,
+            };
+
+            $days[] = $result;
+            $previous = [$last->time, $account->fromShown($last->balance)];
+        }
+
+        return $days;
+    }
+
+    /**
+     * An account's balance (asset-style) at the end of the moment $time within its window, as balances are read: the
+     * latest check at or before it plus the flows since, else the earliest check after it less the flows between,
+     * else every flow from the start.
+     */
+    private function balanceInWindow(Account $account, CheckWindow $window, string $time): float
+    {
+        $checks = array_values(array_filter([$window->base, ...$window->checks]));
+        $before = null;
+        $after = null;
+
+        foreach ($checks as $check) {
+            if ($check->time <= $time) {
+                $before = $check;
+            } elseif ($after === null) {
+                $after = $check;
+            }
+        }
+
+        return match (true) {
+            $before !== null => $account->fromShown($before->balance) + $window->upTo($time) - $window->upTo($before->time),
+            $after !== null => $account->fromShown($after->balance) - ($window->upTo($after->time) - $window->upTo($time)),
+            default => $window->upTo($time),
+        };
+    }
+
+    /**
+     * Checks with their place: `at`, and the id they sit after (PLACE_ID: a timed tied transaction's own id, or
+     * LAST for everything else).
      */
     private function checkPlaces(): QueryBuilder
     {
         return DB::table('balance_checks as c')
             ->leftJoin('transactions as ct', 'ct.id', '=', 'c.transaction_id')
-            ->select('c.id', 'c.account_id', 'c.balance', 'c.at', 'ct.created_at as transaction_time', 'ct.id as transaction_id');
+            ->select('c.id', 'c.account_id', 'c.balance', 'c.at', 'c.sms_id')
+            ->selectRaw(self::PLACE_ID . ' as place_id');
     }
 
     /**
@@ -726,17 +1055,21 @@ class Ledger
     }
 
     /**
-     * A check row as a place: its account, its moment and the id it sits after (LAST for a typed check), and its balance.
+     * A check row as a place: its account, its moment (`at`) and the id it sits after (PLACE_ID: LAST for anything
+     * but a timed tied check), its balance, and the extra tie-break fields (smsRank, smsId) THE PLACEMENT RULE
+     * orders ties by.
      */
     private static function place(object $row): object
     {
-        $tied = $row->transaction_id !== null;
+        $smsId = isset($row->sms_id) && $row->sms_id !== null ? (int) $row->sms_id : null;
 
         return (object) [
             'checkId' => (int) $row->id,
             'account' => (int) $row->account_id,
-            'time' => (string) ($tied ? $row->transaction_time : $row->at),
-            'id' => $tied ? (int) $row->transaction_id : self::LAST,
+            'time' => (string) $row->at,
+            'id' => (int) $row->place_id,
+            'smsRank' => $smsId === null ? 1 : 0,
+            'smsId' => $smsId ?? self::LAST,
             'check' => (int) $row->id,
             'balance' => (float) $row->balance,
         ];

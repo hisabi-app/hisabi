@@ -5,8 +5,10 @@ namespace App\Domains\Account\Services;
 use App\BusinessLogic\SmsTemplates;
 use App\Domains\Account\Models\Account;
 use App\Domains\Account\Models\BalanceCheck;
+use App\Domains\Brand\Services\BrandMatcher;
 use App\Domains\Transaction\Models\Transaction;
 use App\Domains\Transaction\Services\Ledger;
+use App\Domains\Transaction\Services\TransactionService;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
@@ -26,18 +28,28 @@ class AccountService
     // New numbers Needs you lists with their detail
     public const NEW_NUMBERS = 20;
 
+    // Gaps this many days back are asked about (Needs you, the sidebar, an account's status); older ones are let be
+    public const GAP_DAYS = 60;
+
+    // What "Add the difference" records: money the app has that the bank doesn't, or the other way round
+    public const UNIDENTIFIED_PAYMENT = 'Unidentified Payment';
+    public const UNIDENTIFIED_INCOME = 'Unidentified Income';
+
     // Stands for the account being added or edited while past transactions are matched
     private const ASKED = 0;
 
     public function __construct(
-        private readonly Ledger $ledger
+        private readonly Ledger $ledger,
+        private readonly BalanceReader $balanceReader,
+        private readonly TransactionService $transactions,
+        private readonly BrandMatcher $brands,
     ) {}
 
     /**
      * Every account with its balance, open ones by group, closed ones apart, and net worth: what the
-     * Accounts page shows. Three queries, however many accounts.
+     * Accounts page shows, with what attention() says about the open ones. Six queries, however many accounts.
      *
-     * @return array{net_worth: float, groups: array<int, array{key: string, label: string, total: float, accounts: Collection<int, Account>}>, closed: Collection<int, Account>}
+     * @return array{net_worth: float, groups: array<int, array{key: string, label: string, total: float, accounts: Collection<int, Account>}>, closed: Collection<int, Account>, attention: array{off_by: array<int, array<string, mixed>>, due: array<int, array{amount: float, on: string}>}}
      */
     public function overview(): array
     {
@@ -66,17 +78,23 @@ class AccountService
             'net_worth' => round($open->filter($counted)->sum(fn (Account $account) => $account->balance()), 3) + 0.0,
             'groups' => $groups,
             'closed' => $accounts->filter(fn (Account $account) => $account->isClosed())->values(),
+            // The open accounts' latest gaps and cards due soon, by account id
+            'attention' => $this->attention($open),
         ];
     }
 
     /**
-     * The open accounts for the sidebar, in the Accounts page's order, with their balances: three queries.
+     * The open accounts for the sidebar, in the Accounts page's order, with their balances (three queries), and
+     * whether each needs a look: a gap with its bank or a card due soon (three more, bounded to the last 60 days).
      *
      * @return array<int, array{id: int, name: string, kind: string, group: string, shown: float, is_debt: bool, attention: bool}>
      */
     public function navigation(): array
     {
-        return $this->sorted($this->ledger->withBalances(Account::query()->open()))
+        $accounts = $this->sorted($this->ledger->withBalances(Account::query()->open()));
+        $attention = $this->attention($accounts);
+
+        return $accounts
             ->map(fn (Account $account) => [
                 'id' => $account->id,
                 'name' => $account->name,
@@ -84,11 +102,145 @@ class AccountService
                 'group' => $account->group(),
                 'shown' => $account->shown(),
                 'is_debt' => $account->isDebt(),
-                // Gaps and due dates come later
-                'attention' => false,
+                // In Needs you's off_by or due_soon
+                'attention' => isset($attention['off_by'][$account->id]) || isset($attention['due'][$account->id]),
             ])
             ->values()
             ->all();
+    }
+
+    /**
+     * What Needs you, the sidebar and the Accounts page ask about $accounts (pass the open ones): each one's latest
+     * gap with its bank not marked right in the last 60 days (off_by: the check, its day, the bank's and the app's
+     * balance as the screen shows them, and bank − app), and each card due soon (due: what's left to pay and the
+     * day). By account id. Three queries however many accounts, none without a compared one (Ledger::attention()).
+     *
+     * @param  iterable<int, Account>  $accounts
+     * @return array{off_by: array<int, array{check_id: int, day: string, bank: float, app: float, difference: float}>, due: array<int, array{amount: float, on: string}>}
+     */
+    public function attention(iterable $accounts): array
+    {
+        $today = Carbon::today();
+        $read = $this->ledger->attention($accounts, $today->copy()->subDays(self::GAP_DAYS), $today);
+        $offBy = [];
+
+        foreach ($read['gaps'] as $accountId => $days) {
+            $gap = collect($days)->last(fn (array $day) => $day['state'] === Ledger::OFF);
+
+            if ($gap !== null) {
+                $offBy[$accountId] = [
+                    'check_id' => $gap['check_id'],
+                    'day' => $gap['day'],
+                    'bank' => $gap['bank'],
+                    'app' => $gap['app'],
+                    'difference' => $gap['difference'],
+                ];
+            }
+        }
+
+        return [
+            'off_by' => $offBy,
+            'due' => array_map(fn (array $due) => ['amount' => $due['amount'], 'on' => $due['on']], $read['due']),
+        ];
+    }
+
+    /**
+     * How the account stands with its bank, for its page: status (off: its latest gap not marked right in the last
+     * 60 days, with its day, bank − app and check; matches: the day of $lastCheck, its latest, itself within the last
+     * 60 days; none: no checks, a kind whose checks are valuations, or a last check older than that, with nothing
+     * recent enough to say either way — the page falls back to naming when it was last checked) and, for a card due
+     * soon, what's left to pay and the day. Three queries.
+     *
+     * @return array{status: array{state: string, day: ?string, difference: ?float, check_id: ?int}, due: ?array{amount: float, on: string}}
+     */
+    public function standing(Account $account, ?BalanceCheck $lastCheck): array
+    {
+        $none = ['state' => 'none', 'day' => null, 'difference' => null, 'check_id' => null];
+
+        if (! $account->isCompared()) {
+            return ['status' => $none, 'due' => null];
+        }
+
+        $attention = $this->attention([$account]);
+        $gap = $attention['off_by'][$account->id] ?? null;
+        $lastDay = $lastCheck !== null ? substr((string) ($lastCheck->place_time ?? $lastCheck->at), 0, 10) : null;
+
+        // B8: a check so old it's outside the window Needs you itself asks about is no word either way, not a false "matches"
+        $status = match (true) {
+            $gap !== null => ['state' => 'off', 'day' => $gap['day'], 'difference' => $gap['difference'], 'check_id' => $gap['check_id']],
+            $lastDay !== null && $lastDay >= Carbon::today()->subDays(self::GAP_DAYS)->toDateString() => ['state' => 'matches', 'day' => $lastDay, 'difference' => null, 'check_id' => null],
+            default => $none,
+        };
+
+        return ['status' => $status, 'due' => $attention['due'][$account->id] ?? null];
+    }
+
+    /**
+     * The gap before a check, as a transaction on its account on that check's day: money out at "Unidentified
+     * Payment" when the app holds more than the bank said, money in at "Unidentified Income" when the bank holds
+     * more, for the difference (brands matched like an SMS merchant, made without a category when there's none; a
+     * brand in a category of the other kind takes it as a refund, as any transaction). The check must be its day's
+     * last and off (422 under check otherwise); $difference is bank − app as the screen showed it when "Add the
+     * difference" was tapped, and must still be what the server reads now (422 under difference, nothing written,
+     * when the balances moved since). The write sits at 00:00:00 of the check's day: always before the check itself
+     * under THE PLACEMENT RULE (Ledger), whatever time of day it actually sits at. The day is then read again, and
+     * anything but a match (422 under difference) rolls the write back — the handler's DB::transaction.
+     *
+     * @return array{transaction: Transaction, account: Account}
+     */
+    public function addDifference(int $checkId, float $difference): array
+    {
+        $check = BalanceCheck::query()->lockForUpdate()->findOrFail($checkId);
+        $account = Account::query()->findOrFail($check->account_id);
+        $day = $this->dayOf($check);
+        $gap = collect($this->ledger->gaps([$account], $day, $day)[$account->id] ?? [])->firstWhere('check_id', $check->id);
+
+        if ($gap === null || $gap['state'] !== Ledger::OFF) {
+            throw ValidationException::withMessages(['check' => 'This balance agrees with the transactions: there\'s no difference to add.']);
+        }
+
+        // B3: the server's own word over a possibly stale screen; nothing written when they disagree by half a cent or more
+        if (abs(round($gap['difference'] - $difference, 3)) >= 0.005) {
+            throw ValidationException::withMessages(['difference' => 'The balances changed since. Look again.']);
+        }
+
+        // Asset-style: below zero, the app holds more than the bank (or owes less), so money left that it doesn't know of
+        $missing = $account->fromShown($gap['difference']);
+        $direction = $missing < 0 ? Transaction::OUT : Transaction::IN;
+        $brand = $this->brands->matchOrCreate($missing < 0 ? self::UNIDENTIFIED_PAYMENT : self::UNIDENTIFIED_INCOME);
+
+        $transaction = $this->transactions->create(
+            amount: abs($missing),
+            brandId: $brand->id,
+            // B2: the start of the check's day, which always counts before it under THE PLACEMENT RULE
+            createdAt: $day->copy()->startOfDay()->format('Y-m-d H:i:s'),
+            accountId: $account->id,
+            direction: $direction,
+        );
+
+        // B2: something else must have moved too if this alone didn't settle it; the handler rolls the write back
+        $after = collect($this->ledger->gaps([$account], $day, $day)[$account->id] ?? [])->firstWhere('check_id', $check->id);
+
+        if (($after['state'] ?? null) !== Ledger::MATCHES) {
+            throw ValidationException::withMessages(['difference' => "Adding it didn't settle the difference. Look again."]);
+        }
+
+        return ['transaction' => $transaction, 'account' => $this->find($account->id)];
+    }
+
+    /**
+     * "It's right": the owner says the check is right, so the gap before it is no longer asked about and the days
+     * after start from it. Returns its account with its balance.
+     */
+    public function acceptCheck(int $checkId): Account
+    {
+        $check = BalanceCheck::query()->lockForUpdate()->findOrFail($checkId);
+
+        if ($check->accepted_at === null) {
+            $check->update(['accepted_at' => now()]);
+        }
+
+        return $this->find($check->account_id);
     }
 
     /**
@@ -180,7 +332,9 @@ class AccountService
 
     /**
      * Changes the fields given (name, kind, numbers, credit_limit, statement_day, due_day, exclude_from_totals);
-     * a field given as null is cleared.
+     * a field given as null is cleared. B6: a card's SMS checks are read against its credit_limit, and a kind
+     * decides whether its checks hold a balance at all, so changing either re-reads every SMS check already
+     * stored on the account (BalanceReader::reread()), keeping them in step with it.
      */
     public function update(int $id, array $changes): Account
     {
@@ -195,7 +349,12 @@ class AccountService
             $fields['exclude_from_totals'] = (bool) $fields['exclude_from_totals'];
         }
 
+        $before = ['credit_limit' => $account->credit_limit, 'kind' => $account->kind];
         $account->update($fields);
+
+        if ($account->credit_limit !== $before['credit_limit'] || $account->kind !== $before['kind']) {
+            $this->balanceReader->reread($account);
+        }
 
         return $this->find($account->id);
     }
@@ -402,7 +561,7 @@ class AccountService
 
     /**
      * Puts the transactions without an account whose SMS names one of $numbers on the account, each in the
-     * direction a new SMS would get. Returns how many moved.
+     * direction a new SMS would get, and reads the balances their SMS carry as checks. Returns how many moved.
      *
      * @param  array<int, string|int>  $numbers
      */
@@ -419,6 +578,9 @@ class AccountService
             }
         }
 
+        // The balances their SMS carry come with them (only those now on an account are read)
+        $this->balanceReader->follow(array_keys($unassigned));
+
         return $moved;
     }
 
@@ -426,7 +588,9 @@ class AccountService
      * A page of an account's activity, newest first: up to 50 transactions, each with the balance right after it,
      * and the checks among them. $before is the cursor the previous page gave.
      *
-     * @return array{items: array<int, array{type: string, at: Carbon, balance: float, transaction?: Transaction, check?: BalanceCheck}>, next: ?string}
+     * Each check carries how it compares (checkStates()).
+     *
+     * @return array{items: array<int, array{type: string, at: Carbon, balance: float, transaction?: Transaction, check?: BalanceCheck, state?: ?string, difference?: ?float}>, next: ?string}
      */
     public function activity(Account $account, ?string $before = null): array
     {
@@ -453,6 +617,7 @@ class AccountService
 
         // The checks between this page's oldest transaction and the previous page's; the last page takes every one before
         $checks = $this->ledger->checksBetween($account->id, $oldestPlace, $cursor);
+        $states = $this->checkStates($account, $checks);
 
         // Walked from the balance just before the page, oldest first: a transaction adds its flow, a check sets the balance
         $balance = $oldestPlace
@@ -467,7 +632,7 @@ class AccountService
             'sort' => [(string) $check->place_time, (int) $check->place_id, 1, $check->id],
             'type' => 'check',
             'check' => $check,
-        ]))->sort(fn (array $a, array $b) => $a['sort'] <=> $b['sort'])->values()->map(function (array $item) use ($account, &$balance) {
+        ]))->sort(fn (array $a, array $b) => $a['sort'] <=> $b['sort'])->values()->map(function (array $item) use ($account, $states, &$balance) {
             if ($item['type'] === 'transaction') {
                 $balance += Ledger::flowOf($item['transaction']);
 
@@ -475,8 +640,9 @@ class AccountService
             }
 
             $balance = $account->fromShown($item['check']->balance);
+            [$state, $difference] = $states[$item['check']->id] ?? [null, null];
 
-            return ['type' => 'check', 'at' => $item['check']->at, 'balance' => $item['check']->balance, 'check' => $item['check']];
+            return ['type' => 'check', 'at' => $item['check']->at, 'balance' => $item['check']->balance, 'check' => $item['check'], 'state' => $state, 'difference' => $difference];
         });
 
         return [
@@ -522,6 +688,51 @@ class AccountService
         $days = $this->days($period, $first);
 
         return $this->points($days, $this->ledger->accountTotals('net_worth', $days));
+    }
+
+    /**
+     * How each of these checks (one account's, with their place_time) compares, by check id: [state, difference].
+     * A day's last check carries the day's state (Ledger::gaps(): matches, off or accepted, with bank − app as the
+     * screen shows it; null for the first check, with nothing before it); the day's earlier checks read accepted when
+     * marked right, matches when the day matches, and null otherwise (only a day's end is compared). Nothing for a
+     * kind whose checks are valuations. Three queries for the days the checks span.
+     *
+     * @param  iterable<int, BalanceCheck>  $checks
+     * @return array<int, array{0: ?string, 1: ?float}>
+     */
+    private function checkStates(Account $account, iterable $checks): array
+    {
+        $days = collect($checks)->map(fn (BalanceCheck $check) => substr((string) $check->place_time, 0, 10))->filter()->sort()->values();
+
+        if (! $account->isCompared() || $days->isEmpty()) {
+            return [];
+        }
+
+        $states = [];
+        $accepted = collect($checks)->filter(fn (BalanceCheck $check) => $check->accepted_at !== null)->keyBy('id');
+
+        foreach ($this->ledger->gaps([$account], Carbon::parse($days->first()), Carbon::parse($days->last()))[$account->id] ?? [] as $day) {
+            foreach ($day['checks'] as $checkId) {
+                $states[$checkId] = match (true) {
+                    $checkId === $day['check_id'] => [$day['state'], $day['state'] === null ? null : $day['difference']],
+                    $accepted->has($checkId) => [Ledger::ACCEPTED, null],
+                    $day['state'] === Ledger::MATCHES => [Ledger::MATCHES, null],
+                    default => [null, null],
+                };
+            }
+        }
+
+        return $states;
+    }
+
+    // The day a check stands on: its transaction's, or its own
+    private function dayOf(BalanceCheck $check): Carbon
+    {
+        $time = $check->transaction_id !== null
+            ? DB::table('transactions')->where('id', $check->transaction_id)->value('created_at')
+            : null;
+
+        return Carbon::parse(substr((string) ($time ?? $check->at->format('Y-m-d H:i:s')), 0, 10));
     }
 
     /**

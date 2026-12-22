@@ -3,6 +3,7 @@
 namespace App\Domains\Transaction\Services;
 
 use App\Domains\Account\Services\AccountService;
+use App\Domains\Account\Services\BalanceReader;
 use App\Domains\Brand\Models\Brand;
 use App\Domains\Transaction\Models\Transaction;
 use App\Domains\Transfer\Models\Transfer;
@@ -191,7 +192,19 @@ class TransactionService
             $changes['note'] = $note === '' ? null : $note;
         }
 
+        $moved = $changeAccount && ($transaction->account_id === null ? null : (int) $transaction->account_id) !== ($accountId === null ? null : (int) $accountId);
+
         $transaction->update($changes);
+
+        // The balance its SMS carries goes where it went: moved with it, read for it, or gone with no account
+        if ($moved) {
+            app(BalanceReader::class)->follow([$id]);
+        }
+
+        // B7: a date/time edit can move a midnight check's place (its own moment, or the end of its new day)
+        if (array_key_exists('created_at', $changes)) {
+            app(BalanceReader::class)->place([$id]);
+        }
 
         return $transaction->fresh();
     }
@@ -233,6 +246,15 @@ class TransactionService
             throw ValidationException::withMessages(['ids' => 'Some of these transactions no longer exist. Reload and try again.']);
         }
 
+        // The ones that really move, whose SMS balances go with them
+        $moving = Transaction::query()
+            ->whereIn('id', $ids)
+            ->where(fn ($query) => $accountId === null
+                ? $query->whereNotNull('account_id')
+                : $query->whereNull('account_id')->orWhere('account_id', '!=', $accountId))
+            ->pluck('id')
+            ->all();
+
         if ($accountId !== null) {
             $this->refuseOneAccountTransfers($ids, $accountId);
 
@@ -252,6 +274,7 @@ class TransactionService
         }
 
         Transaction::query()->whereIn('id', $ids)->update(['account_id' => $accountId]);
+        app(BalanceReader::class)->follow($moving);
 
         $moved = Transaction::query()->with(['brand.category', 'account'])->whereIn('id', $ids)->get();
         Transaction::loadTransfers($moved);

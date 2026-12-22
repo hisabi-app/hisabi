@@ -3,6 +3,7 @@
 namespace App\Domains\AI\Mcp\Tools;
 
 use App\Contracts\SmsTransactionProcessor;
+use App\Domains\Account\Models\BalanceCheck;
 use App\Domains\AI\Services\ChangeLog;
 use App\Domains\AI\Services\ChangeRecorder;
 use App\Domains\Brand\Models\Brand;
@@ -94,6 +95,8 @@ class AddSms extends WriteTool
             // And the newest transaction and transfer, since a transfer SMS may link its leg or make the other side's
             $lastTransactionId = (int) Transaction::query()->max('id');
             $lastTransferId = (int) Transfer::query()->max('id');
+            // And the newest balance check, since a message's balance becomes one (a stored one's too, when it had none)
+            $lastCheckId = (int) BalanceCheck::query()->max('id');
 
             $messages = collect($texts)->flatMap(fn (string $text, int $index) => $this->sms->create(body: $text, createdAt: $date)
                 ->map(fn (Sms $sms) => ['text' => $index + 1, 'sms' => $sms]));
@@ -126,6 +129,12 @@ class AddSms extends WriteTool
             $newBrands->each(fn (Brand $brand) => $change->created($brand));
             $transactions->each(fn (Transaction $transaction) => $change->created($transaction));
             $this->recordTransfers($change, $newTransactionIds, $lastTransactionId, $lastTransferId);
+            BalanceCheck::query()
+                ->where('id', '>', $lastCheckId)
+                ->whereIn('sms_id', $messages->map(fn (array $message) => $message['sms']->id)->all())
+                ->orderBy('id')
+                ->get()
+                ->each(fn (BalanceCheck $check) => $change->created($check));
             Transaction::loadTransfers($transactions);
 
             return [

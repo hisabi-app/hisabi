@@ -13,11 +13,13 @@ class GetAccountQueryHandler
     public function handle(GetAccountQuery $query): GetAccountQueryResponse
     {
         $account = $this->accountService->find($query->id);
+        $lastCheck = $this->accountService->lastCheck($account);
 
         return new GetAccountQueryResponse(
             $account,
-            $this->accountService->lastCheck($account),
+            $lastCheck,
             $this->accountService->counts($account),
+            $this->accountService->standing($account, $lastCheck),
         );
     }
 }

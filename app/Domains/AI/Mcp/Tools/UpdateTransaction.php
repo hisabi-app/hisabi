@@ -2,6 +2,7 @@
 
 namespace App\Domains\AI\Mcp\Tools;
 
+use App\Domains\AI\Mcp\Tools\Concerns\RecordsBalanceChecks;
 use App\Domains\AI\Services\ChangeLog;
 use App\Domains\AI\Services\ChangeRecorder;
 use App\Domains\Brand\Models\Brand;
@@ -33,6 +34,8 @@ use Laravel\Mcp\Server\Tools\Annotations\IsDestructive;
 #[IsDestructive(false)]
 class UpdateTransaction extends WriteTool
 {
+    use RecordsBalanceChecks;
+
     public function __construct(ChangeLog $changes, private readonly TransactionService $transactions)
     {
         parent::__construct($changes);
@@ -134,6 +137,9 @@ class UpdateTransaction extends WriteTool
                 $direction = Transaction::directionFor($newCategoryType);
             }
 
+            // Moved to another account, the balance its SMS carries goes with it (or goes): recorded so undo puts it back
+            $checks = $this->smsChecksOf([$id]);
+
             $updated = $this->transactions->update(
                 $id,
                 amount: $amount,
@@ -146,6 +152,7 @@ class UpdateTransaction extends WriteTool
                 changeAccount: $changeAccount,
             );
             $change->updated($updated, $before);
+            $this->recordSmsChecks($change, $checks, [$id]);
             $updated->setRelation('brand', ($brand ?? $transaction->brand)?->loadMissing('category'))
                 ->setRelation('account', $changeAccount ? $account : $transaction->account);
 

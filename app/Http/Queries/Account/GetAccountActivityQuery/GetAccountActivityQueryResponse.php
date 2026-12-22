@@ -38,6 +38,10 @@ readonly class GetAccountActivityQueryResponse
                     'type' => 'check',
                     'key' => 'c-' . $item['check']->id,
                     ...(new BalanceCheckResource($item['check']))->resolve(),
+                    // matches, off or accepted (marked right); null when it isn't compared (the first check, or not its day's last on a day that's off)
+                    'state' => $item['state'] ?? null,
+                    // bank − app as the screen shows it, for the day's last check
+                    'difference' => $item['difference'] ?? null,
                 ], $this->activity['items']),
             'next' => $this->activity['next'],
         ]);

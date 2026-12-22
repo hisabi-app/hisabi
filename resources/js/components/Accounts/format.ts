@@ -1,7 +1,7 @@
-import { format, getDaysInMonth, isSameYear, parseISO, startOfDay } from 'date-fns';
+import { differenceInCalendarDays, format, getDaysInMonth, isSameYear, parseISO, startOfDay } from 'date-fns';
 
 import { amount } from '@/components/Wallet/format';
-import type { Account, CheckSource } from './types';
+import type { Account, AccountDue, AccountStatus, CheckSource, CheckState } from './types';
 
 // 1 → "1st", 22 → "22nd", 13 → "13th"
 export const ordinal = (day: number): string => {
@@ -49,26 +49,30 @@ export const signedAmount = (value: number, decimals = 0): string => {
 // The sidebar's whole-number balance: what the account adds to net worth, so debts read "−3,240"
 export const sidebarAmount = (shown: number, isDebt: boolean): string => signedAmount(isDebt ? -shown : shown);
 
-// The line under an account's name on the Accounts page
-export const accountLine = (
-    account: Pick<Account, 'kind' | 'numbers' | 'due_day' | 'closed_on' | 'exclude_from_totals'>,
-    today = new Date(),
-): string => {
-    const parts: string[] = [];
+type LinedAccount = Pick<Account, 'kind' | 'numbers' | 'due_day' | 'closed_on' | 'exclude_from_totals' | 'off_by' | 'due'>;
+
+// What the line under an account's name leads with, and whether it's a warning: closed, off from the bank, a card's
+// payment due soon, its next due date, or its first number
+export const accountLead = (account: LinedAccount, today = new Date()): { text: string; warning: boolean } | null => {
     const digits = lastDigits(account.numbers);
 
-    if (account.closed_on) {
-        parts.push(`Closed ${dayLabel(account.closed_on, today)}`);
-    } else if ((account.kind === 'credit_card' || account.kind === 'loan') && account.due_day) {
-        parts.push(dueLabel(account.due_day, today));
-    } else if (digits) {
-        parts.push(digits);
-    }
+    if (account.closed_on) return { text: `Closed ${dayLabel(account.closed_on, today)}`, warning: false };
+    if (account.off_by) return { text: offBy(account.off_by.difference), warning: true };
+    if (account.due) return { text: dueLine(account.due), warning: false };
+    if ((account.kind === 'credit_card' || account.kind === 'loan') && account.due_day)
+        return { text: dueLabel(account.due_day, today), warning: false };
+    if (digits) return { text: digits, warning: false };
 
-    if (account.exclude_from_totals) parts.push('Not in net worth');
-
-    return parts.join(' · ');
+    return null;
 };
+
+// The line under an account's name on the Accounts page
+export const accountLine = (account: LinedAccount, today = new Date()): string =>
+    [accountLead(account, today)?.text, account.exclude_from_totals && 'Not in net worth'].filter(Boolean).join(' · ');
+
+// An account's page; one that's off opens at the check that's off
+export const accountHref = (account: Pick<Account, 'id' | 'off_by'>): string =>
+    account.off_by ? checkHref(account.id, account.off_by.check_id) : `/accounts/${account.id}`;
 
 // "16,760 of 20,000 available", or how far past the limit it is
 export const limitLine = (available: number, limit: number): string =>
@@ -84,6 +88,56 @@ export const cycleLine = (statementDay: number | null, dueDay: number | null): s
     if (dueDay) return `Due on the ${ordinal(dueDay)}`;
 
     return null;
+};
+
+// "Off by 23.40", whichever way it's off
+export const offBy = (difference: number): string => `Off by ${amount(Math.abs(difference), 2)}`;
+
+// The account page's status in words: "Matches the bank on 3 Dec", "Off by 23.40 since 3 Dec", or nothing to add
+export const statusText = (status: AccountStatus | null | undefined, today = new Date()): string | null => {
+    if (!status?.day) return null;
+    if (status.state === 'matches') return `Matches the bank on ${dayLabel(status.day, today)}`;
+    if (status.state === 'off' && status.difference !== null) return `${offBy(status.difference)} since ${dayLabel(status.day, today)}`;
+
+    return null;
+};
+
+// What a check row says about the app's balance before it: "Matches", "Off by 23.40", "Marked right", or nothing to compare
+export const checkStateText = (state: CheckState | null | undefined, difference: number | null | undefined): string | null => {
+    if (state === 'matches') return 'Matches';
+    if (state === 'accepted') return 'Marked right';
+    if (state === 'off' && difference !== null && difference !== undefined) return offBy(difference);
+
+    return null;
+};
+
+// A due date is at most 5 days off, so it never needs its year: "5 Jan"
+const dueDayLabel = (on: string): string => format(dayOf(on), 'd MMM');
+
+// A card's payment due soon: "2,960.00 due 5 Jan"
+export const dueLine = (due: AccountDue): string => `${amount(due.amount, 2)} due ${dueDayLabel(due.on)}`;
+
+// "2,960.00 by 5 Jan"
+export const dueBy = (due: AccountDue): string => `${amount(due.amount, 2)} by ${dueDayLabel(due.on)}`;
+
+// "due in 4 days", "due tomorrow", "due today"
+export const dueIn = (on: string, today = new Date()): string => {
+    const days = differenceInCalendarDays(dayOf(on), startOfDay(today));
+
+    if (days <= 0) return 'due today';
+    if (days === 1) return 'due tomorrow';
+
+    return `due in ${days} days`;
+};
+
+// Needs you's Review: the account's page at the check that's off
+export const checkHref = (accountId: number, checkId: number): string => `/accounts/${accountId}?check=${checkId}`;
+
+// The check an account page was opened at (checkHref's ?check=), if any
+export const checkFromSearch = (search: string): number | null => {
+    const id = Number(new URLSearchParams(search).get('check'));
+
+    return Number.isInteger(id) && id > 0 ? id : null;
 };
 
 const SOURCES: Record<CheckSource, string> = { typed: 'Typed', sms: 'From an SMS', statement: 'From a statement', ai: 'From an AI app' };

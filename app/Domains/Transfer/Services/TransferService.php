@@ -3,6 +3,7 @@
 namespace App\Domains\Transfer\Services;
 
 use App\Domains\Account\Services\AccountMatcher;
+use App\Domains\Account\Services\BalanceReader;
 use App\Domains\Brand\Models\Brand;
 use App\Domains\Transaction\Models\Transaction;
 use App\Domains\Transfer\Models\Transfer;
@@ -22,6 +23,7 @@ class TransferService
     public function __construct(
         private readonly TransferMatcher $matcher,
         private readonly AccountMatcher $accounts,
+        private readonly BalanceReader $balances,
     ) {}
 
     /**
@@ -93,12 +95,24 @@ class TransferService
             Transaction::IN => [$transfer->inTransaction, $toAccountId, $receivedAmount ?? $amount],
         ];
 
+        $moved = [];
+        $repositioned = [];
+
         foreach ($sides as $direction => [$leg, $accountId, $legAmount]) {
             if ($leg !== null) {
+                if (($leg->account_id === null ? null : (int) $leg->account_id) !== $accountId) {
+                    $moved[] = $leg->id;
+                }
+
+                $moment = $this->moment($date, $time, $leg);
+                if ($moment !== $leg->created_at->format('Y-m-d H:i:s')) {
+                    $repositioned[] = $leg->id;
+                }
+
                 $leg->update([
                     'account_id' => $accountId,
                     'amount' => abs($legAmount),
-                    'created_at' => $this->moment($date, $time, $leg),
+                    'created_at' => $moment,
                     ...($changeNote ? ['note' => $note] : []),
                 ]);
 
@@ -113,6 +127,14 @@ class TransferService
             $other = $direction === Transaction::OUT ? $transfer->inTransaction : $transfer->outTransaction;
             $leg = $this->makeLeg($accountId, $direction, $legAmount, $this->moment($date, $time, $other), $changeNote ? $note : $other?->note);
             $transfer->update([$direction === Transaction::OUT ? 'out_transaction_id' : 'in_transaction_id' => $leg->id]);
+        }
+
+        // A leg read from an SMS takes the balance it carries to its new account
+        $this->balances->follow($moved);
+
+        // B7: a leg's moment can move a midnight check's place (its own moment, or the end of its new day)
+        if ($repositioned !== []) {
+            $this->balances->place($repositioned);
         }
 
         return $this->withLegs($transfer->fresh());

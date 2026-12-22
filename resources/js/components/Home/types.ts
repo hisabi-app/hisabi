@@ -74,6 +74,24 @@ export interface NewNumber {
     created_at: string;
 }
 
+// An account whose latest check disagrees with the app (the latest gap not marked right, in the last 60 days).
+// bank and app are in shown units (owed for debts); difference is bank − app.
+export interface OffBy {
+    account: AccountSummary;
+    check_id: number;
+    day: string;
+    bank: number;
+    app: number;
+    difference: number;
+}
+
+// A card payment due within 5 days: what's left of the statement's amount, and the day
+export interface DueSoon {
+    account: AccountSummary;
+    amount: number;
+    on: string;
+}
+
 export type Insight =
     | { kind: 'top_brand'; brand: { id: number; name: string }; category: CategorySummary | null; total: number; count: number }
     | { kind: 'category_up'; category: CategorySummary | null; difference: number; total: number }
@@ -92,6 +110,9 @@ export interface HomeData {
         // Pairs that look like one transfer, and legs still waiting for their other side; missing from older servers
         transfers?: { count: number; items: TransferPair[] };
         waiting_legs?: { count: number; items: Transaction[] };
+        // Cards due within 5 days, and accounts the bank disagrees with; missing from older servers
+        due_soon?: { count: number; items: DueSoon[] };
+        off_by?: { count: number; items: OffBy[] };
     };
     month: {
         spent: number;

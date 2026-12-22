@@ -2,6 +2,7 @@
 
 namespace App\Domains\Sms\Services;
 
+use App\Domains\Account\Services\BalanceReader;
 use App\Domains\Sms\Models\Sms;
 use App\Contracts\SmsTransactionProcessor;
 use Carbon\Carbon;
@@ -16,7 +17,8 @@ class SmsService
     public const DUPLICATE = 'duplicate';
 
     public function __construct(
-        private readonly SmsTransactionProcessor $smsTransactionProcessor
+        private readonly SmsTransactionProcessor $smsTransactionProcessor,
+        private readonly BalanceReader $balanceReader,
     ) {}
 
     public function getPaginated(int $perPage = 100): LengthAwarePaginator
@@ -131,7 +133,8 @@ class SmsService
 
     /**
      * A message that's already stored. One that made no transaction is read again
-     * (a template for it may have been added since) instead of being stored twice.
+     * (a template for it may have been added since) instead of being stored twice;
+     * one that did gives the balance check it's missing, if any (stored before balances were read).
      */
     private function readAgain(Sms $sms, ?string $createdAt): Sms
     {
@@ -144,6 +147,8 @@ class SmsService
             if ($sms->transaction_id !== null) {
                 return $sms;
             }
+        } else {
+            $this->balanceReader->fromSms($sms);
         }
 
         return $sms->markAsAlreadyAdded();
