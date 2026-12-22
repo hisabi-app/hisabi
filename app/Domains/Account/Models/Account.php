@@ -1,0 +1,200 @@
+<?php
+
+namespace App\Domains\Account\Models;
+
+use App\Domains\Transaction\Models\Transaction;
+use Carbon\Carbon;
+use Database\Factories\AccountFactory;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\HasMany;
+use LogicException;
+
+/**
+ * Somewhere money sits or is owed. Balances are worked out by the Ledger from balance checks and the
+ * transactions on the account, asset-style: a debt (a card or a loan) is negative there, and shown() flips it to what's owed.
+ */
+class Account extends Model
+{
+    use HasFactory;
+
+    public const CURRENT = 'current';
+    public const SAVINGS = 'savings';
+    public const CASH = 'cash';
+    public const CREDIT_CARD = 'credit_card';
+    public const INVESTMENT = 'investment';
+    public const PROPERTY = 'property';
+    public const LOAN = 'loan';
+
+    public const KINDS = [self::CURRENT, self::SAVINGS, self::CASH, self::CREDIT_CARD, self::INVESTMENT, self::PROPERTY, self::LOAN];
+
+    public const DEBTS = [self::CREDIT_CARD, self::LOAN];
+
+    // Their checks are valuations: a change between two is market movement, never a gap
+    public const VALUED_BY_HAND = [self::INVESTMENT, self::PROPERTY, self::LOAN];
+
+    // Each group's kinds, in the order accounts are listed
+    public const GROUPS = [
+        'cash' => [self::CURRENT, self::SAVINGS, self::CASH],
+        'cards' => [self::CREDIT_CARD],
+        'investments' => [self::INVESTMENT],
+        'property' => [self::PROPERTY],
+        'loans' => [self::LOAN],
+    ];
+
+    public const GROUP_LABELS = [
+        'cash' => 'Cash and bank',
+        'cards' => 'Cards',
+        'investments' => 'Investments',
+        'property' => 'Property',
+        'loans' => 'Loans',
+    ];
+
+    protected $fillable = [
+        'name', 'kind', 'currency', 'numbers', 'credit_limit', 'statement_day', 'due_day',
+        'exclude_from_totals', 'closed_on', 'position',
+    ];
+
+    // The columns' own defaults, held by a new model too
+    protected $attributes = [
+        'exclude_from_totals' => false,
+        'position' => 0,
+    ];
+
+    protected $casts = [
+        'numbers' => 'array',
+        // A decimal column comes back from MySQL as a string; JSON and arithmetic want a number
+        'credit_limit' => 'float',
+        'statement_day' => 'integer',
+        'due_day' => 'integer',
+        'exclude_from_totals' => 'boolean',
+        'closed_on' => 'date',
+        'position' => 'integer',
+    ];
+
+    // Set by the Ledger, which works out every account's balance at once (Ledger::withBalances())
+    private ?float $balance = null;
+    private bool $hasChecks = false;
+
+    protected static function newFactory(): AccountFactory
+    {
+        return AccountFactory::new();
+    }
+
+    public function transactions(): HasMany
+    {
+        return $this->hasMany(Transaction::class);
+    }
+
+    public function checks(): HasMany
+    {
+        return $this->hasMany(BalanceCheck::class);
+    }
+
+    public function scopeOpen(Builder $query): Builder
+    {
+        return $query->whereNull('closed_on');
+    }
+
+    /**
+     * The accounts net worth adds up at $at (now without it): not left out of totals, and not closed by then.
+     * A closed account still counts in the months before it closed.
+     */
+    public function scopeCounted(Builder $query, ?Carbon $at = null): Builder
+    {
+        $query->where('exclude_from_totals', false);
+
+        return $at === null
+            ? $query->whereNull('closed_on')
+            : $query->where(fn (Builder $query) => $query->whereNull('closed_on')->orWhereDate('closed_on', '>', $at->toDateString()));
+    }
+
+    public static function isDebtKind(string $kind): bool
+    {
+        return in_array($kind, self::DEBTS, true);
+    }
+
+    public static function groupOf(string $kind): string
+    {
+        foreach (self::GROUPS as $group => $kinds) {
+            if (in_array($kind, $kinds, true)) {
+                return $group;
+            }
+        }
+
+        return 'cash';
+    }
+
+    public function isDebt(): bool
+    {
+        return self::isDebtKind($this->kind);
+    }
+
+    public function isValuedByHand(): bool
+    {
+        return in_array($this->kind, self::VALUED_BY_HAND, true);
+    }
+
+    public function group(): string
+    {
+        return self::groupOf($this->kind);
+    }
+
+    public function isClosed(): bool
+    {
+        return $this->closed_on !== null;
+    }
+
+    public function setBalance(float $balance, bool $hasChecks): void
+    {
+        $this->balance = $balance;
+        $this->hasChecks = $hasChecks;
+    }
+
+    /**
+     * What the account adds to net worth: held for assets, negative for debts.
+     */
+    public function balance(): float
+    {
+        return $this->balance ?? throw new LogicException('Load accounts through Ledger::withBalances(), which works out their balances.');
+    }
+
+    /**
+     * What the screen shows: held for assets, owed (positive) for debts.
+     */
+    public function shown(): float
+    {
+        return $this->toShown($this->balance());
+    }
+
+    public function hasChecks(): bool
+    {
+        $this->balance();
+
+        return $this->hasChecks;
+    }
+
+    // Asset-style to shown, and back: a debt is owed what it's below zero
+    public function toShown(float $balance): float
+    {
+        return $this->isDebt() ? -$balance + 0.0 : $balance;
+    }
+
+    public function fromShown(float $shown): float
+    {
+        return $this->isDebt() ? -$shown + 0.0 : $shown;
+    }
+
+    /**
+     * A card's limit less what's owed, for a card with a limit.
+     */
+    public function available(): ?float
+    {
+        if ($this->kind !== self::CREDIT_CARD || $this->credit_limit === null) {
+            return null;
+        }
+
+        return round($this->credit_limit - $this->shown(), 3) + 0.0;
+    }
+}

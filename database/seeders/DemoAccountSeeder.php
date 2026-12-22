@@ -2,14 +2,74 @@
 
 namespace Database\Seeders;
 
+use App\Domains\Account\Models\Account;
+use App\Domains\Account\Models\BalanceCheck;
 use App\Domains\Brand\Models\Brand;
 use App\Domains\Category\Models\Category;
 use App\Domains\Transaction\Models\Transaction;
+use App\Domains\Transaction\Services\Ledger;
 use Carbon\Carbon;
 use Illuminate\Database\Seeder;
 
 class DemoAccountSeeder extends Seeder
 {
+    /**
+     * The demo's accounts, all invented (names, numbers, limits and balances): the repo is public.
+     */
+    private const ACCOUNTS = [
+        'everyday' => ['name' => 'Everyday', 'kind' => Account::CURRENT, 'numbers' => ['4821', '1290'], 'start' => 12000],
+        'rainy' => ['name' => 'Rainy day', 'kind' => Account::SAVINGS, 'numbers' => ['7730'], 'start' => 20000],
+        'travel' => ['name' => 'Travel card', 'kind' => Account::CREDIT_CARD, 'numbers' => ['9048'], 'credit_limit' => 30000, 'statement_day' => 24, 'due_day' => 15, 'start' => 0],
+        'cashback' => ['name' => 'Cashback card', 'kind' => Account::CREDIT_CARD, 'numbers' => ['3307'], 'credit_limit' => 15000, 'statement_day' => 5, 'due_day' => 28, 'start' => 0],
+        'fund' => ['name' => 'Index fund', 'kind' => Account::INVESTMENT, 'start' => 35000],
+        'home' => ['name' => 'Home', 'kind' => Account::PROPERTY, 'start' => 1350000],
+        'loan' => ['name' => 'Home loan', 'kind' => Account::LOAN, 'due_day' => 1, 'start' => 980000],
+    ];
+
+    // Which account each category's spending is on; income and bills on the current account, most spending on the cards
+    private const CATEGORY_ACCOUNTS = [
+        'Income' => 'everyday',
+        'Housing' => 'everyday',
+        'Utilities & Telecom' => 'everyday',
+        'Savings' => 'everyday',
+        'Investments' => 'everyday',
+        'Transportation' => 'everyday',
+        'Groceries' => 'cashback',
+        'Healthcare' => 'cashback',
+        'Personal Care' => 'cashback',
+        'Entertainment' => 'cashback',
+        'Dining & Restaurants' => 'travel',
+        'Shopping' => 'travel',
+    ];
+
+    private const BRAND_ACCOUNTS = [
+        'Uber' => 'travel',
+        'Careem' => 'travel',
+        'Car Service' => 'travel',
+        'Health Insurance' => 'everyday',
+    ];
+
+    private const ICONS = [
+        'Income' => 'coins',
+        'Housing' => 'house',
+        'Groceries' => 'shopping-cart',
+        'Dining & Restaurants' => 'fork-knife',
+        'Transportation' => 'car',
+        'Utilities & Telecom' => 'lightning',
+        'Shopping' => 't-shirt',
+        'Entertainment' => 'film-slate',
+        'Healthcare' => 'first-aid',
+        'Personal Care' => 'scissors',
+        'Savings' => 'bank',
+        'Investments' => 'trend-up',
+    ];
+
+    /** @var array<string, Account> */
+    private array $accounts = [];
+
+    /** @var array<int, array{0: ?int, 1: string}> brand id => [account id, direction] */
+    private array $placement = [];
+
     /**
      * Run the database seeds.
      */
@@ -29,8 +89,132 @@ class DemoAccountSeeder extends Seeder
         $savings = $this->createSavings();
         $investment = $this->createInvestment();
 
+        // Accounts start the day before the first transaction
+        $start = Carbon::now()->subMonths(23)->startOfMonth();
+        $this->createAccounts($start->copy()->subDay());
+        $this->placeBrands();
+
+        // Each category gets its own icon, so the demo reads like a real install
+        foreach (self::ICONS as $name => $icon) {
+            Category::query()->where('name', $name)->update(['icon' => $icon]);
+        }
+
         // Generate transactions for the past 2 years (24 months)
         $this->generateTransactions($income, $housing, $groceries, $dining, $transportation, $utilities, $shopping, $entertainment, $healthcare, $personalCare, $savings, $investment);
+
+        // The month's random days can land after today; a demo never shows what hasn't happened
+        Transaction::query()->where('created_at', '>', now())->delete();
+
+        $this->payCards($start);
+        $this->valueByHand($start);
+    }
+
+    private function createAccounts(Carbon $startedOn): void
+    {
+        $position = [];
+
+        foreach (self::ACCOUNTS as $key => $details) {
+            $group = Account::groupOf($details['kind']);
+            $this->accounts[$key] = Account::create([
+                'name' => $details['name'],
+                'kind' => $details['kind'],
+                'currency' => config('hisabi.currency'),
+                'numbers' => $details['numbers'] ?? [],
+                'credit_limit' => $details['credit_limit'] ?? null,
+                'statement_day' => $details['statement_day'] ?? null,
+                'due_day' => $details['due_day'] ?? null,
+                'position' => $position[$group] = ($position[$group] ?? 0) + 1,
+            ]);
+
+            $this->check($key, $details['start'], $startedOn);
+        }
+    }
+
+    // Each brand's account and direction, worked out once
+    private function placeBrands(): void
+    {
+        foreach (Brand::query()->with('category')->get() as $brand) {
+            $key = self::BRAND_ACCOUNTS[$brand->name] ?? self::CATEGORY_ACCOUNTS[$brand->category?->name] ?? null;
+
+            $this->placement[$brand->id] = [
+                $key ? $this->accounts[$key]->id : null,
+                Transaction::directionFor($brand->category?->type),
+            ];
+        }
+    }
+
+    /**
+     * Until transfers arrive, a card payment is two checks on its due day: what was owed on the statement day leaves
+     * the current account and comes off the card. Taken in date order, so each check sees the ones before it.
+     */
+    private function payCards(Carbon $start): void
+    {
+        $ledger = app(Ledger::class);
+        $payments = [];
+
+        foreach (['travel', 'cashback'] as $key) {
+            $card = $this->accounts[$key];
+
+            for ($statement = $start->copy()->day($card->statement_day); $statement->lte(now()); $statement->addMonthNoOverflow()) {
+                // The first due day after the statement
+                $due = $statement->copy()->day($card->due_day);
+                $due = $due->lte($statement) ? $due->addMonthNoOverflow() : $due;
+
+                if ($due->lte(now())) {
+                    $payments[] = [$key, $statement->copy()->endOfDay(), $due->copy()->endOfDay()];
+                }
+            }
+        }
+
+        usort($payments, fn ($a, $b) => $a[2] <=> $b[2]);
+
+        foreach ($payments as [$key, $statement, $due]) {
+            $card = $this->accounts[$key];
+            $owed = $card->toShown($ledger->balanceAt($card, $statement));
+
+            if ($owed <= 0) {
+                continue;
+            }
+
+            $this->check($key, $card->toShown($ledger->balanceAt($card, $due)) - $owed, $due);
+            $this->check('everyday', $ledger->balanceAt($this->accounts['everyday'], $due) - $owed, $due);
+        }
+    }
+
+    /**
+     * The savings account grows by what goes to the Savings category each month; the fund by what's invested, and a
+     * little market movement each quarter; the home and its loan are valued twice a year.
+     */
+    private function valueByHand(Carbon $start): void
+    {
+        $ledger = app(Ledger::class);
+        $saved = fn (Carbon $day) => $ledger->sum($ledger->ofType(Category::SAVINGS)->where('created_at', '<=', $day));
+        $invested = fn (Carbon $day) => $ledger->sum($ledger->ofType(Category::INVESTMENT)->where('created_at', '<=', $day));
+
+        for ($day = $start->copy()->day(8)->endOfDay(), $month = 0; $day->lte(now()); $day->addMonthNoOverflow(), $month++) {
+            $this->check('rainy', self::ACCOUNTS['rainy']['start'] + $saved($day), $day);
+
+            if ($month % 3 === 2) {
+                $growth = 1 + 0.015 * ($month + 1) / 3;
+                $this->check('fund', round((self::ACCOUNTS['fund']['start'] + $invested($day)) * $growth, 2), $day);
+            }
+
+            if ($month % 6 === 5) {
+                $half = ($month + 1) / 6;
+                $this->check('home', self::ACCOUNTS['home']['start'] + 25000 * $half, $day);
+                $this->check('loan', self::ACCOUNTS['loan']['start'] - 30000 * $half, $day);
+            }
+        }
+    }
+
+    private function check(string $key, float $balance, Carbon $day): void
+    {
+        BalanceCheck::create([
+            'account_id' => $this->accounts[$key]->id,
+            'at' => $day->format('Y-m-d') . ' 23:59:59',
+            'balance' => round($balance, 2),
+            'source' => BalanceCheck::TYPED,
+        ]);
     }
 
     private function createIncome(): Category
@@ -835,12 +1019,16 @@ class DemoAccountSeeder extends Seeder
 
     private function createTransaction(Brand $brand, float $amount, Carbon $date, ?string $note = null): void
     {
+        [$accountId, $direction] = $this->placement[$brand->id] ?? [null, Transaction::OUT];
+
         Transaction::create([
             'brand_id' => $brand->id,
             'amount' => $amount,
             'note' => $note,
             'created_at' => $date,
             'updated_at' => $date,
+            'account_id' => $accountId,
+            'direction' => $direction,
         ]);
     }
 }

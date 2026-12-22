@@ -138,7 +138,7 @@ class LookupService
      * What there is now (a balance like savings or net worth, or everything a category or brand ever added up to),
      * what it was when this month started, and where it stood at the end of each of the last twelve months.
      *
-     * @return array{total: float, month_start: float, points: array<int, array{label: string, value: float}>}
+     * @return array{total: float, month_start: float, points: array<int, array{label: string, value: float}>, from: ?string}
      */
     public function balance(string $kind, ?Category $category = null, ?Brand $brand = null): array
     {
@@ -146,6 +146,11 @@ class LookupService
         $monthStart = $now->copy()->startOfMonth();
         $from = $monthStart->copy()->subMonthsNoOverflow(self::BALANCE_MONTHS - 1);
         $signs = self::BALANCES[$kind] ?? self::BALANCES['net_worth'];
+
+        // Once there are accounts, a balance is what they hold (the Ledger's account totals)
+        if ($category === null && $brand === null && $this->ledger->hasAccounts()) {
+            return $this->accountBalance(array_key_exists($kind, self::BALANCES) ? $kind : 'net_worth', $from, $now, $monthStart);
+        }
 
         // A category or brand adds up as it is; a balance adds and takes away by kind of money
         $parts = match (true) {
@@ -179,6 +184,35 @@ class LookupService
             'total' => $until($now->format('Y-m-d')),
             'month_start' => $until($monthStart->copy()->subDay()->format('Y-m-d')),
             'points' => $points,
+            // Only a plain balance is the category formula; a category or brand just adds up its own transactions
+            'from' => $category === null && $brand === null ? 'categories' : null,
+        ];
+    }
+
+    /**
+     * balance() from the accounts: now, at the end of last month, and at the end of each month, this one's being now.
+     *
+     * @return array{total: float, month_start: float, points: array<int, array{label: string, value: float}>, from: string}
+     */
+    private function accountBalance(string $kind, Carbon $from, Carbon $now, Carbon $monthStart): array
+    {
+        $periods = $this->periods($from, $now, 'month');
+        $lastMonthEnd = $monthStart->copy()->subDay()->format('Y-m-d');
+        $days = collect($periods)->slice(0, -1)->pluck('end')->push($lastMonthEnd)->unique()->sort()->values()->push(null)->all();
+        $totals = array_combine(
+            array_map(fn (?string $day) => $day ?? 'now', $days),
+            $this->ledger->accountTotals($kind, $days)
+        );
+        $last = count($periods) - 1;
+
+        return [
+            'total' => round($totals['now'], 2),
+            'month_start' => round($totals[$lastMonthEnd], 2),
+            'points' => array_map(fn (array $period, int $i) => [
+                'label' => $period['label'],
+                'value' => round($i === $last ? $totals['now'] : $totals[$period['end']], 2),
+            ], $periods, array_keys($periods)),
+            'from' => 'accounts',
         ];
     }
 

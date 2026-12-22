@@ -2,6 +2,8 @@
 
 namespace Tests\Unit\Models;
 
+use App\Domains\Account\Models\Account;
+use App\Domains\Account\Models\BalanceCheck;
 use App\Domains\Brand\Models\Brand;
 use App\Domains\Budget\Models\Budget;
 use App\Domains\Category\Models\Category;
@@ -26,6 +28,8 @@ class MassAssignmentTest extends TestCase
             'sms id' => [Sms::class, 'id'],
             'sms fingerprint' => [Sms::class, 'fingerprint'],
             'budget id' => [Budget::class, 'id'],
+            'account id' => [Account::class, 'id'],
+            'balance check id' => [BalanceCheck::class, 'id'],
         ];
     }
 
@@ -41,7 +45,22 @@ class MassAssignmentTest extends TestCase
     {
         $category = Category::create(['name' => 'Groceries', 'type' => Category::EXPENSES, 'color' => 'green', 'icon' => 'cart']);
         $brand = Brand::create(['name' => 'Corner Market', 'category_id' => $category->id, 'aliases' => ['CORNER MKT']]);
-        $transaction = Transaction::create(['amount' => 12.5, 'brand_id' => $brand->id, 'note' => 'Milk', 'created_at' => '2026-03-04 10:00:00']);
+        $account = Account::create([
+            'name' => 'Everyday',
+            'kind' => Account::CREDIT_CARD,
+            'currency' => 'AED',
+            'numbers' => ['4821'],
+            'credit_limit' => 5000,
+            'statement_day' => 24,
+            'due_day' => 15,
+            'exclude_from_totals' => true,
+            'closed_on' => '2026-12-01',
+            'position' => 2,
+        ]);
+        $transaction = Transaction::create([
+            'amount' => 12.5, 'brand_id' => $brand->id, 'note' => 'Milk', 'created_at' => '2026-03-04 10:00:00',
+            'account_id' => $account->id, 'direction' => Transaction::IN, 'kind' => Transaction::STANDARD,
+        ]);
         $sms = Sms::create([
             'body' => 'Purchase of AED 12.50 at CORNER MKT',
             'meta' => ['data' => ['amount' => '12.50']],
@@ -49,6 +68,16 @@ class MassAssignmentTest extends TestCase
             'external_id' => 'guid-1',
             'sender' => 'BANK',
             'received_at' => '2026-03-04 10:00:00',
+        ]);
+        $check = BalanceCheck::create([
+            'account_id' => $account->id,
+            'at' => '2026-03-04 10:00:00',
+            'transaction_id' => $transaction->id,
+            'balance' => 87.5,
+            'source' => BalanceCheck::SMS,
+            'sms_id' => $sms->id,
+            'accepted_at' => '2026-03-05 10:00:00',
+            'meta' => ['available' => 4912.5],
         ]);
         $budget = Budget::create([
             'name' => 'Food',
@@ -66,5 +95,8 @@ class MassAssignmentTest extends TestCase
         $this->assertSame('guid-1', $sms->fresh()->external_id);
         $this->assertNotNull($sms->fresh()->fingerprint);
         $this->assertSame(Budget::MONTHLY, $budget->fresh()->reoccurrence);
+        $this->assertSame(['4821'], $account->fresh()->numbers);
+        $this->assertSame(Transaction::IN, $transaction->fresh()->direction);
+        $this->assertSame($sms->id, $check->fresh()->sms_id);
     }
 }

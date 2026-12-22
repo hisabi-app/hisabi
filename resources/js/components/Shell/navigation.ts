@@ -1,4 +1,5 @@
 import {
+    BankIcon,
     ChartLineUpIcon,
     GearSixIcon,
     HouseIcon,
@@ -9,11 +10,28 @@ import {
     type Icon,
 } from '@phosphor-icons/react';
 
+import type { AccountGroupKey, AccountKind } from '@/components/Accounts/types';
+
+// An open account in the sidebar
+export interface NavAccount {
+    id: number;
+    name: string;
+    kind: AccountKind;
+    group: AccountGroupKey;
+    // Held for assets, owed (positive) for debts
+    shown: number;
+    is_debt: boolean;
+    // Something to look at on its page (a gap, a card due soon)
+    attention: boolean;
+}
+
 export interface Navigation {
     // new: no transactions yet; early: less than a month of them; full: everything unlocked
     stage: 'new' | 'early' | 'full';
     has_budgets: boolean;
     counts: { budgets: number; brands: number };
+    // Open accounts in the Accounts page's order; missing from older servers
+    accounts?: NavAccount[];
 }
 
 export interface NavItem {
@@ -34,6 +52,9 @@ export const MAIN_ITEMS: NavItem[] = [
     { key: 'budgets', label: 'Budgets', href: '/budgets', route: 'budgets', icon: WalletIcon, count: 'budgets', visible: (nav) => nav.stage !== 'new' || nav.has_budgets },
     { key: 'insights', label: 'Insights', href: '/insights', route: 'insights', icon: ChartLineUpIcon, visible: (nav) => nav.stage === 'full' },
 ];
+
+// Phones reach the Accounts page from the dock's More sheet; laptops have the sidebar's Accounts group instead
+export const ACCOUNTS_ITEM: NavItem = { key: 'accounts', label: 'Accounts', href: '/accounts', route: 'accounts', icon: BankIcon };
 
 export const MANAGE_ITEMS: NavItem[] = [
     { key: 'brands', label: 'Brands', href: '/brands', route: 'brands', icon: StorefrontIcon, count: 'brands' },

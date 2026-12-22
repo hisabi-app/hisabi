@@ -1,0 +1,107 @@
+import type { Transaction } from '@/components/Home/types';
+
+export type AccountKind = 'current' | 'savings' | 'cash' | 'credit_card' | 'investment' | 'property' | 'loan';
+
+export type AccountGroupKey = 'cash' | 'cards' | 'investments' | 'property' | 'loans';
+
+export interface Account {
+    id: number;
+    name: string;
+    kind: AccountKind;
+    group: AccountGroupKey;
+    currency: string;
+    // Card and account numbers as they appear in SMS (3 to 6 digits)
+    numbers: string[];
+    // Credit cards and loans
+    is_debt: boolean;
+    // Investments, property and loans: their checks are valuations
+    valued_by_hand: boolean;
+    // What it adds to net worth (debts negative)
+    balance: number;
+    // What the screen shows: held for assets, owed (positive) for debts
+    shown: number;
+    credit_limit: number | null;
+    available: number | null;
+    statement_day: number | null;
+    due_day: number | null;
+    exclude_from_totals: boolean;
+    closed_on: string | null;
+    position: number;
+    has_checks: boolean;
+}
+
+export interface AccountGroup {
+    key: AccountGroupKey;
+    label: string;
+    // In shown units: cards and loans are what's owed
+    total: number;
+    accounts: Account[];
+}
+
+export interface AccountsIndex {
+    currency: string;
+    net_worth: number;
+    groups: AccountGroup[];
+    closed: Account[];
+}
+
+export interface BalancePoint {
+    date: string;
+    value: number;
+}
+
+export type CheckSource = 'typed' | 'sms' | 'statement' | 'ai';
+
+export interface BalanceCheck {
+    id: number;
+    at: string;
+    balance: number;
+    source: CheckSource;
+}
+
+export interface AccountDetail {
+    account: Account;
+    last_check: BalanceCheck | null;
+    // Not in the PR 1 contract: what a delete would touch, used by the confirmation when the server sends it
+    counts?: { transactions: number; checks: number };
+}
+
+export interface PastTransactions {
+    // Transactions without an account whose SMS name these numbers
+    count: number;
+    // Ones already on another account, which stay there
+    elsewhere: number;
+}
+
+export interface SavedAccount {
+    account: Account;
+    past: PastTransactions;
+}
+
+export type ActivityTransaction = Pick<Transaction, 'id' | 'amount' | 'note' | 'created_at' | 'brand'> & { direction: 'in' | 'out' };
+
+export type ActivityItem =
+    | { type: 'transaction'; key: string; at: string; balance_after: number; transaction: ActivityTransaction }
+    | { type: 'check'; key: string; at: string; id: number; balance: number; source: CheckSource };
+
+export interface ActivityPage {
+    items: ActivityItem[];
+    next: string | null;
+}
+
+export type NetWorthPeriod = '1y' | 'all';
+
+export type SeriesPeriod = '1m' | '6m' | '1y' | 'all';
+
+export interface AccountInput {
+    name: string;
+    kind: AccountKind;
+    numbers?: string[];
+    credit_limit?: number | null;
+    statement_day?: number | null;
+    due_day?: number | null;
+    exclude_from_totals?: boolean;
+    // New accounts only, in shown units (owed for debts): the starting balance check
+    balance?: number;
+    on?: string;
+}

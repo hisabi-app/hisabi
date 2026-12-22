@@ -6,6 +6,8 @@ import { cn } from '@/lib/utils';
 interface PanelProps extends Omit<React.HTMLAttributes<HTMLElement>, 'title'> {
     title?: React.ReactNode;
     count?: number;
+    // A figure at the end of the title row, such as a group's total
+    aside?: React.ReactNode;
     // A "See all" style link in the corner
     more?: { label: string; href?: string; onClick?: () => void };
     index?: number;
@@ -13,7 +15,7 @@ interface PanelProps extends Omit<React.HTMLAttributes<HTMLElement>, 'title'> {
 }
 
 // A white card with an optional title row; the building block of every page
-export default function Panel({ title, count, more, index, className, children, style, ...props }: PanelProps) {
+export default function Panel({ title, count, aside, more, index, className, children, style, ...props }: PanelProps) {
     const moreContent = more && (
         <>
             {more.label}
@@ -27,7 +29,7 @@ export default function Panel({ title, count, more, index, className, children, 
             style={index !== undefined ? ({ '--i': index, ...style } as React.CSSProperties) : style}
             {...props}
         >
-            {(title || more) && (
+            {(title || aside || more) && (
                 <div className="mb-1.5 flex items-center gap-2">
                     {title && <h2 className="text-base font-bold tracking-[-0.018em]">{title}</h2>}
                     {count !== undefined && count > 0 && (
@@ -35,6 +37,7 @@ export default function Panel({ title, count, more, index, className, children, 
                             {count}
                         </span>
                     )}
+                    {aside && <div className="ml-auto min-w-0">{aside}</div>}
                     {more?.href && (
                         <Link href={more.href} className="ml-auto inline-flex items-center gap-0.5 text-[13px] text-muted-foreground hover:text-foreground">
                             {moreContent}

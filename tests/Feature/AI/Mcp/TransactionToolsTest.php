@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\AI\Mcp;
 
+use App\Domains\Account\Models\Account;
 use App\Domains\AI\Mcp\HisabiServer;
 use App\Domains\AI\Mcp\Tools\AddTransaction;
 use App\Domains\AI\Mcp\Tools\ConfirmDelete;
@@ -77,6 +78,17 @@ class TransactionToolsTest extends TestCase
         $this->assertSame('Added 45.00 at Corner Shop', $change->description);
         $this->assertSame('Claude', $change->getProperty('app'));
         $this->assertSame($this->value($response, 'change.group'), $change->getProperty('group'));
+    }
+
+    public function test_an_income_brands_transaction_is_money_in(): void
+    {
+        $salary = Brand::factory()->create(['name' => 'Salary', 'category_id' => Category::factory()->create(['name' => 'Pay', 'type' => Category::INCOME])->id]);
+
+        HisabiServer::tool(AddTransaction::class, ['amount' => 9000, 'brand' => 'Salary', 'date' => '2026-12-01'])->assertOk();
+        HisabiServer::tool(AddTransaction::class, ['amount' => 45, 'brand' => 'Corner Shop', 'date' => '2026-12-02'])->assertOk();
+
+        $this->assertSame(Transaction::IN, Transaction::where('brand_id', $salary->id)->sole()->direction);
+        $this->assertSame(Transaction::OUT, Transaction::where('brand_id', $this->cornerShop->id)->sole()->direction);
     }
 
     public function test_a_brand_it_does_not_know_is_made_new_without_a_category(): void
@@ -506,6 +518,18 @@ class TransactionToolsTest extends TestCase
 
         $this->assertEquals($before, $this->snapshot());
         $this->assertSame($transaction->id, $sms->fresh()->transaction->id);
+    }
+
+    public function test_undoing_a_delete_is_refused_once_the_transactions_account_is_gone(): void
+    {
+        $account = Account::factory()->create(['name' => 'Everyday']);
+        $transaction = $this->transaction($this->cornerShop, 45, ['account_id' => $account->id]);
+        $group = $this->value(HisabiServer::tool(ConfirmDelete::class, ['confirmation_id' => $this->askToDelete($transaction)])->assertOk(), 'change.group');
+        $account->delete();
+
+        HisabiServer::tool(UndoChange::class, ['group' => $group])
+            ->assertHasErrors(["Account {$account->id} has been deleted since, so Transaction {$transaction->id} can't come back."]);
+        $this->assertNull($transaction->fresh());
     }
 
     private function askToDelete(Transaction $transaction): string

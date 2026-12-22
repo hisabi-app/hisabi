@@ -185,6 +185,19 @@ class ImportToolsTest extends TestCase
         $this->assertNull($this->lastChange());
     }
 
+    public function test_an_added_line_is_money_in_for_an_income_brand(): void
+    {
+        $response = $this->preview([
+            $this->line('2026-12-01', 15000, 'SALARY TRANSFER ACME TRADING', ['brand' => 'Salary']),
+            $this->line('2026-12-06', 80, 'CORNER SHOP DXB'),
+        ])->assertOk();
+
+        HisabiServer::tool(ApplyImport::class, ['preview_id' => $this->value($response, 'preview_id')])->assertOk();
+
+        $this->assertSame(Transaction::IN, Transaction::where('brand_id', $this->salary->id)->sole()->direction);
+        $this->assertSame(Transaction::OUT, Transaction::where('brand_id', $this->cornerShop->id)->sole()->direction);
+    }
+
     public function test_each_transaction_is_the_match_of_one_line_only(): void
     {
         // One coffee came in by SMS, the other didn't: the statement has both

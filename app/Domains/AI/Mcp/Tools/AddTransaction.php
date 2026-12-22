@@ -4,6 +4,7 @@ namespace App\Domains\AI\Mcp\Tools;
 
 use App\Domains\AI\Services\ChangeLog;
 use App\Domains\AI\Services\ChangeRecorder;
+use App\Domains\Transaction\Models\Transaction;
 use App\Domains\Transaction\Services\TransactionService;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Laravel\Mcp\Request;
@@ -83,9 +84,16 @@ class AddTransaction extends WriteTool
                 $change->created($brand);
             }
 
-            $transaction = $this->transactions->create(amount: $amount, brandId: $brand->id, createdAt: $date, note: $note);
+            $brand->loadMissing('category');
+            $transaction = $this->transactions->create(
+                amount: $amount,
+                brandId: $brand->id,
+                createdAt: $date,
+                note: $note,
+                direction: Transaction::directionFor($brand->category?->type),
+            );
             $change->created($transaction);
-            $transaction->setRelation('brand', $brand->loadMissing('category'));
+            $transaction->setRelation('brand', $brand);
 
             return [
                 'transaction' => $transaction,

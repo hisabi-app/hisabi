@@ -45,7 +45,7 @@ class SmsTransactionProcessor implements SmsTransactionProcessorContract
         $smsModel->fill($attributes);
         $smsModel->setDefaultDateIfNotFound($defaultDate);
 
-        if($template && $transaction = Transaction::tryCreateFromSms($smsModel)) {
+        if($template && $transaction = Transaction::tryCreateFromSms($smsModel, $template)) {
             $smsModel['transaction_id'] = $transaction->id;
         }
 
@@ -65,8 +65,8 @@ class SmsTransactionProcessor implements SmsTransactionProcessorContract
             ->values()
             ->all();
 
-        $blockSizes = collect(config('hisabi.sms_templates'))
-            ->map(fn ($template) => substr_count($template, "\n") + 1)
+        $blockSizes = SmsTemplates::all()
+            ->map(fn (array $template) => SmsTemplates::lines($template['body']))
             ->filter(fn ($size) => $size > 1)
             ->unique()
             ->sortDesc();

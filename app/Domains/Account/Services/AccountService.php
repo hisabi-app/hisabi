@@ -1,0 +1,568 @@
+<?php
+
+namespace App\Domains\Account\Services;
+
+use App\BusinessLogic\SmsTemplates;
+use App\Domains\Account\Models\Account;
+use App\Domains\Account\Models\BalanceCheck;
+use App\Domains\Transaction\Models\Transaction;
+use App\Domains\Transaction\Services\Ledger;
+use Carbon\Carbon;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Collection as EloquentCollection;
+use Illuminate\Database\Eloquent\ModelNotFoundException;
+use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
+
+class AccountService
+{
+    public const PERIODS = ['1m', '6m', '1y', 'all'];
+    public const NET_WORTH_PERIODS = ['1y', 'all'];
+
+    // Transactions on an account's page at a time
+    public const ACTIVITY_PAGE = 50;
+
+    // Stands for the account being added or edited while past transactions are matched
+    private const ASKED = 0;
+
+    public function __construct(
+        private readonly Ledger $ledger
+    ) {}
+
+    /**
+     * Every account with its balance, open ones by group, closed ones apart, and net worth: what the
+     * Accounts page shows. Three queries, however many accounts.
+     *
+     * @return array{net_worth: float, groups: array<int, array{key: string, label: string, total: float, accounts: Collection<int, Account>}>, closed: Collection<int, Account>}
+     */
+    public function overview(): array
+    {
+        $accounts = $this->sorted($this->ledger->withBalances());
+        $open = $accounts->reject(fn (Account $account) => $account->isClosed());
+        $counted = fn (Account $account) => ! $account->exclude_from_totals;
+
+        $groups = [];
+        foreach (Account::GROUPS as $key => $kinds) {
+            $members = $open->filter(fn (Account $account) => $account->group() === $key)->values();
+
+            if ($members->isEmpty()) {
+                continue;
+            }
+
+            $groups[] = [
+                'key' => $key,
+                'label' => Account::GROUP_LABELS[$key],
+                // In shown units: what cards and loans owe, as a positive amount
+                'total' => round($members->filter($counted)->sum(fn (Account $account) => $account->shown()), 3) + 0.0,
+                'accounts' => $members,
+            ];
+        }
+
+        return [
+            'net_worth' => round($open->filter($counted)->sum(fn (Account $account) => $account->balance()), 3) + 0.0,
+            'groups' => $groups,
+            'closed' => $accounts->filter(fn (Account $account) => $account->isClosed())->values(),
+        ];
+    }
+
+    /**
+     * The open accounts for the sidebar, in the Accounts page's order, with their balances: three queries.
+     *
+     * @return array<int, array{id: int, name: string, kind: string, group: string, shown: float, is_debt: bool, attention: bool}>
+     */
+    public function navigation(): array
+    {
+        return $this->sorted($this->ledger->withBalances(Account::query()->open()))
+            ->map(fn (Account $account) => [
+                'id' => $account->id,
+                'name' => $account->name,
+                'kind' => $account->kind,
+                'group' => $account->group(),
+                'shown' => $account->shown(),
+                'is_debt' => $account->isDebt(),
+                // Gaps and due dates come later
+                'attention' => false,
+            ])
+            ->values()
+            ->all();
+    }
+
+    /**
+     * One account with its balance now.
+     */
+    public function find(int $id): Account
+    {
+        $account = $this->ledger->withBalances(Account::query()->whereKey($id))->first();
+
+        if (! $account) {
+            throw (new ModelNotFoundException)->setModel(Account::class, [$id]);
+        }
+
+        return $account;
+    }
+
+    /**
+     * The check the balance now starts from: the latest one.
+     */
+    public function lastCheck(Account $account): ?BalanceCheck
+    {
+        return $this->ledger->latestCheck($account->id);
+    }
+
+    /**
+     * How many transactions are on the account and how many checks it has: what deleting it would leave
+     * without an account, and remove.
+     *
+     * @return array{transactions: int, checks: int}
+     */
+    public function counts(Account $account): array
+    {
+        return [
+            'transactions' => Transaction::query()->where('account_id', $account->id)->count(),
+            'checks' => BalanceCheck::query()->where('account_id', $account->id)->count(),
+        ];
+    }
+
+    /**
+     * A new account. $balance, as the screen shows it (owed for a debt), becomes its first check, at the end of
+     * $on (today without it), or at $time on the owner's own today so later transactions that day still count.
+     *
+     * @param  array<int, string|int>  $numbers
+     */
+    public function create(
+        string $name,
+        string $kind,
+        array $numbers = [],
+        ?float $creditLimit = null,
+        ?int $statementDay = null,
+        ?int $dueDay = null,
+        bool $excludeFromTotals = false,
+        ?float $balance = null,
+        ?string $on = null,
+        ?string $time = null,
+    ): Account {
+        $numbers = $this->checkedNumbers($numbers);
+
+        $account = Account::create([
+            'name' => $name,
+            'kind' => $kind,
+            'currency' => config('hisabi.currency'),
+            'numbers' => $numbers,
+            'credit_limit' => $creditLimit,
+            'statement_day' => $statementDay,
+            'due_day' => $dueDay,
+            'exclude_from_totals' => $excludeFromTotals,
+            // Last in its group
+            'position' => (int) Account::query()->whereIn('kind', Account::GROUPS[Account::groupOf($kind)])->max('position') + 1,
+        ]);
+
+        if ($balance !== null) {
+            $this->addCheck($account, $balance, $on ?? Carbon::today()->toDateString(), $time);
+        }
+
+        return $this->find($account->id);
+    }
+
+    /**
+     * Changes the fields given (name, kind, numbers, credit_limit, statement_day, due_day, exclude_from_totals);
+     * a field given as null is cleared.
+     */
+    public function update(int $id, array $changes): Account
+    {
+        $account = Account::query()->lockForUpdate()->findOrFail($id);
+        $fields = array_intersect_key($changes, array_flip(['name', 'kind', 'numbers', 'credit_limit', 'statement_day', 'due_day', 'exclude_from_totals']));
+
+        if (array_key_exists('numbers', $fields)) {
+            $fields['numbers'] = $this->checkedNumbers($fields['numbers'] ?? [], $account->id);
+        }
+
+        if (array_key_exists('exclude_from_totals', $fields)) {
+            $fields['exclude_from_totals'] = (bool) $fields['exclude_from_totals'];
+        }
+
+        $account->update($fields);
+
+        return $this->find($account->id);
+    }
+
+    /**
+     * Closed on $on (today without it): off the sidebar and pickers, still counted in the months before, and
+     * still found by its numbers, so a late SMS lands on it.
+     */
+    public function close(int $id, ?string $on = null): Account
+    {
+        Account::query()->findOrFail($id)->update(['closed_on' => $on ?? Carbon::today()->toDateString()]);
+
+        return $this->find($id);
+    }
+
+    public function reopen(int $id): Account
+    {
+        Account::query()->findOrFail($id)->update(['closed_on' => null]);
+
+        return $this->find($id);
+    }
+
+    /**
+     * Never cascades: the account's transactions stay, without an account, and its checks go. Returns what changed.
+     *
+     * @return array{account: Account, transaction_ids: array<int, int>, checks: array<int, array<string, mixed>>}
+     */
+    public function delete(int $id): array
+    {
+        $account = Account::query()->lockForUpdate()->findOrFail($id);
+
+        $transactionIds = Transaction::query()->where('account_id', $id)->orderBy('id')->pluck('id')->all();
+        Transaction::query()->where('account_id', $id)->update(['account_id' => null]);
+
+        $checks = DB::table('balance_checks')->where('account_id', $id)->orderBy('id')->get()->map(fn ($row) => (array) $row)->all();
+        BalanceCheck::query()->where('account_id', $id)->delete();
+
+        // Through Eloquent, so the matcher drops the account from its list
+        $account->delete();
+
+        return [
+            'account' => $account,
+            'transaction_ids' => $transactionIds,
+            'checks' => $checks,
+        ];
+    }
+
+    /**
+     * "On $on the balance was $balance", as the screen shows it (owed for a debt): a check at the end of that
+     * day, or at $time (the owner's own wall clock) when $on is their today, so a transaction typed in later
+     * the same day still counts.
+     */
+    public function addCheck(Account $account, float $balance, string $on, ?string $time = null, string $source = BalanceCheck::TYPED): BalanceCheck
+    {
+        return BalanceCheck::create([
+            'account_id' => $account->id,
+            'at' => Carbon::parse($on)->format('Y-m-d') . ' ' . ($time ?? '23:59:59'),
+            'balance' => $balance,
+            'source' => $source,
+        ]);
+    }
+
+    /**
+     * Removes a check; returns its account.
+     */
+    public function deleteCheck(int $id): Account
+    {
+        $check = BalanceCheck::query()->findOrFail($id);
+        $check->delete();
+
+        return $this->find($check->account_id);
+    }
+
+    /**
+     * Transactions without an account whose SMS names one of $numbers, and how many of them are on another
+     * account already (left alone). $accountId is the account being edited, whose own numbers $numbers replace.
+     *
+     * @param  array<int, string|int>  $numbers
+     * @return array{count: int, elsewhere: int}
+     */
+    public function pastTransactions(array $numbers, ?int $accountId = null): array
+    {
+        [$unassigned, $elsewhere] = $this->matchPast($numbers, $accountId);
+
+        return ['count' => count($unassigned), 'elsewhere' => $elsewhere];
+    }
+
+    /**
+     * Puts the transactions without an account whose SMS names one of the account's numbers on it. Returns how many moved.
+     */
+    public function assignPast(int $id): int
+    {
+        $account = Account::query()->findOrFail($id);
+        [$unassigned] = $this->matchPast($account->numbers ?? [], $account->id);
+        $moved = 0;
+
+        // Moved rows take the direction a new SMS would get: the migration's backfill could only guess it from the brand.
+        // preserveKeys: groupBy re-indexes a group from 0 otherwise, losing the transaction ids its keys are
+        foreach (collect($unassigned)->groupBy(fn (string $direction) => $direction, true) as $direction => $group) {
+            foreach (array_chunk($group->keys()->all(), 1000) as $ids) {
+                $moved += Transaction::query()->whereIn('id', $ids)->whereNull('account_id')->update(['account_id' => $account->id, 'direction' => $direction]);
+            }
+        }
+
+        return $moved;
+    }
+
+    /**
+     * A page of an account's activity, newest first: up to 50 transactions, each with the balance right after it,
+     * and the checks among them. $before is the cursor the previous page gave.
+     *
+     * @return array{items: array<int, array{type: string, at: Carbon, balance: float, transaction?: Transaction, check?: BalanceCheck}>, next: ?string}
+     */
+    public function activity(Account $account, ?string $before = null): array
+    {
+        $cursor = self::fromCursor($before);
+
+        $transactions = $this->ledger->ofAccount($account->id)
+            ->with('brand.category')
+            ->when($cursor !== null, fn (Builder $query) => $query->where(fn (Builder $query) => $query
+                ->where('created_at', '<', $cursor[0])
+                ->orWhere(fn (Builder $query) => $query->where('created_at', '=', $cursor[0])->where('id', '<', $cursor[1]))))
+            ->orderByDesc('created_at')
+            ->orderByDesc('id')
+            ->limit(self::ACTIVITY_PAGE + 1)
+            ->get();
+
+        $more = $transactions->count() > self::ACTIVITY_PAGE;
+        $page = $transactions->take(self::ACTIVITY_PAGE);
+        $oldest = $more ? $page->last() : null;
+        $oldestPlace = $oldest ? [$oldest->created_at->format('Y-m-d H:i:s'), $oldest->id] : null;
+
+        // The checks between this page's oldest transaction and the previous page's; the last page takes every one before
+        $checks = $this->ledger->checksBetween($account->id, $oldestPlace, $cursor);
+
+        // Walked from the balance just before the page, oldest first: a transaction adds its flow, a check sets the balance
+        $balance = $oldestPlace
+            ? $this->ledger->balanceAt($account, $oldestPlace[0], $oldestPlace[1] - 1)
+            : $this->ledger->balanceAt($account, '0001-01-01 00:00:00', 0);
+
+        $items = $page->map(fn (Transaction $transaction) => [
+            'sort' => [$transaction->created_at->format('Y-m-d H:i:s'), $transaction->id, 0, 0],
+            'type' => 'transaction',
+            'transaction' => $transaction,
+        ])->concat($checks->map(fn (BalanceCheck $check) => [
+            'sort' => [(string) $check->place_time, (int) $check->place_id, 1, $check->id],
+            'type' => 'check',
+            'check' => $check,
+        ]))->sort(fn (array $a, array $b) => $a['sort'] <=> $b['sort'])->values()->map(function (array $item) use ($account, &$balance) {
+            if ($item['type'] === 'transaction') {
+                $balance += Ledger::flowOf($item['transaction']);
+
+                return ['type' => 'transaction', 'at' => $item['transaction']->created_at, 'balance' => $account->toShown(round($balance, 3)), 'transaction' => $item['transaction']];
+            }
+
+            $balance = $account->fromShown($item['check']->balance);
+
+            return ['type' => 'check', 'at' => $item['check']->at, 'balance' => $item['check']->balance, 'check' => $item['check']];
+        });
+
+        return [
+            'items' => $items->reverse()->values()->all(),
+            'next' => $oldest ? self::toCursor($oldest) : null,
+        ];
+    }
+
+    /**
+     * An account's balance over a period, as the screen shows it: every day for a month, every week for six
+     * months, and month ends for a year or all of it, from the first day it has anything; the last point is now.
+     *
+     * @return array<int, array{date: string, value: float}>
+     */
+    public function series(Account $account, string $period): array
+    {
+        $first = $this->ledger->firstDay([$account->id]);
+
+        if ($first === null) {
+            return [];
+        }
+
+        $days = $this->days($period, $first);
+        $values = $this->ledger->series([$account], $days)[$account->id];
+
+        return $this->points($days, array_map(fn (float $value) => $account->toShown($value), $values));
+    }
+
+    /**
+     * Net worth at each month end, from the first month any counted account has a transaction or a check (the last
+     * year's at most for 1y); the last point is now. Asset-style.
+     *
+     * @return array<int, array{date: string, value: float}>
+     */
+    public function netWorthSeries(string $period): array
+    {
+        $first = $this->ledger->firstAccountDay('net_worth');
+
+        if ($first === null) {
+            return [];
+        }
+
+        $days = $this->days($period, $first);
+
+        return $this->points($days, $this->ledger->accountTotals('net_worth', $days));
+    }
+
+    /**
+     * The accounts in the order the pages list them: by group, then position, then name.
+     *
+     * @param  EloquentCollection<int, Account>  $accounts
+     * @return EloquentCollection<int, Account>
+     */
+    private function sorted(EloquentCollection $accounts): EloquentCollection
+    {
+        $groups = array_flip(array_keys(Account::GROUPS));
+
+        return $accounts->sortBy([
+            fn (Account $a, Account $b) => $groups[$a->group()] <=> $groups[$b->group()],
+            fn (Account $a, Account $b) => $a->position <=> $b->position,
+            fn (Account $a, Account $b) => strcasecmp($a->name, $b->name),
+            fn (Account $a, Account $b) => $a->id <=> $b->id,
+        ])->values();
+    }
+
+    /**
+     * The days a period's points fall on ('Y-m-d', oldest first) from its first day with anything, then null for now.
+     *
+     * @return array<int, ?string>
+     */
+    private function days(string $period, string $first): array
+    {
+        $today = Carbon::today();
+        $first = Carbon::parse($first)->startOfDay();
+        $start = match ($period) {
+            '1m' => $today->copy()->subMonthNoOverflow(),
+            '6m' => $today->copy()->subMonthsNoOverflow(6),
+            '1y' => $today->copy()->startOfMonth()->subMonthsNoOverflow(11),
+            default => $first,
+        };
+        $cursor = $start->max($first);
+        $days = [];
+
+        while (true) {
+            $end = match ($period) {
+                '1m' => $cursor->copy(),
+                '6m' => $cursor->copy()->endOfWeek(Carbon::SUNDAY),
+                default => $cursor->copy()->endOfMonth(),
+            };
+
+            if ($end->toDateString() >= $today->toDateString()) {
+                break;
+            }
+
+            $days[] = $end->toDateString();
+            $cursor = $end->copy()->addDay()->startOfDay();
+        }
+
+        $days[] = null;
+
+        return $days;
+    }
+
+    /**
+     * @param  array<int, ?string>  $days
+     * @param  array<int, float>  $values
+     * @return array<int, array{date: string, value: float}>
+     */
+    private function points(array $days, array $values): array
+    {
+        $today = Carbon::today()->toDateString();
+
+        return array_map(fn (?string $day, float $value) => ['date' => $day ?? $today, 'value' => $value], $days, $values);
+    }
+
+    /**
+     * Digits only, 3 to 6 of them, each number on one account: 422 on numbers otherwise.
+     *
+     * @param  array<int, string|int>  $numbers
+     * @return array<int, string>
+     */
+    private function checkedNumbers(array $numbers, ?int $accountId = null): array
+    {
+        $numbers = array_values(array_unique(array_map(fn ($number) => trim((string) $number), $numbers)));
+
+        foreach ($numbers as $number) {
+            if (! preg_match('/^\d{' . AccountMatcher::MIN_DIGITS . ',' . AccountMatcher::MAX_DIGITS . '}$/', $number)) {
+                throw ValidationException::withMessages(['numbers' => "{$number} isn't a card or account number: 3 to 6 digits, as the SMS shows them."]);
+            }
+        }
+
+        if ($numbers === []) {
+            return [];
+        }
+
+        $others = Account::query()->when($accountId !== null, fn (Builder $query) => $query->whereKeyNot($accountId))->get(['id', 'name', 'numbers']);
+
+        foreach ($others as $other) {
+            foreach ($numbers as $number) {
+                if (in_array($number, array_map('strval', $other->numbers ?? []), true)) {
+                    throw ValidationException::withMessages(['numbers' => "{$number} is already on {$other->name}."]);
+                }
+            }
+        }
+
+        return $numbers;
+    }
+
+    /**
+     * Reads every stored SMS that made a transaction, a chunk at a time, and finds the ones whose numbers point at
+     * $numbers (the {account} first, then the {card}, with every other account's numbers in play too, as AccountMatcher
+     * reads a new SMS). Returns those without an account (id => the direction a new SMS would get: the template
+     * stored at parse time, or the transaction's own stored direction when no template matches it any more), and
+     * how many are on another account.
+     *
+     * @return array{0: array<int, string>, 1: int}
+     */
+    private function matchPast(array $numbers, ?int $accountId): array
+    {
+        $numbers = array_values(array_filter(array_map(fn ($number) => trim((string) $number), $numbers), fn ($number) => $number !== ''));
+
+        if ($numbers === []) {
+            return [[], 0];
+        }
+
+        $owners = [];
+        $others = Account::query()->when($accountId !== null, fn (Builder $query) => $query->whereKeyNot($accountId))->get(['id', 'numbers']);
+        foreach ($others as $other) {
+            foreach ($other->numbers ?? [] as $number) {
+                $owners[(string) $number] ??= $other->id;
+            }
+        }
+        foreach ($numbers as $number) {
+            $owners[$number] = self::ASKED;
+        }
+
+        $unassigned = [];
+        $elsewhere = [];
+
+        DB::table('sms')
+            ->join('transactions', 'transactions.id', '=', 'sms.transaction_id')
+            ->when($accountId !== null, fn ($query) => $query->where(fn ($query) => $query
+                ->whereNull('transactions.account_id')
+                ->orWhere('transactions.account_id', '!=', $accountId)))
+            ->select('sms.id', 'sms.meta', 'transactions.id as transaction_id', 'transactions.account_id', 'transactions.direction')
+            ->chunkById(1000, function (Collection $rows) use ($owners, &$unassigned, &$elsewhere) {
+                foreach ($rows as $row) {
+                    $meta = json_decode((string) $row->meta, true);
+                    $data = is_array($meta) ? ($meta['data'] ?? []) : [];
+
+                    if (! is_array($data) || AccountMatcher::ownerOf($data, $owners) !== self::ASKED) {
+                        continue;
+                    }
+
+                    if ($row->account_id === null) {
+                        // The migration's backfill could only guess the direction from the brand; the template it
+                        // was parsed against (its body, kept in meta) says it properly, when it's still configured
+                        $direction = (is_array($meta) ? SmsTemplates::directionOf((string) ($meta['body'] ?? '')) : null) ?? $row->direction;
+                        $unassigned[(int) $row->transaction_id] = $direction;
+                    } else {
+                        $elsewhere[(int) $row->transaction_id] = true;
+                    }
+                }
+            }, 'sms.id', 'id');
+
+        return [$unassigned, count($elsewhere)];
+    }
+
+    // The place of a page's oldest transaction, which the next page starts before: YmdHis-id
+    private static function toCursor(Transaction $transaction): string
+    {
+        return $transaction->created_at->format('YmdHis') . '-' . $transaction->id;
+    }
+
+    /**
+     * @return ?array{0: string, 1: int}
+     */
+    private static function fromCursor(?string $cursor): ?array
+    {
+        if ($cursor === null || ! preg_match('/^(\d{14})-(\d+)$/', $cursor, $parts)) {
+            return null;
+        }
+
+        return [Carbon::createFromFormat('YmdHis', $parts[1])->format('Y-m-d H:i:s'), (int) $parts[2]];
+    }
+}

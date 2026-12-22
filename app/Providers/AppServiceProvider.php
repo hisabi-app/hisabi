@@ -3,6 +3,8 @@
 namespace App\Providers;
 
 use App\BusinessLogic\SmsParser;
+use App\Domains\Account\Models\Account;
+use App\Domains\Account\Services\AccountMatcher;
 use App\Domains\AI\Mcp\Registrar;
 use App\Http\Controllers\OAuth\ApproveAuthorizationController;
 use App\Domains\Brand\Models\Brand;
@@ -38,8 +40,9 @@ class AppServiceProvider extends ServiceProvider
         $this->app->bind(SmsTemplateDetectorContract::class, SmsTemplateDetector::class);
         $this->app->bind(SmsTransactionProcessorContract::class, SmsTransactionProcessor::class);
 
-        // One per request or queue job, so a sync of many messages reads the brands once
+        // One per request or queue job, so a sync of many messages reads the brands (and accounts) once
         $this->app->scoped(BrandMatcher::class);
+        $this->app->scoped(AccountMatcher::class);
 
         // AI apps sign in with OAuth (Passport) and talk to the MCP server: Hisabi's scopes in discovery,
         // and an approval that can grant fewer of them than asked ("See only")
@@ -60,6 +63,10 @@ class AppServiceProvider extends ServiceProvider
         // A brand added, renamed, given new aliases or deleted is matched from the next SMS on
         Brand::saved(fn () => $this->app->make(BrandMatcher::class)->forget());
         Brand::deleted(fn () => $this->app->make(BrandMatcher::class)->forget());
+
+        // An account added, given new numbers, or deleted is matched from the next SMS on
+        Account::saved(fn () => $this->app->make(AccountMatcher::class)->forget());
+        Account::deleted(fn () => $this->app->make(AccountMatcher::class)->forget());
 
         // A brand made inside a rolled-back savepoint (a sync message that lost a race) no longer exists
         Event::listen(TransactionRolledBack::class, fn () => $this->app->make(BrandMatcher::class)->forget());

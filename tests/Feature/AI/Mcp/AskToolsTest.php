@@ -2,6 +2,8 @@
 
 namespace Tests\Feature\AI\Mcp;
 
+use App\Domains\Account\Models\Account;
+use App\Domains\Account\Models\BalanceCheck;
 use App\Domains\AI\Mcp\HisabiServer;
 use App\Domains\AI\Mcp\Tools\Balance;
 use App\Domains\AI\Mcp\Tools\Breakdown;
@@ -180,6 +182,7 @@ class AskToolsTest extends TestCase
             ->assertStructuredContentCount(12, 'month_ends')
             ->assertStructuredContentPaths([
                 'kind' => 'savings',
+                'from' => 'categories',
                 'balance' => 1500,
                 'change_this_month' => '500 more than at the start of November',
                 'month_ends.10' => ['month' => '2026-10', 'balance' => 1000],
@@ -193,7 +196,17 @@ class AskToolsTest extends TestCase
         // 5000 income, less 650 + 400 + 900 spent
         HisabiServer::tool(Balance::class, [])
             ->assertOk()
-            ->assertStructuredContentPaths(['kind' => 'net_worth', 'balance' => 3050]);
+            ->assertStructuredContentPaths(['kind' => 'net_worth', 'from' => 'categories', 'balance' => 3050]);
+    }
+
+    public function test_balance_comes_from_the_accounts_once_one_counts(): void
+    {
+        $account = Account::factory()->create(['kind' => Account::CURRENT]);
+        BalanceCheck::create(['account_id' => $account->id, 'at' => '2026-11-01 23:59:59', 'balance' => 2000, 'source' => BalanceCheck::TYPED]);
+
+        HisabiServer::tool(Balance::class, [])
+            ->assertOk()
+            ->assertStructuredContentPaths(['kind' => 'net_worth', 'from' => 'accounts', 'balance' => 2000]);
     }
 
     public function test_balance_refuses_an_unknown_kind_or_brand(): void
