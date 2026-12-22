@@ -24,7 +24,10 @@ use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
     'Finds transactions, with their ids for changing or deleting one: by text (in the brand name or the note), brand, category, '
     . 'kind of money, account, amount and days, latest or largest first. Each comes with its day, amount, brand, category, kind, '
     . 'account, direction (out or in on its account) and note; with how many matched in all. Use "No brand" as the brand for '
-    . 'transactions whose brand was deleted, and "none" as the account for those on no account.'
+    . 'transactions whose brand was deleted, and "none" as the account for those on no account. A side of a transfer between the '
+    . 'owner\'s accounts (never spending or income) has "Transfer" for its brand and comes with its transfer: its id, label (Transfer, '
+    . 'Card payment or Loan payment), the accounts it went from and to, the other side\'s id, and whether it\'s still waiting for that '
+    . 'side or to an account the owner doesn\'t track (untracked); kind "transfer" lists only those, "standard" every other.'
 )]
 #[IsReadOnly]
 class FindTransactions extends AskTool
@@ -44,6 +47,7 @@ class FindTransactions extends AskTool
             'category' => $schema->string()->description('A category name.'),
             'type' => $schema->string()->enum(array_keys(LookupService::TYPES))->description('The kind of money. Every kind by default.'),
             'account' => $schema->string()->description('An account\'s name or id (list_accounts), or "none" for transactions on no account.'),
+            'kind' => $schema->string()->enum([Transaction::TRANSFER, Transaction::STANDARD])->description('transfer for the sides of transfers between the owner\'s accounts only, standard for every other transaction. Both by default.'),
             'amount' => $schema->number()->description('An exact amount.'),
             'min_amount' => $schema->number()->description('The smallest amount.'),
             'max_amount' => $schema->number()->description('The largest amount.'),
@@ -66,8 +70,10 @@ class FindTransactions extends AskTool
             'min_amount' => ['nullable', 'numeric'],
             'max_amount' => ['nullable', 'numeric'],
             'sort' => ['nullable', 'in:latest,largest'],
+            'kind' => ['nullable', Rule::in([Transaction::TRANSFER, Transaction::STANDARD])],
         ], [
             'type.in' => 'The type is one of ' . implode(', ', $types) . '.',
+            'kind.in' => 'The kind is transfer or standard.',
             'numeric' => 'Amounts are numbers, like 45.5.',
             'sort.in' => 'Sort is latest or largest.',
         ]);
@@ -80,6 +86,7 @@ class FindTransactions extends AskTool
         $type = $request->string('type')->value();
         $account = $this->accountFilter($request);
         $amount = $request->get('amount');
+        $kind = $request->string('kind')->value();
         $limit = $this->limit($request, 20, self::MAX_ROWS);
 
         $query = Transaction::query()
@@ -90,6 +97,7 @@ class FindTransactions extends AskTool
             ->when($brand, fn (Builder $query) => $query->where('brand_id', $brand->id))
             ->when($category, fn (Builder $query) => $query->whereHas('brand', fn (Builder $brand) => $brand->where('category_id', $category->id)))
             ->when($type !== '', fn (Builder $query) => $query->whereHas('brand.category', fn (Builder $category) => $category->where('type', LookupService::TYPES[$type])))
+            ->when($kind !== '', fn (Builder $query) => $query->where('kind', $kind))
             ->when($account !== null, fn (Builder $query) => $account === self::NO_ACCOUNT
                 ? $query->whereNull('account_id')
                 : $query->where('account_id', $account->id))
@@ -105,6 +113,8 @@ class FindTransactions extends AskTool
             ->orderByDesc('id')
             ->limit($limit)
             ->get();
+        // What each leg's transfer is drawn from, for all of them at once (none without legs)
+        Transaction::loadTransfers($rows);
 
         return $this->answer([
             // Counted only when the list was cut short

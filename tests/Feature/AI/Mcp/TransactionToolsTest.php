@@ -450,7 +450,7 @@ class TransactionToolsTest extends TestCase
         );
 
         HisabiServer::tool(DeleteTransaction::class, ['id' => $transfer->out_transaction_id])
-            ->assertHasErrors(['This is one side of a transfer between your accounts; change or delete the transfer in Hisabi.']);
+            ->assertHasErrors(["This is one side of a transfer between your accounts, which is deleted whole: call delete_transfer with transaction_id {$transfer->out_transaction_id}"]);
 
         // Refused before PendingDeletes::hold(), so no confirmation id was ever handed out for this leg
         $this->assertNotNull(Transaction::find($transfer->out_transaction_id));
@@ -543,7 +543,7 @@ class TransactionToolsTest extends TestCase
         app(TransferService::class)->link($transaction->id, $counterpart->id);
 
         HisabiServer::tool(ConfirmDelete::class, ['confirmation_id' => $confirmation])
-            ->assertHasErrors(['This is one side of a transfer between your accounts; change or delete the transfer in Hisabi.']);
+            ->assertHasErrors(["call delete_transfer with transaction_id {$transaction->id}"]);
 
         $this->assertNotNull($transaction->fresh());
         $this->assertTrue($transaction->fresh()->isLeg());

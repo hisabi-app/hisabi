@@ -715,10 +715,16 @@ class AccountService
     }
 
     /**
-     * The direction each of these transactions' stored SMS says now (SmsTemplates::directionOf on the template
-     * body kept in its meta at parse time): id => direction, left out when a transaction has no SMS or its
-     * template isn't configured any more, so a caller falls back to the transaction's own stored direction.
-     * One query over sms.transaction_id IN $ids. Shared by matchPast() and TransactionService.
+     * The stored direction under which each of these transactions moves the way its template really says now
+     * (SmsTemplates::directionOf on the template body kept in its meta at parse time): id => direction, left out
+     * when a transaction has no SMS or its template isn't configured any more, so a caller falls back to the
+     * transaction's own stored direction. A refund or its mirror is kept negative by Transaction::shape() with
+     * the opposite direction (B5); writing the template's raw direction over that unchanged amount would flip
+     * which way it reads (movesIn()), so the template's direction is flipped back too when the stored amount is
+     * negative, keeping it equal to what the SMS really said (B1). One query over sms.transaction_id IN $ids,
+     * joined to the transactions for their amount (MySQL gives a decimal column back as a string). Shared by
+     * matchPast() and TransactionService (update() and changeAccount()), which write it over the stored amount
+     * unchanged.
      *
      * @param  array<int, int>  $ids
      * @return array<int, string>
@@ -731,14 +737,25 @@ class AccountService
 
         $directions = [];
 
-        DB::table('sms')->whereIn('transaction_id', $ids)->select('transaction_id', 'meta')->get()->each(function ($row) use (&$directions) {
-            $meta = json_decode((string) $row->meta, true);
-            $direction = is_array($meta) ? SmsTemplates::directionOf((string) ($meta['body'] ?? '')) : null;
+        DB::table('sms')
+            ->join('transactions', 'transactions.id', '=', 'sms.transaction_id')
+            ->whereIn('sms.transaction_id', $ids)
+            ->select('sms.transaction_id', 'sms.meta', 'transactions.amount')
+            ->get()
+            ->each(function ($row) use (&$directions) {
+                $meta = json_decode((string) $row->meta, true);
+                $direction = is_array($meta) ? SmsTemplates::directionOf((string) ($meta['body'] ?? '')) : null;
 
-            if ($direction !== null) {
-                $directions[(int) $row->transaction_id] = $direction;
-            }
-        });
+                if ($direction === null) {
+                    return;
+                }
+
+                // B1: a refund (or its mirror) is stored with the opposite sign by shape(); flip the template's
+                // raw direction here too, so writing it back over that unchanged amount still reads the real way
+                $directions[(int) $row->transaction_id] = (float) $row->amount < 0
+                    ? ($direction === Transaction::IN ? Transaction::OUT : Transaction::IN)
+                    : $direction;
+            });
 
         return $directions;
     }

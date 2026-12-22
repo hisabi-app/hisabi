@@ -10,7 +10,7 @@ use Illuminate\Support\Str;
  * Deletes made by AI apps take two steps: a delete_* tool holds what it would delete here and answers with a
  * confirmation id, and confirm_delete takes it back once the person has agreed in their app. A pending delete
  * is kept in the cache by its kind (a delete_* tool's KIND: 'transaction', 'budget', 'brand', 'category',
- * 'account', or merge_brands' 'merge') and the row's id, for the same user and app only, for a few minutes, and can be taken once.
+ * 'account', 'transfer', or merge_brands' 'merge') and the row's id, for the same user and app only, for a few minutes, and can be taken once.
  */
 class PendingDeletes
 {

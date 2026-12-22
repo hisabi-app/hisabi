@@ -6,6 +6,7 @@ use App\Domains\AI\Mcp\HisabiServer;
 use App\Domains\AI\Mcp\Tools\AddBalanceCheck;
 use App\Domains\AI\Mcp\Tools\AddSms;
 use App\Domains\AI\Mcp\Tools\AddTransaction;
+use App\Domains\AI\Mcp\Tools\AddTransfer;
 use App\Domains\AI\Mcp\Tools\ApplyImport;
 use App\Domains\AI\Mcp\Tools\Balance;
 use App\Domains\AI\Mcp\Tools\Breakdown;
@@ -21,7 +22,10 @@ use App\Domains\AI\Mcp\Tools\DeleteBrand;
 use App\Domains\AI\Mcp\Tools\DeleteBudget;
 use App\Domains\AI\Mcp\Tools\DeleteCategory;
 use App\Domains\AI\Mcp\Tools\DeleteTransaction;
+use App\Domains\AI\Mcp\Tools\DeleteTransfer;
+use App\Domains\AI\Mcp\Tools\DismissTransfer;
 use App\Domains\AI\Mcp\Tools\FindTransactions;
+use App\Domains\AI\Mcp\Tools\LinkTransfer;
 use App\Domains\AI\Mcp\Tools\ListAccounts;
 use App\Domains\AI\Mcp\Tools\ListBrands;
 use App\Domains\AI\Mcp\Tools\ListCategories;
@@ -30,10 +34,12 @@ use App\Domains\AI\Mcp\Tools\ListSms;
 use App\Domains\AI\Mcp\Tools\MergeBrands;
 use App\Domains\AI\Mcp\Tools\Overview;
 use App\Domains\AI\Mcp\Tools\PreviewImport;
+use App\Domains\AI\Mcp\Tools\SettleTransfer;
 use App\Domains\AI\Mcp\Tools\Spending;
 use App\Domains\AI\Mcp\Tools\Transactions;
 use App\Domains\AI\Mcp\Tools\Trend;
 use App\Domains\AI\Mcp\Tools\UndoChange;
+use App\Domains\AI\Mcp\Tools\UnlinkTransfer;
 use App\Domains\AI\Mcp\Tools\UpdateAccount;
 use App\Domains\AI\Mcp\Tools\UpdateBrand;
 use App\Domains\AI\Mcp\Tools\UpdateBudget;
@@ -71,6 +77,7 @@ class McpEndpointTest extends TestCase
         'create_budget', 'update_budget', 'delete_budget',
         'categorize_brands', 'update_brand', 'merge_brands', 'delete_brand', 'create_category', 'update_category', 'delete_category',
         'create_account', 'update_account', 'close_account', 'add_balance_check', 'delete_account',
+        'add_transfer', 'link_transfer', 'unlink_transfer', 'settle_transfer', 'dismiss_transfer', 'delete_transfer',
         'preview_import', 'apply_import',
         'undo_change',
     ];
@@ -106,6 +113,7 @@ class McpEndpointTest extends TestCase
             CategorizeBrands::class, UpdateBrand::class, MergeBrands::class, DeleteBrand::class,
             CreateCategory::class, UpdateCategory::class, DeleteCategory::class,
             CreateAccount::class, UpdateAccount::class, CloseAccount::class, AddBalanceCheck::class, DeleteAccount::class,
+            AddTransfer::class, LinkTransfer::class, UnlinkTransfer::class, SettleTransfer::class, DismissTransfer::class, DeleteTransfer::class,
             PreviewImport::class, ApplyImport::class,
         ]);
 
@@ -188,6 +196,13 @@ class McpEndpointTest extends TestCase
         $this->assertStringContainsString('apply_import never adds a matched or unclear line', $instructions);
         $this->assertStringContainsString('not the posting or value date', $instructions);
         $this->assertStringContainsString('the purchase date its text carries', $instructions);
+        // Transfers: never spending, a card payment is one, and how to add, link and settle them; statements per account
+        $this->assertStringContainsString('Money moved between two of the owner\'s accounts is a transfer', $instructions);
+        $this->assertStringContainsString('never spending or income', $instructions);
+        $this->assertStringContainsString('Paying a credit card or a loan is a transfer into it', $instructions);
+        $this->assertStringContainsString('settle_transfer says where a side waiting for its other side went', $instructions);
+        $this->assertStringContainsString('send its account and lines to preview_import', $instructions);
+        $this->assertStringContainsString('with transfer_to or transfer_from', $instructions);
     }
 
     public function test_every_ask_tool_says_it_only_reads_and_each_record_tool_what_it_does(): void
@@ -224,6 +239,13 @@ class McpEndpointTest extends TestCase
         $this->assertSame(['destructiveHint' => false], $annotations['add_balance_check']);
         $this->assertSame(['destructiveHint' => true], $annotations['confirm_delete']);
         $this->assertSame(['destructiveHint' => true], $annotations['undo_change']);
+        // Transfers are added, linked, unlinked, settled and dismissed, each undoable; a delete only happens once confirmed
+        $this->assertSame(['destructiveHint' => false], $annotations['add_transfer']);
+        $this->assertSame(['destructiveHint' => false], $annotations['link_transfer']);
+        $this->assertSame(['destructiveHint' => false], $annotations['unlink_transfer']);
+        $this->assertSame(['destructiveHint' => false], $annotations['settle_transfer']);
+        $this->assertSame(['destructiveHint' => false], $annotations['dismiss_transfer']);
+        $this->assertSame(['readOnlyHint' => true], $annotations['delete_transfer']);
         // A statement's preview adds nothing; applying it only adds
         $this->assertSame(['readOnlyHint' => true], $annotations['preview_import']);
         $this->assertSame(['destructiveHint' => false], $annotations['apply_import']);

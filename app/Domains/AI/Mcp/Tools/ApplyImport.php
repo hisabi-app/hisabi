@@ -2,6 +2,8 @@
 
 namespace App\Domains\AI\Mcp\Tools;
 
+use App\Domains\Account\Models\Account;
+use App\Domains\AI\Mcp\Tools\Concerns\RecordsTransfers;
 use App\Domains\AI\Services\ChangeLog;
 use App\Domains\AI\Services\ChangeRecorder;
 use App\Domains\AI\Services\PendingImports;
@@ -11,6 +13,7 @@ use App\Domains\Category\Models\Category;
 use App\Domains\Transaction\Models\Transaction;
 use App\Domains\Transaction\Services\StatementMatcher;
 use App\Domains\Transaction\Services\TransactionService;
+use App\Domains\Transfer\Services\TransferService;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
@@ -27,19 +30,25 @@ use Laravel\Mcp\Server\Tools\Annotations\IsDestructive;
 #[Title('Import a statement: add the new lines')]
 #[Description(
     'Adds the new lines of a statement preview_import matched, by its preview_id, as one change: every new line that is ready by '
-    . 'default, or only the indexes given in lines. Matched and unclear lines are never added. Each line is matched again first, '
-    . 'so one an SMS (or anything else) added since the preview is skipped, and the answer says which lines were skipped and why. '
-    . 'Call it once the person has seen the preview. The preview id works once, within ' . PendingImports::MINUTES . ' minutes, and '
-    . 'only for the app that asked for it. The change is logged and can be undone with undo_change.'
+    . 'default, or only the indexes given in lines, on the statement\'s account, each in its direction (a credit at a spending brand '
+    . 'is a refund), and a transfer line as a side of a transfer (linked to the side waiting on the other account, or that side made '
+    . 'there). Matched and unclear lines are never added; matched transactions on no account are put on the statement\'s account. '
+    . 'Each line is matched again first, so one an SMS (or anything else) added since the preview is skipped, and the answer says '
+    . 'which lines were skipped and why. Call it once the person has seen the preview. The preview id works once, within '
+    . PendingImports::MINUTES . ' minutes, and only for the app that asked for it. The change is logged and can be undone with '
+    . 'undo_change.'
 )]
 #[IsDestructive(false)]
 class ApplyImport extends ImportTool
 {
+    use RecordsTransfers;
+
     public function __construct(
         ChangeLog $changes,
         StatementMatcher $statements,
         PendingImports $imports,
         private readonly TransactionService $transactions,
+        private readonly TransferService $transfers,
     ) {
         parent::__construct($changes, $statements, $imports);
     }
@@ -79,6 +88,7 @@ class ApplyImport extends ImportTool
         // Read first, without taking it, so asking for the wrong lines leaves the preview to try again
         $preview = $this->imports->find($id, $userId, $clientId) ?? $this->unknown();
         [$chosen, $leftOut] = $this->chosen($request->get('lines'), $preview);
+        $account = $this->previewAccount($preview);
 
         // One import at a time, so two previews of one statement can't both add its lines before either sees the other's
         $lock = Cache::lock('mcp-import:applying', 120);
@@ -90,7 +100,7 @@ class ApplyImport extends ImportTool
         try {
             $preview = $this->imports->take($id, $userId, $clientId) ?? $this->unknown();
 
-            $result = $this->changes->run(fn (array $result) => $result['summary'], $this->app($request), fn (ChangeRecorder $change) => $this->add($preview['lines'], $chosen, $change));
+            $result = $this->changes->run(fn (array $result) => $result['summary'], $this->app($request), fn (ChangeRecorder $change) => $this->add($preview['lines'], $chosen, $account, $change));
         } finally {
             $lock->release();
         }
@@ -98,7 +108,9 @@ class ApplyImport extends ImportTool
         $skipped = collect([...$leftOut, ...$result['skipped']])->sortBy('index')->values()->all();
 
         return $this->answer(array_filter([
+            'account' => $account?->name,
             'added' => $result['added'],
+            'put_on_account' => $result['put_on_account'] === [] ? null : $result['put_on_account'],
             'new_brands' => $result['new_brands'] === [] ? null : $result['new_brands'],
             'skipped' => $skipped === [] ? null : $skipped,
             'change' => $this->change($result['group'], $result['summary']),
@@ -107,27 +119,29 @@ class ApplyImport extends ImportTool
     }
 
     /**
-     * Matches the lines again, then adds each chosen one that's still new, in order, at its brand: a brand
-     * the app named that nothing matches is made then, as add_transaction makes it.
+     * Matches the lines again, puts the matched transactions on no account on the statement's $account, then adds
+     * each chosen line that's still new, in order, on it: at its brand (one the app named that nothing matches is made
+     * then, as add_transaction makes it), in its direction, or a transfer line as a side of a transfer.
      *
-     * @param  array<int, array{date: string, amount: float, description: string, brand: ?string, category: ?string, note: ?string}>  $lines
+     * @param  array<int, array{date: string, amount: float, description: string, brand: ?string, category: ?string, note: ?string, direction?: ?string, transfer_to?: ?string, transfer_from?: ?string}>  $lines
      * @param  array<int, int>  $chosen
-     * @return array{added: array<int, array<string, mixed>>, skipped: array<int, array{index: int, reason: string}>, new_brands: array<int, string>, summary: string, group: ?string}
+     * @return array{added: array<int, array<string, mixed>>, put_on_account: array<int, array{index: int, transaction_id: int}>, skipped: array<int, array{index: int, reason: string}>, new_brands: array<int, string>, summary: string, group: ?string}
      */
-    private function add(array $lines, array $chosen, ChangeRecorder $change): array
+    private function add(array $lines, array $chosen, ?Account $account, ChangeRecorder $change): array
     {
         $added = [];
         $skipped = [];
         $newBrands = [];
 
-        if ($chosen === []) {
-            return ['added' => [], 'skipped' => [], 'new_brands' => [], 'summary' => '', 'group' => null];
+        if ($chosen === [] && $account === null) {
+            return ['added' => [], 'put_on_account' => [], 'skipped' => [], 'new_brands' => [], 'summary' => '', 'group' => null];
         }
 
         $categories = Category::query()->get();
         $categoriesById = $categories->keyBy('id');
         // Every line, not only the chosen ones, so each pairs with the transaction it did in the preview
-        $now = $this->classify($lines, $categories, withBrands: false);
+        $now = $this->classify($lines, $categories, $account, Account::query()->orderBy('id')->get(), withBrands: false);
+        $putOn = $account ? $this->putOnAccount($now, $account, $change) : [];
 
         foreach ($chosen as $index) {
             $line = $lines[$index];
@@ -145,6 +159,12 @@ class ApplyImport extends ImportTool
                 continue;
             }
 
+            if ($result['transfer'] !== null) {
+                $added[] = ['index' => $index, 'transaction' => $this->row($this->addTransferLine($line, $result['transfer'], $account, $change))];
+
+                continue;
+            }
+
             [[$brand, $isNew], $problem] = $this->brandFor($line, $result['category'], $categories);
 
             if ($brand === null) {
@@ -158,30 +178,130 @@ class ApplyImport extends ImportTool
                 $newBrands[] = $this->newBrandNote($brand);
             }
 
-            // The brand's category is at hand, so the direction costs no query per line
+            // The brand's category is at hand, so the direction costs no query per line; a credit at a spending brand
+            // is shaped into a refund by the service
             $category = $brand->category_id !== null ? $categoriesById->get((int) $brand->category_id) : null;
             $transaction = $this->transactions->create(
                 amount: $line['amount'],
                 brandId: $brand->id,
                 createdAt: $line['date'],
                 note: $line['note'],
-                direction: Transaction::directionFor($category?->type),
+                accountId: $account?->id,
+                direction: self::directionOf($line, $category),
             );
             $change->created($transaction);
-            $transaction->setRelation('brand', $brand->setRelation('category', $category));
+            $transaction->setRelation('brand', $brand->setRelation('category', $category))->setRelation('account', $account);
 
             $added[] = ['index' => $index, 'transaction' => $this->row($transaction)];
         }
 
-        $count = count($added);
-
         return [
             'added' => $added,
+            'put_on_account' => $putOn,
             'skipped' => $skipped,
             'new_brands' => $newBrands,
-            'summary' => "Imported {$count} " . Str::plural('transaction', $count) . ' from a statement',
+            'summary' => self::summary(count($added), count($putOn), $account),
             'group' => $change->group(),
         ];
+    }
+
+    /**
+     * Puts the matched transactions on no account on the statement's account, through TransactionService (which reads
+     * each one's direction from its SMS's template, as moving them in Hisabi does), and records what moved: the
+     * account, each direction that changed and the updated_at the UPDATE stamped, so undo takes them off again exactly.
+     * A side of a transfer whose other side is on that account stays off (legsKeptOff()).
+     *
+     * @param  array<int, array{status: string, transaction: ?Transaction}>  $results
+     * @return array<int, array{index: int, transaction_id: int}>
+     */
+    private function putOnAccount(array $results, Account $account, ChangeRecorder $change): array
+    {
+        $keptOff = $this->legsKeptOff($results, $account);
+        $moving = collect($results)
+            ->filter(fn (array $result) => $result['status'] === StatementMatcher::MATCHED
+                && $result['transaction']->account_id === null
+                && ! isset($keptOff[$result['transaction']->id]))
+            ->map(fn (array $result, int $index) => ['index' => $index, 'transaction_id' => $result['transaction']->id])
+            ->values();
+
+        if ($moving->isEmpty()) {
+            return [];
+        }
+
+        $ids = $moving->pluck('transaction_id')->all();
+        $directions = Transaction::query()->whereKey($ids)->whereNull('account_id')->pluck('direction', 'id')->all();
+        $stamps = $this->stamps(Transaction::class, 'id', array_keys($directions));
+
+        $this->transactions->changeAccount(array_keys($directions), $account->id);
+
+        $change->columnChanged(Transaction::class, 'account_id', array_fill_keys(array_keys($directions), null), $account->id);
+        $now = Transaction::query()->whereKey(array_keys($directions))->pluck('direction', 'id');
+        foreach ($now->groupBy(fn (string $direction) => $direction, true) as $direction => $group) {
+            $was = array_filter(array_intersect_key($directions, $group->all()), fn (string $old) => $old !== $direction);
+            $change->columnChanged(Transaction::class, 'direction', $was, $direction);
+        }
+        $this->recordStamps($change, Transaction::class, $stamps);
+
+        return $moving->filter(fn (array $move) => isset($directions[$move['transaction_id']]))->values()->all();
+    }
+
+    /**
+     * A transfer line, through TransferService: its side on the statement's account, then linked to the side waiting
+     * on the other account (the same amount within 4 days) or that side made there, or one-sided for untracked.
+     *
+     * @param  array{date: string, amount: float, note: ?string}  $line
+     * @param  array{account: ?Account, direction: string}  $transfer
+     */
+    private function addTransferLine(array $line, array $transfer, Account $account, ChangeRecorder $change): Transaction
+    {
+        $leg = $this->transfers->addLeg($account->id, $transfer['direction'], $line['amount'], $line['date'], $line['note']);
+        $this->transfers->settle($leg->id, accountId: $transfer['account']?->id, untracked: $transfer['account'] === null);
+
+        $change->created($leg);
+        // A side made for it there is newer than the leg; one that was waiting there is older, and stays when undone
+        $this->recordNewTransfer($change, $leg, $leg->id);
+
+        return $leg->setRelation('account', $account);
+    }
+
+    // "Imported 3 transactions from a statement on Everyday, and put 5 already in Hisabi on it"
+    private static function summary(int $added, int $putOn, ?Account $account): string
+    {
+        $imported = "Imported {$added} " . Str::plural('transaction', $added) . ' from a statement';
+
+        if ($account === null) {
+            return $imported;
+        }
+
+        $put = $putOn . ' ' . Str::plural('transaction', $putOn);
+
+        return match (true) {
+            $added > 0 && $putOn > 0 => "{$imported} on {$account->name}, and put {$putOn} already in Hisabi on it",
+            $added > 0 => "{$imported} on {$account->name}",
+            default => "Put {$put} from a statement on {$account->name}",
+        };
+    }
+
+    /**
+     * The statement's account the preview was made for, or null for one made without; refused when it's been deleted or
+     * closed since.
+     *
+     * @param  array<string, mixed>  $preview
+     */
+    private function previewAccount(array $preview): ?Account
+    {
+        if (($preview['account_id'] ?? null) === null) {
+            return null;
+        }
+
+        $account = Account::query()->find($preview['account_id'])
+            ?? throw ValidationException::withMessages(['preview_id' => 'The statement\'s account has been deleted since the preview. Nothing was added; call preview_import again.']);
+
+        if ($account->isClosed()) {
+            throw ValidationException::withMessages(['preview_id' => "{$account->name} was closed since the preview. Nothing was added; give an open account to preview_import."]);
+        }
+
+        return $account;
     }
 
     /**

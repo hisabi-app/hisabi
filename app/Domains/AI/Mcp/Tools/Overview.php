@@ -8,7 +8,9 @@ use App\Domains\Budget\Models\Budget;
 use App\Domains\Budget\Services\BudgetService;
 use App\Domains\Category\Models\Category;
 use App\Domains\Home\Services\HomeService;
+use App\Domains\Transaction\Models\Transaction;
 use App\Domains\Transaction\Services\Ledger;
+use App\Http\Resources\TransferSummary;
 use Illuminate\Support\Collection;
 use Laravel\Mcp\Request;
 use Laravel\Mcp\ResponseFactory;
@@ -25,8 +27,11 @@ use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
     . 'needs_you: what\'s waiting for the owner, only what\'s there (empty when nothing is): brands without a category, with the '
     . 'latest few names (their transactions count in no total until they have one; list_brands with uncategorized lists them all), '
     . 'budgets over or ahead of pace, with their status in words, card and account numbers SMS name that no account has (with how many '
-    . 'transactions each, and the latest one\'s brand and day; update_account with add_numbers gives one its account), transactions on no '
-    . 'account (find_transactions with the account "none" lists them; both only once an account exists), transactions whose brand was '
+    . 'transactions each, and the latest one\'s brand and day; update_account with add_numbers gives one its account), pairs that look '
+    . 'like a transfer between the owner\'s accounts (money out on one and the same money in on another within 4 days, the newest few '
+    . 'with their ids: link_transfer links a pair, dismiss_transfer says it isn\'t one), sides of transfers still waiting for their '
+    . 'other side after 4 days (waiting_legs, the newest few: settle_transfer says where each went), transactions on no account '
+    . '(find_transactions with the account "none" lists them; these four only once an account exists), transactions whose brand was '
     . 'deleted ("No brand"), and SMS Hisabi couldn\'t read (list_sms shows them). stage: new (nothing recorded yet), early (less than a '
     . 'month of it) or full.'
 )]
@@ -35,7 +40,7 @@ class Overview extends AskTool
 {
     use DescribesBudgets;
 
-    // Brand names (and new numbers) listed with their count; Home shows three
+    // Brand names (new numbers, transfer pairs and waiting legs) listed with their count; Home shows three
     private const NAMES = 5;
 
     public function __construct(
@@ -82,8 +87,8 @@ class Overview extends AskTool
     }
 
     /**
-     * Needs you in the home's order, each only when there's something: brands, budgets, new numbers, no account,
-     * no brand, SMS.
+     * Needs you, each only when there's something: brands, budgets, new numbers, transfers that look like one, legs
+     * waiting for their other side, no account, no brand, SMS.
      *
      * @param  array<string, mixed>  $needsYou  HomeService::getNeedsYou()
      * @param  Collection<int, Budget>  $current  the current budgets, categories loaded
@@ -116,10 +121,47 @@ class Overview extends AskTool
                     'latest_date' => $item['created_at'],
                 ], array_slice($needsYou['new_numbers']['items'], 0, self::NAMES)),
             ] : null,
+            $needsYou['transfers']['count'] > 0 ? [
+                'kind' => 'transfers',
+                'count' => $needsYou['transfers']['count'],
+                // The newest, each the money out and the same money in on another account
+                'pairs' => array_map(fn (array $pair) => [
+                    'out' => $this->side($pair['out']),
+                    'in' => $this->side($pair['in']),
+                ], array_slice($needsYou['transfers']['items'], 0, self::NAMES)),
+            ] : null,
+            $needsYou['waiting_legs']['count'] > 0 ? [
+                'kind' => 'waiting_legs',
+                'count' => $needsYou['waiting_legs']['count'],
+                'legs' => collect($needsYou['waiting_legs']['items'])->take(self::NAMES)->map(fn (Transaction $leg) => [
+                    'id' => $leg->id,
+                    'date' => $leg->created_at->format('Y-m-d'),
+                    'amount' => (float) $leg->amount,
+                    'direction' => $leg->direction,
+                    'account' => $leg->account?->name,
+                ])->values()->all(),
+            ] : null,
             $needsYou['no_account'] > 0 ? ['kind' => 'transactions_without_account', 'count' => $needsYou['no_account']] : null,
             $needsYou['no_brand'] > 0 ? ['kind' => 'transactions_without_brand', 'count' => $needsYou['no_brand']] : null,
             $needsYou['unparsed_sms'] > 0 ? ['kind' => 'sms_not_read', 'count' => $needsYou['unparsed_sms']] : null,
         ]));
+    }
+
+    /**
+     * One side of a pair that looks like a transfer: what it is and where, by the account's name (never its numbers).
+     *
+     * @return array{id: int, date: string, amount: float, brand: string, account: ?string}
+     */
+    private function side(Transaction $transaction): array
+    {
+        return [
+            'id' => $transaction->id,
+            'date' => $transaction->created_at->format('Y-m-d'),
+            // The money's size: a refund stored negative still moved this much
+            'amount' => abs((float) $transaction->amount),
+            'brand' => $transaction->isLeg() ? TransferSummary::TRANSFER : ($transaction->brand?->name ?? self::NO_BRAND),
+            'account' => $transaction->account?->name,
+        ];
     }
 
     // The home's words for it, with the month named: "235 more than this time in November"

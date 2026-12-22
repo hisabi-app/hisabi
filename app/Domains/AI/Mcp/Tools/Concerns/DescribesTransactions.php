@@ -6,6 +6,7 @@ use App\Domains\AI\Mcp\Tools\AskTool;
 use App\Domains\AI\Services\LookupService;
 use App\Domains\Brand\Models\Brand;
 use App\Domains\Transaction\Models\Transaction;
+use App\Http\Resources\TransferSummary;
 use Carbon\CarbonInterface;
 use Illuminate\Validation\ValidationException;
 use Laravel\Mcp\Request;
@@ -17,12 +18,30 @@ use Laravel\Mcp\Request;
 trait DescribesTransactions
 {
     /**
-     * A transaction as the tools answer with it. Load brand.category and account first, for a list.
+     * A transaction as the tools answer with it. Load brand.category and account first, for a list, and what a leg's
+     * transfer is drawn from (Transaction::loadTransfers()). A transfer leg reads "Transfer" for its brand and comes
+     * with its transfer.
      *
-     * @return array{id: int, date: string, amount: float, brand: string, category: ?string, type: ?string, account: ?string, direction: string, note: ?string}
+     * @return array{id: int, date: string, amount: float, brand: string, category: ?string, type: ?string, account: ?string, direction: string, note: ?string, transfer?: array<string, mixed>}
      */
     protected function row(Transaction $transaction): array
     {
+        if ($transaction->isLeg()) {
+            return [
+                'id' => $transaction->id,
+                'date' => $transaction->created_at->format('Y-m-d'),
+                'amount' => (float) $transaction->amount,
+                // A leg has no brand: no category, no kind of money, never spending or income
+                'brand' => TransferSummary::TRANSFER,
+                'category' => null,
+                'type' => null,
+                'account' => $transaction->account_id === null ? null : $transaction->account?->name,
+                'direction' => $transaction->direction,
+                'note' => $transaction->note,
+                'transfer' => $this->transferOf($transaction),
+            ];
+        }
+
         $category = $transaction->brand?->category;
 
         return [
@@ -38,6 +57,28 @@ trait DescribesTransactions
             // Which way the money moved on the account: out or in
             'direction' => $transaction->direction,
             'note' => $transaction->note,
+        ];
+    }
+
+    /**
+     * The transfer a leg is on, by its accounts' names (never their numbers): Card payment into a card, Loan payment
+     * into a loan, else Transfer; the other leg's id; waiting while its other side isn't known yet, untracked when
+     * that side is an account the owner doesn't track.
+     *
+     * @return array{id: ?int, label: string, from: ?string, to: ?string, other_leg_id: ?int, waiting: bool, untracked: bool}
+     */
+    protected function transferOf(Transaction $leg): array
+    {
+        $summary = TransferSummary::of($leg);
+
+        return [
+            'id' => $summary['id'],
+            'label' => $summary['label'],
+            'from' => $summary['from']['name'] ?? null,
+            'to' => $summary['to']['name'] ?? null,
+            'other_leg_id' => $leg->direction === Transaction::OUT ? $summary['in_transaction_id'] : $summary['out_transaction_id'],
+            'waiting' => $summary['waiting'],
+            'untracked' => $summary['untracked'],
         ];
     }
 

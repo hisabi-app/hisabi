@@ -359,11 +359,14 @@ class LookupService
      * The account meant by $name (closed ones too), or the closest names when it isn't clear; an id (digits only)
      * finds that account first.
      *
+     * $accounts, when given, are every account (oldest first), read once by a caller that looks up many names.
+     *
+     * @param  ?Collection<int, Account>  $accounts
      * @return array{0: ?Account, 1: array<int, string>}
      */
-    public function findAccount(string $name): array
+    public function findAccount(string $name, ?Collection $accounts = null): array
     {
-        $accounts = Account::query()->orderBy('id')->get();
+        $accounts ??= Account::query()->orderBy('id')->get();
         $trimmed = trim($name);
 
         if (ctype_digit($trimmed) && $account = $accounts->firstWhere('id', (int) $trimmed)) {

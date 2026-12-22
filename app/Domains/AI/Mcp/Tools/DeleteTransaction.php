@@ -54,9 +54,10 @@ class DeleteTransaction extends WriteTool implements ConfirmsDelete
         $transaction = Transaction::query()->with(['brand.category', 'account'])->find($id)
             ?? throw ValidationException::withMessages(['id' => "No transaction has id {$id}. find_transactions gives the ids."]);
 
-        // A leg has no delete of its own: deleting it one-sided here would desync the transfer undo can't fully reverse
+        // A leg has no delete of its own: deleting one side would leave the other paid for nothing (a card paid down by
+        // money that never left), so a transfer is deleted whole
         if ($transaction->isLeg()) {
-            throw ValidationException::withMessages(['id' => 'This is one side of a transfer between your accounts; change or delete the transfer in Hisabi.']);
+            throw ValidationException::withMessages(['id' => self::legMessage($transaction->id)]);
         }
 
         $what = $this->describe($transaction);
@@ -84,7 +85,7 @@ class DeleteTransaction extends WriteTool implements ConfirmsDelete
 
         // It may have become a leg since the preview (linked into a transfer): refused here too, not just at preview
         if ($transaction->isLeg()) {
-            throw ValidationException::withMessages(['confirmation_id' => 'This is one side of a transfer between your accounts; change or delete the transfer in Hisabi.']);
+            throw ValidationException::withMessages(['confirmation_id' => self::legMessage($id)]);
         }
 
         if (($now = $this->describe($transaction)) !== $what) {
@@ -98,5 +99,12 @@ class DeleteTransaction extends WriteTool implements ConfirmsDelete
             'deleted' => $what,
             'summary' => 'Deleted ' . $this->money($transaction->amount) . ' ' . $this->at($transaction->brand) . ' (' . $this->shortDay($transaction->created_at) . ')',
         ];
+    }
+
+    // Where a transfer's side is deleted instead
+    private static function legMessage(int $id): string
+    {
+        return 'This is one side of a transfer between your accounts, which is deleted whole: call delete_transfer with '
+            . "transaction_id {$id} (or unlink_transfer, to keep both sides as ordinary transactions).";
     }
 }
