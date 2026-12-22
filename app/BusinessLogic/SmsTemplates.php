@@ -11,7 +11,9 @@ use Illuminate\Support\Collection;
  *     ['{brand} of AED {amount} has been credited to your {account} on {date} {time}.', 'direction' => 'in']
  *
  * - direction: 'in' or 'out' (the default), which way the money moved on the account.
- * - transfer: 'in' or 'out', a move between two of the owner's accounts (read from a later version on; ignored for now).
+ * - transfer: 'in' or 'out', a move between two of the owner's accounts: the message makes a transfer leg (no
+ *   brand, so it needs no {brand}) going that way, which also sets its direction. {to} (money out) or {from}
+ *   (money in) names the other account's number, so its side is linked or made too (TransferService::legFromSms).
  */
 class SmsTemplates
 {
@@ -40,13 +42,15 @@ class SmsTemplates
             return ['body' => $template, 'direction' => self::OUT, 'transfer' => null];
         }
 
-        $direction = $template['direction'] ?? self::OUT;
         $transfer = $template['transfer'] ?? null;
+        $transfer = in_array($transfer, [self::IN, self::OUT], true) ? $transfer : null;
+        // A transfer's own way is its direction
+        $direction = $transfer ?? $template['direction'] ?? self::OUT;
 
         return [
             'body' => (string) ($template[0] ?? $template['body'] ?? ''),
             'direction' => in_array($direction, [self::IN, self::OUT], true) ? $direction : self::OUT,
-            'transfer' => in_array($transfer, [self::IN, self::OUT], true) ? $transfer : null,
+            'transfer' => $transfer,
         ];
     }
 

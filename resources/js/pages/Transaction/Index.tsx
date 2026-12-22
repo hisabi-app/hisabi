@@ -14,6 +14,10 @@ import SelectTile from './SelectTile';
 import { useOpenAccounts } from '@/components/Accounts/useOpenAccounts';
 import DetailSheet from '@/components/Home/DetailSheet';
 import type { Detail, UncategorizedBrand } from '@/components/Home/types';
+import { legDirection, settleQuestion, transferAmount, transferTitle } from '@/components/Transfers/format';
+import TransferSheet from '@/components/Transfers/TransferSheet';
+import TransferTile from '@/components/Transfers/TransferTile';
+import type { TransferLeg } from '@/components/Transfers/types';
 import EmptyState from '@/components/Wallet/EmptyState';
 import AddButton from '@/components/Shell/AddButton';
 import PageHeader from '@/components/Wallet/PageHeader';
@@ -35,6 +39,46 @@ const dayLabel = (date: string) => {
 
     return format(day, isThisYear(day) ? 'EEEE d MMM' : 'EEEE d MMM yyyy');
 };
+
+// One row for the whole transfer: grey arrows, "Everyday → Travel card", "Card payment" (and the note) under it, and the amount
+// muted with no sign: money moved, nothing spent. A leg still waiting for its other side asks where it went.
+function TransferListRow({ leg, selecting, onOpen }: { leg: TransferLeg; selecting: boolean; onOpen: (leg: TransferLeg) => void }) {
+    const waiting = leg.transfer.waiting;
+    const question = waiting ? settleQuestion(legDirection(leg)) : null;
+    const rest = rowLine(waiting ? null : leg.transfer.label, leg.note);
+
+    return (
+        <div className="grid grid-cols-[36px_minmax(0,1fr)_auto] items-center gap-x-3 py-2.5">
+            <TransferTile className="row-span-2" />
+            {selecting ? (
+                <span className="min-w-0 truncate font-semibold">{transferTitle(leg)}</span>
+            ) : (
+                <button type="button" onClick={() => onOpen(leg)} className="min-w-0 truncate text-left font-semibold hover:underline">
+                    {transferTitle(leg)}
+                </button>
+            )}
+            <p className="col-start-2 truncate text-[12.5px] text-muted-foreground">
+                {question &&
+                    (selecting ? (
+                        question
+                    ) : (
+                        <button type="button" onClick={() => onOpen(leg)} className="font-semibold text-info hover:underline">
+                            {question}
+                        </button>
+                    ))}
+                {rest && (
+                    <span>
+                        {question ? ' · ' : ''}
+                        {rest}
+                    </span>
+                )}
+            </p>
+            <p className="col-start-3 row-span-2 row-start-1 text-right text-sm font-semibold text-muted-foreground font-rounded tabular">
+                {transferAmount(leg)}
+            </p>
+        </div>
+    );
+}
 
 export default function Index({ auth }: { auth: any }) {
     const urlParams = new URLSearchParams(window.location.search);
@@ -63,6 +107,8 @@ export default function Index({ auth }: { auth: any }) {
     const [selected, setSelected] = useState<Set<number>>(new Set());
     const [changingBrand, setChangingBrand] = useState(false);
     const [changingAccount, setChangingAccount] = useState(false);
+    // A transfer's row opens the transfer instead of the edit
+    const [leg, setLeg] = useState<TransferLeg | null>(null);
     const { accounts } = useOpenAccounts();
 
     useEffect(() => {
@@ -97,10 +143,12 @@ export default function Index({ auth }: { auth: any }) {
         setTransactions((current) => current.map((transaction) => (transaction.id === updated.id ? updated : transaction)));
     const onDelete = (deleted: any) => setTransactions((current) => current.filter((transaction) => transaction.id != deleted.id));
 
+    // Transfers aren't selected: a brand or account change belongs to their own sheet
+    const selectable = useMemo(() => transactions.filter((transaction) => !transaction.transfer), [transactions]);
     // Only what's on screen counts as selected, so a search or a reload never moves rows out of sight
-    const chosen = useMemo(() => transactions.filter((transaction) => selected.has(transaction.id)), [transactions, selected]);
+    const chosen = useMemo(() => selectable.filter((transaction) => selected.has(transaction.id)), [selectable, selected]);
     const selecting = chosen.length > 0;
-    const allSelected = selecting && chosen.length === transactions.length;
+    const allSelected = selecting && chosen.length === selectable.length;
 
     const toggle = (id: number) =>
         setSelected((current) => {
@@ -218,6 +266,8 @@ export default function Index({ auth }: { auth: any }) {
             <Edit transaction={editItem} brands={allBrands} onUpdate={onUpdate} onDelete={onDelete} onClose={() => setEditItem(null)} />
             <ChangeBrand open={changingBrand} transactions={chosen} brands={allBrands} onMoved={onMoved} onClose={() => setChangingBrand(false)} />
             <ChangeAccount open={changingAccount} transactions={chosen} onMoved={onMoved} onClose={() => setChangingAccount(false)} />
+            {/* A change reloads the list (and the sidebar's balances) */}
+            <TransferSheet leg={leg} onClose={() => setLeg(null)} />
             <DetailSheet
                 detail={detail}
                 brands={uncategorized}
@@ -292,6 +342,10 @@ export default function Index({ auth }: { auth: any }) {
                         </div>
                         <div className="divide-y">
                             {group.items.map((transaction) => {
+                                if (transaction.transfer) {
+                                    return <TransferListRow key={transaction.id} leg={transaction} selecting={selecting} onOpen={setLeg} />;
+                                }
+
                                 const category = transaction.brand.category;
                                 const moneyIn = isMoneyIn(transaction);
                                 // After the category (or what asks for one): the account it's on and the note
@@ -383,7 +437,7 @@ export default function Index({ auth }: { auth: any }) {
                 <SelectionBar
                     count={chosen.length}
                     allSelected={allSelected}
-                    onToggleAll={() => (allSelected ? clearSelection() : setSelected(new Set(transactions.map((transaction) => transaction.id))))}
+                    onToggleAll={() => (allSelected ? clearSelection() : setSelected(new Set(selectable.map((transaction) => transaction.id))))}
                     onChangeBrand={() => setChangingBrand(true)}
                     onMoveToAccount={accounts.length > 0 ? () => setChangingAccount(true) : undefined}
                     onClear={clearSelection}

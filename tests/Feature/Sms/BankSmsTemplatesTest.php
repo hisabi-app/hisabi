@@ -3,9 +3,11 @@
 namespace Tests\Feature\Sms;
 
 use App\Contracts\SmsTransactionProcessor;
+use App\Domains\Account\Models\Account;
 use App\Domains\Brand\Models\Brand;
 use App\Domains\Sms\Models\Sms;
 use App\Domains\Transaction\Models\Transaction;
+use App\Domains\Transfer\Models\Transfer;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
@@ -101,12 +103,10 @@ class BankSmsTemplatesTest extends TestCase
             'refund' => 'Dear Customer, Amount of AED 61.85 from Example Store has been credited to your card ending 3307. Available Limit is AED 9,871.85.',
             'card payment' => 'Your payment of AED 850 against Credit Card no. XXX9076 was received at 10:15 AM on 12/03/2026. Thank you.',
             'card payment confirmation' => 'This is to confirm receipt of your payment of AED 430.00 towards your Credit Card starting with 123456  on 12/03/2026. Available limit is   AED 9,500.00.',
-            'own account transfer out' => 'AED 1,850.00 has been drawn from A/C No. 002-100-456XXXX-02 as OWN ACCOUNT TRNSFER. Available balance is  18,670.00',
             'instant transfer in' => 'Dear Customer, AED 1,850.00 has been credited to your account 012XXX34XXX56 towards instant transfer. The available balance is AED 4,760.00.',
             'telegraphic transfer' => 'AED 750.00 has been deducted from your account  012XXX34XXX56 for issuance of Telegraphic Transfer. The available balance is AED 4,250.00.',
             'direct debit' => 'AED 1,200.00 has been debited from your account no. 012XXX34XXX56 DDR-0001XXX02XXX-03. The available balance is AED 3,050.00.',
             'cash withdrawal' => 'Cash Withdrawal of AED 430.00 with Debit Card ending 4821 at SAMPLE BANK ATM, DUBAI. Avl Bal is AED 2,550.00.',
-            'FAB account credit' => 'An amount of AED 6.40 has been credited to your FAB account XXXX1234 on 30/04/2026 .Your balance is AED 10,006.40',
             'FAB remittance' => "Inward Remittance \nAccount XXXX1234 \nDate 30/04/2026 \nCredit  \nAED 430.00\nBalance AED 10,430.00",
             'declined' => 'Transaction of AED 120.00 on your Card 4821 at shop.example.com was declined due to insufficient limit. For details call 600000000',
             'billing alert' => 'Cr.Card XXX9076 Billing alert: Pay AED1200.00 to avoid fin.charges; Tot. billed: AED4760.00; Pay min. AED250.00 by Nov 25 2026 to avoid AED83.40 late fees.',
@@ -119,6 +119,76 @@ class BankSmsTemplatesTest extends TestCase
 
             $this->assertEquals(0, Transaction::count(), "A {$kind} message created a transaction");
         }
+    }
+
+    public function test_dib_own_account_transfer_is_money_out_waiting_for_its_other_side()
+    {
+        $dib = Account::factory()->create(['numbers' => ['4567']]);
+
+        $leg = $this->transactionFrom('AED 1,850.00 has been drawn from A/C No. 002-100-456XXXX-02 as OWN ACCOUNT TRNSFER. Available balance is  18,670.00');
+
+        $this->assertSame(Transaction::TRANSFER, $leg->kind);
+        $this->assertSame(Transaction::OUT, $leg->direction);
+        $this->assertNull($leg->brand_id);
+        $this->assertEquals(1850, $leg->amount);
+        $this->assertSame($dib->id, $leg->account_id);
+        $this->assertEquals(0, Brand::count());
+    }
+
+    public function test_fab_account_credit_is_money_in_on_its_account()
+    {
+        $fab = Account::factory()->create(['numbers' => ['1234']]);
+
+        $leg = $this->transactionFrom('An amount of AED 6.40 has been credited to your FAB account XXXX1234 on 30/04/2026 .Your balance is AED 10,006.40');
+
+        $this->assertSame(Transaction::TRANSFER, $leg->kind);
+        $this->assertSame(Transaction::IN, $leg->direction);
+        $this->assertEquals(6.4, $leg->amount);
+        $this->assertSame($fab->id, $leg->account_id);
+        $this->assertEquals(0, Brand::count());
+    }
+
+    public function test_fab_account_credit_without_a_number_is_still_money_in()
+    {
+        Account::factory()->create(['numbers' => ['1234']]);
+
+        $leg = $this->transactionFrom('An amount of AED 75.00 has been credited to your FAB account. Your balance is AED 10,075.00');
+
+        $this->assertSame(Transaction::TRANSFER, $leg->kind);
+        $this->assertSame(Transaction::IN, $leg->direction);
+        $this->assertNull($leg->account_id);
+    }
+
+    public function test_nbd_credit_card_payment_is_a_transfer_into_the_card()
+    {
+        $card = Account::factory()->create(['kind' => Account::CREDIT_CARD, 'numbers' => ['3390']]);
+
+        $out = $this->transactionFrom('CREDIT CARD PAYMENT for 5xxxxxxxxxxx3390 via MOBAPP of AED 640.00 was debited from 11/03/2026 08:30.');
+
+        $this->assertSame(Transaction::TRANSFER, $out->kind);
+        $this->assertSame(Transaction::OUT, $out->direction);
+        $this->assertEquals(640, $out->amount);
+        $this->assertEquals('2026-03-11', $out->created_at->format('Y-m-d'));
+        $this->assertSame($card->id, Transfer::sole()->inTransaction->account_id);
+        $this->assertEquals(0, Brand::count());
+    }
+
+    public function test_without_an_open_account_moves_between_accounts_create_no_transaction()
+    {
+        $messages = [
+            'own account transfer out' => 'AED 1,850.00 has been drawn from A/C No. 002-100-456XXXX-02 as OWN ACCOUNT TRNSFER. Available balance is  18,670.00',
+            'FAB account credit' => 'An amount of AED 6.40 has been credited to your FAB account XXXX1234 on 30/04/2026 .Your balance is AED 10,006.40',
+            'card payment' => 'CREDIT CARD PAYMENT for 5xxxxxxxxxxx3390 via MOBAPP of AED 640.00 was debited from 11/03/2026 08:30.',
+        ];
+
+        foreach ($messages as $kind => $sms) {
+            app(SmsTransactionProcessor::class)->process($sms);
+
+            $this->assertEquals(0, Transaction::count(), "A {$kind} message created a transaction");
+        }
+
+        // Still recognised, so none of them waits in "SMS not read"
+        $this->assertEquals(0, Sms::query()->where('meta', '[]')->count());
     }
 
     private function transactionFrom(string $sms): Transaction

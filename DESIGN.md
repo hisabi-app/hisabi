@@ -49,7 +49,8 @@ The logo is the original Hisabi wordmark with three green bars: `public/images/l
 - Category tiles: 36px rounded squares (10px radius) with a white icon.
 - Account tiles: the same sizes, ink (`bg-primary`) with the kind's white icon (`components/Accounts/KindTile.tsx`). Never a category color: color stays with categories and status.
 - Transaction rows: the category tile, the brand, and under it "Groceries · Everyday · 3 Dec" (the account's name only, left out when there's none). Money that came in reads "+1,200.00", whatever the brand's category.
-- Choosing one of a few (Expense / Income in Add by hand, a chart's period) is a segmented pill with the choice in ink (`components/Domain/Segmented.tsx`, `Accounts/RangeControl.tsx`).
+- Transfer rows: one row for both sides, on a grey tile (`bg-secondary`) with ink arrows (`components/Transfers/TransferTile.tsx`), "Everyday → Travel card" over "Card payment · 1 Dec", and the amount muted with no sign (money moved, nothing spent). On an account's page each leg reads from its side ("To Rainy day", "Payment from Everyday"), signed like the page's other rows.
+- Choosing one of a few (Expense / Income / Transfer in Add by hand, a chart's period) is a segmented pill with the choice in ink (`components/Domain/Segmented.tsx`, `Accounts/RangeControl.tsx`).
 - Account pickers list each open account as its ink tile and name, with "No account" on a quiet tile (`components/Accounts/AccountPicker.tsx`).
 
 ## Layout

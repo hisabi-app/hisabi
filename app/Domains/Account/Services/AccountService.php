@@ -444,6 +444,10 @@ class AccountService
 
         $more = $transactions->count() > self::ACTIVITY_PAGE;
         $page = $transactions->take(self::ACTIVITY_PAGE);
+
+        // Every one is on this account; its legs show their transfer (the other side's account), loaded at once
+        $page->each(fn (Transaction $transaction) => $transaction->setRelation('account', $account));
+        Transaction::loadTransfers($page);
         $oldest = $more ? $page->last() : null;
         $oldestPlace = $oldest ? [$oldest->created_at->format('Y-m-d H:i:s'), $oldest->id] : null;
 

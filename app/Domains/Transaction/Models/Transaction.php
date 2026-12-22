@@ -7,8 +7,12 @@ use App\Domains\Account\Services\AccountMatcher;
 use App\Domains\Brand\Models\Brand;
 use App\Domains\Brand\Services\BrandMatcher;
 use App\Domains\Sms\Models\Sms;
+use App\Domains\Transfer\Models\Transfer;
+use App\Domains\Transfer\Services\TransferService;
 use App\Models\SmsTemplate;
 use Database\Factories\TransactionFactory;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasOne;
@@ -26,8 +30,13 @@ class Transaction extends Model
     public const OUT = 'out';
     public const IN = 'in';
 
+    // A transfer leg (one side of money moving between two of the owner's accounts) has no brand, so no total
+    // by category ever sees it; its direction says which way it went
     public const STANDARD = 'standard';
     public const TRANSFER = 'transfer';
+
+    // What a leg's transfer is drawn from: the transfer it's on, its other leg and that leg's account
+    public const TRANSFER_RELATIONS = ['transferAsOut.inTransaction.account', 'transferAsIn.outTransaction.account'];
 
     // created_at is the transaction's date, from the SMS or the form
     protected $fillable = ['amount', 'brand_id', 'note', 'created_at', 'account_id', 'direction', 'kind'];
@@ -60,6 +69,68 @@ class Transaction extends Model
     public function account(): BelongsTo
     {
         return $this->belongsTo(Account::class);
+    }
+
+    // The transfer this leg leaves from
+    public function transferAsOut(): HasOne
+    {
+        return $this->hasOne(Transfer::class, 'out_transaction_id');
+    }
+
+    // The transfer this leg arrives on
+    public function transferAsIn(): HasOne
+    {
+        return $this->hasOne(Transfer::class, 'in_transaction_id');
+    }
+
+    public function isLeg(): bool
+    {
+        return $this->kind === self::TRANSFER;
+    }
+
+    /**
+     * The transfer a leg is on, or null while it waits for its other side (or for a standard transaction). Reads
+     * the relations TRANSFER_RELATIONS loads, loading them for this one transaction when a caller didn't.
+     */
+    public function linkedTransfer(): ?Transfer
+    {
+        if (! $this->isLeg()) {
+            return null;
+        }
+
+        $this->loadMissing(self::TRANSFER_RELATIONS);
+
+        return $this->direction === self::OUT
+            ? ($this->transferAsOut ?? $this->transferAsIn)
+            : ($this->transferAsIn ?? $this->transferAsOut);
+    }
+
+    /**
+     * Loads what each leg's transfer is drawn from (and its own account), on the legs only: a fixed number of
+     * queries however many there are, and none for a list without legs.
+     *
+     * @param  iterable<int, Transaction>  $transactions
+     */
+    public static function loadTransfers(iterable $transactions): void
+    {
+        $legs = new EloquentCollection(collect($transactions)->filter(fn (Transaction $transaction) => $transaction->isLeg())->values()->all());
+
+        if ($legs->isNotEmpty()) {
+            $legs->loadMissing(['account', ...self::TRANSFER_RELATIONS]);
+        }
+    }
+
+    /**
+     * Lists show a transfer once: a linked in-leg is left out, its out-leg standing for both. Waiting and
+     * one-sided legs show as themselves. In the query, so pagination counts stay right.
+     */
+    public function scopeOneRowPerTransfer(Builder $query): Builder
+    {
+        return $query->whereNotExists(fn ($transfers) => $transfers
+            ->selectRaw('1')
+            ->from('transfers')
+            ->whereColumn('transfers.in_transaction_id', 'transactions.id')
+            ->whereNotNull('transfers.out_transaction_id'));
     }
 
     /**
@@ -137,28 +208,54 @@ class Transaction extends Model
      */
     public static function tryCreateFromSms($sms, ?SmsTemplate $template = null)
     {
-        $brandFromSms = $sms->meta['data']['brand'] ?? null;
-        $amountFromSms = $sms->meta['data']['amount'] ?? null;
-        $transactionDatetimeFromSMS = $sms->meta['data']['datetime'] ?? null;
+        // A move between the owner's own accounts: a leg, no brand needed (TransferService)
+        if ($template?->transfer() !== null) {
+            return app(TransferService::class)->legFromSms($sms, $template);
+        }
 
-        if(! $brandFromSms || ! $amountFromSms) {
+        $data = $sms->meta['data'] ?? [];
+        $brandFromSms = $data['brand'] ?? null;
+        $amount = static::amountFromSms($data);
+
+        if(! $brandFromSms || $amount === null) {
             return;
         }
 
         $brand = app(BrandMatcher::class)->matchOrCreate($brandFromSms);
 
-        $amount = (float) filter_var($amountFromSms, FILTER_SANITIZE_NUMBER_FLOAT, FILTER_FLAG_ALLOW_FRACTION);
-        $transactionDatetime = $transactionDatetimeFromSMS ? Carbon::parse($transactionDatetimeFromSMS) : now();
-
-        $account = app(AccountMatcher::class)->forSms($sms->meta['data'] ?? [], $sms->sender);
+        $account = app(AccountMatcher::class)->forSms($data, $sms->sender);
 
         return static::create([
             'amount' => $amount,
             'brand_id' => $brand->id,
-            'created_at' => $transactionDatetime,
+            'created_at' => static::momentFromSms($data),
             'account_id' => $account?->id,
             'direction' => $template?->direction() ?? self::OUT,
         ]);
+    }
+
+    /**
+     * The amount an SMS's parsed data gives ("1,850.00" is 1850), or null without one.
+     *
+     * @param  array<string, mixed>  $data
+     */
+    public static function amountFromSms(array $data): ?float
+    {
+        $amount = $data['amount'] ?? null;
+
+        return $amount ? (float) filter_var($amount, FILTER_SANITIZE_NUMBER_FLOAT, FILTER_FLAG_ALLOW_FRACTION) : null;
+    }
+
+    /**
+     * When an SMS's parsed data says it happened: its date (and time), else now.
+     *
+     * @param  array<string, mixed>  $data
+     */
+    public static function momentFromSms(array $data): Carbon
+    {
+        $datetime = $data['datetime'] ?? null;
+
+        return $datetime ? Carbon::parse($datetime) : now();
     }
 }
 

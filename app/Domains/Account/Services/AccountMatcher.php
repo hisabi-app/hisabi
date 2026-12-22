@@ -58,6 +58,26 @@ class AccountMatcher
     }
 
     /**
+     * The account a card or account number in an SMS value belongs to ({to} or {from}, the other side of a
+     * transfer), read like {account}: its last run of digits.
+     */
+    public function forNumber(mixed $value): ?Account
+    {
+        $owner = self::ownerOf(['account' => $value], $this->numbers());
+
+        return $owner === null ? null : $this->accounts()->find($owner);
+    }
+
+    /**
+     * Whether the owner keeps accounts at all (an open one exists): until then an SMS about money moving
+     * between accounts makes nothing, as before accounts.
+     */
+    public function hasOpenAccount(): bool
+    {
+        return $this->accounts()->contains(fn (Account $account) => ! $account->isClosed());
+    }
+
+    /**
      * The number an SMS names that no account has, for Needs you to ask about once.
      *
      * @param  array<string, mixed>  $data

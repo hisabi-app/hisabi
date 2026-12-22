@@ -18,19 +18,24 @@ return [
     // send multi-line messages; the lines of a pasted message are then read together.
     // A plain string is money out of the account; money in is written as an array:
     // ['... credited to your {account} ...', 'direction' => 'in'] (see App\BusinessLogic\SmsTemplates).
+    // Money moving between your own accounts is ['...', 'transfer' => 'out'] (or 'in'): a transfer leg, which needs
+    // no {brand}; {to} (or {from}) names the other account's number, whose side is then linked or made too.
     'sms_templates' => [
         'Purchase of AED {amount} with {card} at {brand},',
         'Payment of AED {amount} to {brand} with {card}.',
         ['{brand} of AED {amount} has been credited into ', 'direction' => 'in'],
         'AED {amount} has been debited from {account} using {card} at {brand} on {date} {time}.',
-        // FAB account credits (profit, transfers in) don't say where the money came from,
-        // so keep them from reaching the next template as a brand called "An amount"
-        'An amount of AED {amount} has been credited to your FAB account',
+        // FAB account credits (profit, transfers in) don't say where the money came from: a transfer leg waiting
+        // for its other side (linked when one fits), which also keeps them from reaching the next template as a
+        // brand called "An amount". The account number when the message gives one, else just the money
+        ['An amount of AED {amount} has been credited to your FAB account {account} on', 'transfer' => 'in'],
+        ['An amount of AED {amount} has been credited to your FAB account', 'transfer' => 'in'],
         ['{brand} of AED {amount} has been credited to your {account} on {date} {time}.', 'direction' => 'in'],
         ['Your {brand} of AED {amount} has been credited to your {account} on {date} {time}.', 'direction' => 'in'],
         'Outward {brand} of AED {amount} is debited from your {account}. Your {card} as of {date} {time}.',
         'An ATM cash {brand} of AED{amount} has been debited from your {account} on {date} {time}.',
-        '{brand} PAYMENT for {card} via MOBAPP of AED {amount} was debited from {date} {time}.',
+        // Paying a credit card from the app: a transfer into the card {to} names
+        ['{ignore} PAYMENT for {to} via MOBAPP of AED {amount} was debited from {date} {time}.', 'transfer' => 'out'],
         'Your Cr.Card {card} was used for AED{amount} on {date} {time} at {brand},{ignore}. {ignore}',
         // Emirates NBD
         'Funds Transfer of AED {amount} has been made using your {card} at {brand}. Your current balance',
@@ -42,8 +47,8 @@ return [
         // Dubai Islamic Bank
         'Online Purchase of AED {amount} from {account} on {date} {time} from {brand},',
         ['{brand} amount of AED {amount} credited to your {account} on {date}. Available balance', 'direction' => 'in'],
-        // Moving money between your own accounts isn't spending
-        'AED {amount} has been drawn from {account} as OWN ACCOUNT',
+        // Moving money between your own accounts isn't spending: a transfer leg, linked when its other side fits
+        ['AED {amount} has been drawn from {account} as OWN ACCOUNT', 'transfer' => 'out'],
         'AED {amount} has been drawn from {account} as {brand}. Available balance',
     ]
 ];

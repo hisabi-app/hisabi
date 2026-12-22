@@ -1,4 +1,5 @@
 import type { AccountSummary } from '@/components/Accounts/types';
+import type { TransferInfo, TransferPair } from '@/components/Transfers/types';
 import type { Goal } from '@/Utils/goals';
 import type { BudgetStatus } from '@/Utils/budgets';
 
@@ -59,6 +60,8 @@ export interface Transaction {
     direction?: Direction;
     // null without one; missing where the server doesn't send it (a budget's detail)
     account?: AccountSummary | null;
+    // A transfer leg's transfer; null on a standard transaction, missing from older servers
+    transfer?: TransferInfo | null;
 }
 
 // A card or account number SMS name that no account has yet
@@ -86,6 +89,9 @@ export interface HomeData {
         // Both only once an open account exists; missing from older servers
         new_numbers?: { count: number; items: NewNumber[] };
         no_account?: number;
+        // Pairs that look like one transfer, and legs still waiting for their other side; missing from older servers
+        transfers?: { count: number; items: TransferPair[] };
+        waiting_legs?: { count: number; items: Transaction[] };
     };
     month: {
         spent: number;

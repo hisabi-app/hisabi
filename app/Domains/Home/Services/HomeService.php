@@ -12,6 +12,7 @@ use App\Domains\Goal\Services\GoalService;
 use App\Domains\Sms\Models\Sms;
 use App\Domains\Transaction\Models\Transaction;
 use App\Domains\Transaction\Services\Ledger;
+use App\Domains\Transfer\Services\TransferMatcher;
 use App\Domains\Category\Models\Category;
 use App\Models\User;
 use Carbon\Carbon;
@@ -32,7 +33,8 @@ class HomeService
         private readonly BudgetService $budgetService,
         private readonly Ledger $ledger,
         private readonly GoalService $goalService,
-        private readonly AccountService $accountService
+        private readonly AccountService $accountService,
+        private readonly TransferMatcher $transferMatcher
     ) {}
 
     /**
@@ -95,25 +97,40 @@ class HomeService
             // Rings next to the budgets; a goal that's behind stays out of Needs you. Ended and long-reached
             // goals stay off the home (they'd otherwise push running goals out of the limited rings)
             'goals' => $this->goalService->getCurrent(),
-            'recent' => Transaction::query()
-                ->with(['brand.category', 'account'])
-                ->orderByDesc('created_at')
-                ->orderByDesc('id')
-                ->limit(self::RECENT_TRANSACTIONS)
-                ->get(),
+            'recent' => $this->recent(),
             'suggestion' => $this->getBudgetSuggestion($user, $monthStart, $now),
         ];
     }
 
     /**
+     * The latest transactions, a transfer as one row (its out-leg), each leg with its transfer loaded.
+     */
+    private function recent(): SupportCollection
+    {
+        $recent = Transaction::query()
+            ->oneRowPerTransfer()
+            ->with(['brand.category', 'account'])
+            ->orderByDesc('created_at')
+            ->orderByDesc('id')
+            ->limit(self::RECENT_TRANSACTIONS)
+            ->get();
+
+        Transaction::loadTransfers($recent);
+
+        return $recent;
+    }
+
+    /**
      * What's waiting for the user, as Needs you lists it: brands without a category, current budgets over or
      * ahead of pace, SMS that made no transaction, transactions whose brand was deleted, and once an open account
-     * exists, card and account numbers SMS name that no account has, and transactions on no account.
+     * exists, card and account numbers SMS name that no account has, transactions on no account, pairs that look
+     * like a transfer and transfer legs still waiting for their other side (TransferMatcher).
      * $budgets are the current ones (BudgetService::getCurrent()).
      */
     public function getNeedsYou(SupportCollection $budgets): array
     {
         $hasOpenAccount = Account::query()->open()->exists();
+        $none = ['count' => 0, 'items' => []];
 
         return [
             'brands' => [
@@ -143,14 +160,18 @@ class HomeService
                 ])
                 ->values(),
             'unparsed_sms' => Sms::query()->whereNull('transaction_id')->count(),
-            // Their brand was deleted, so they count in no category until one is picked
-            'no_brand' => Transaction::query()->whereNull('brand_id')->count(),
+            // Their brand was deleted, so they count in no category until one is picked; a transfer leg has none by design
+            'no_brand' => Transaction::query()->whereNull('brand_id')->where('kind', Transaction::STANDARD)->count(),
             // Numbers in SMS no account has: choosing an account adds the number to it and moves their transactions
-            'new_numbers' => $hasOpenAccount ? $this->accountService->newNumbers() : ['count' => 0, 'items' => []],
+            'new_numbers' => $hasOpenAccount ? $this->accountService->newNumbers() : $none,
             // Once accounts exist, net worth counts only what's on one
             'no_account' => $hasOpenAccount
                 ? Transaction::query()->whereNull('account_id')->where('kind', Transaction::STANDARD)->count()
                 : 0,
+            // "Looks like a transfer": {out, in} pairs of transactions (GetHomeQueryResponse sends them as resources)
+            'transfers' => $hasOpenAccount ? $this->transferMatcher->suggestions() : $none,
+            // "Where did it go?": legs waiting for their other side more than 4 days
+            'waiting_legs' => $hasOpenAccount ? $this->transferMatcher->waitingLegs() : $none,
         ];
     }
 

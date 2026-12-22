@@ -17,6 +17,8 @@ interface AccountPickerProps {
     placeholder?: string;
     // A first choice that clears it, for filters: "All accounts"
     allLabel?: string;
+    // "No account" at the end; a transfer's sides leave it out
+    allowNone?: boolean;
     className?: string;
 }
 
@@ -33,7 +35,16 @@ function QuietTile({ icon: TileIcon }: { icon: Icon }) {
 }
 
 // Pick an open account (its ink tile and name) or "No account"
-export default function AccountPicker({ id, accounts, value, onChange, placeholder = 'Choose an account', allLabel, className }: AccountPickerProps) {
+export default function AccountPicker({
+    id,
+    accounts,
+    value,
+    onChange,
+    placeholder = 'Choose an account',
+    allLabel,
+    allowNone = true,
+    className,
+}: AccountPickerProps) {
     const selected = value === undefined ? (allLabel ? ALL : '') : value === null ? NONE : String(value);
 
     return (
@@ -65,13 +76,17 @@ export default function AccountPicker({ id, accounts, value, onChange, placehold
                         </span>
                     </SelectItem>
                 ))}
-                {accounts.length > 0 && <SelectSeparator />}
-                <SelectItem value={NONE}>
-                    <span className="flex min-w-0 items-center gap-2.5">
-                        <QuietTile icon={MinusIcon} />
-                        No account
-                    </span>
-                </SelectItem>
+                {allowNone && (
+                    <>
+                        {accounts.length > 0 && <SelectSeparator />}
+                        <SelectItem value={NONE}>
+                            <span className="flex min-w-0 items-center gap-2.5">
+                                <QuietTile icon={MinusIcon} />
+                                No account
+                            </span>
+                        </SelectItem>
+                    </>
+                )}
             </SelectContent>
         </Select>
     );

@@ -13,6 +13,9 @@ import { cycleLine, dayLabel, limitLine, limitPercentage, signedAmount } from '@
 import { kindLook } from '@/components/Accounts/kinds';
 import { accountsChanged } from '@/components/Accounts/refresh';
 import type { AccountDetail, AccountSummary, ActivityTransaction, BalancePoint, SeriesPeriod } from '@/components/Accounts/types';
+import { isLeg } from '@/components/Transfers/format';
+import TransferSheet from '@/components/Transfers/TransferSheet';
+import type { TransferLeg } from '@/components/Transfers/types';
 import CountUp from '@/components/Wallet/CountUp';
 import EmptyState from '@/components/Wallet/EmptyState';
 import PageHeader from '@/components/Wallet/PageHeader';
@@ -168,6 +171,7 @@ function AccountPage({ accountId }: { accountId: number }) {
     const [notice, setNotice] = useState<string | null>(null);
     const [transaction, setTransaction] = useState<(ActivityTransaction & { account: AccountSummary | null }) | null>(null);
     const [brands, setBrands] = useState<any[] | null>(null);
+    const [leg, setLeg] = useState<TransferLeg | null>(null);
 
     const load = useCallback(() => {
         getAccount(accountId)
@@ -203,6 +207,13 @@ function AccountPage({ accountId }: { accountId: number }) {
                 setTransaction(forEdit);
             })
             .catch(() => setNotice('Couldn’t open the transaction. Try again.'));
+    };
+
+    // A transfer leg opens its transfer; it's on this account, which the activity rows don't repeat
+    const openTransfer = (picked: ActivityTransaction) => {
+        if (!isLeg(picked)) return;
+
+        setLeg({ ...picked, account: detail ? { id: detail.account.id, name: detail.account.name, kind: detail.account.kind } : null });
     };
 
     const reopen = () => {
@@ -293,6 +304,7 @@ function AccountPage({ accountId }: { accountId: number }) {
                     isDebt={account.is_debt}
                     index={2}
                     onOpenTransaction={openTransaction}
+                    onOpenTransfer={openTransfer}
                     onCheckRemoved={accountsChanged}
                 />
             </div>
@@ -332,6 +344,7 @@ function AccountPage({ accountId }: { accountId: number }) {
                 onDelete={accountsChanged}
                 onClose={() => setTransaction(null)}
             />
+            <TransferSheet leg={leg} onClose={() => setLeg(null)} />
         </>
     );
 }

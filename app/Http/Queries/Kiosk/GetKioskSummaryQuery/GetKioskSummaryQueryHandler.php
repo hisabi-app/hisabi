@@ -36,7 +36,8 @@ class GetKioskSummaryQueryHandler
                 ->map(fn (array $category) => collect($category)->except('count')->all())
                 ->all(),
             // The one added last, so the wall shows that a new SMS landed (SMS dates carry no time of day)
-            latest: Transaction::query()->with('brand.category')->orderByDesc('id')->first(),
+            // A transfer leg isn't spending or income: the footer shows the latest that is
+            latest: Transaction::query()->where('kind', Transaction::STANDARD)->with('brand.category')->orderByDesc('id')->first(),
             assistant: $this->assistant(),
             // Only running goals: the wall has few slots, and an ended goal would fill one forever
             goals: $this->goalService->getCurrent()

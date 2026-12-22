@@ -10,8 +10,21 @@ import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { createTransaction } from '@/Api';
+import { createTransfer, transferError } from '@/Api/transfers';
 import { getAppCurrency } from '@/Utils';
-import { brandsFirst, defaultAccountId, DIRECTION_OPTIONS, naturalDirection, type PickerBrand } from './addByHand';
+import {
+    addTypeOptions,
+    brandsFirst,
+    canTransfer,
+    defaultAccountId,
+    naturalDirection,
+    needsReceived,
+    toChoices,
+    transferPayload,
+    transferReady,
+    type AddType,
+    type PickerBrand,
+} from './addByHand';
 import Segmented from './Segmented';
 
 interface CreateProps {
@@ -28,11 +41,11 @@ const now = () => format(new Date(), 'HH:mm:ss');
 
 export const brandLabel = (item: PickerBrand | null) => (item ? `${item.name} (${item.category?.name ?? 'N/A'})` : '');
 
-// Add by hand: Expense or Income, then the amount, day, brand and the account it's on
+// Add by hand: Expense or Income (the amount, day, brand and the account it's on), or a Transfer between two accounts
 export default function Create({ brands, showCreate, onClose, onCreate }: CreateProps) {
     const { accounts, lastAccountId } = useOpenAccounts();
     const [wasOpen, setWasOpen] = useState(false);
-    const [direction, setDirection] = useState<Direction>('out');
+    const [type, setType] = useState<AddType>('out');
     // Picked by hand: a brand chosen afterwards no longer changes it
     const [directionChosen, setDirectionChosen] = useState(false);
     const [amount, setAmount] = useState('');
@@ -40,34 +53,57 @@ export default function Create({ brands, showCreate, onClose, onCreate }: Create
     const [createdAt, setCreatedAt] = useState(today);
     const [note, setNote] = useState('');
     const [accountId, setAccountId] = useState<number | null>(() => defaultAccountId(accounts, lastAccountId));
+    // A transfer's sides; undefined until picked
+    const [fromId, setFromId] = useState<number | undefined>(undefined);
+    const [toId, setToId] = useState<number | undefined>(undefined);
+    const [received, setReceived] = useState('');
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState<string | null>(null);
 
     const hasAccounts = accounts.length > 0;
+    const options = addTypeOptions(accounts);
+    // Transfer goes away with the second open account
+    const shownType: AddType = type === 'transfer' && !canTransfer(accounts) ? 'out' : type;
+    const isTransfer = shownType === 'transfer';
+    const direction: Direction = shownType === 'transfer' ? 'out' : shownType;
 
     // Opening a fresh form starts on Expense and the account last used; a draft closed by accident keeps what it had
     if (showCreate !== wasOpen) {
         setWasOpen(showCreate);
         if (showCreate && !brand && amount === '') {
-            setDirection('out');
+            const lastUsed = defaultAccountId(accounts, lastAccountId);
+            setType('out');
             setDirectionChosen(false);
-            setAccountId(defaultAccountId(accounts, lastAccountId));
+            setAccountId(lastUsed);
+            setFromId(lastUsed ?? undefined);
+            setToId(undefined);
+            setReceived('');
             setError(null);
         }
     }
 
     const sortedBrands = useMemo(() => brandsFirst(brands, direction), [brands, direction]);
-    const isReady = Number(amount) > 0 && brand !== null && createdAt !== '';
+    const askReceived = isTransfer && needsReceived(accounts, fromId, toId, getAppCurrency());
+    const draft = { fromId, toId, amount, received, createdAt, note };
+    const isReady = isTransfer ? transferReady(draft, askReceived) : Number(amount) > 0 && brand !== null && createdAt !== '';
+    const currencyOf = (id: number | undefined) => accounts.find((account) => account.id === id)?.currency ?? getAppCurrency();
 
-    const chooseDirection = (next: Direction) => {
-        setDirection(next);
-        setDirectionChosen(true);
+    const chooseType = (next: AddType) => {
+        setType(next);
+        if (next !== 'transfer') setDirectionChosen(true);
+        setError(null);
     };
 
     // Until Expense or Income is picked by hand, the brand's own side decides: Salary is money in
     const chooseBrand = (item: PickerBrand | null) => {
         setBrand(item);
-        if (item && !directionChosen) setDirection(naturalDirection(item.category?.type));
+        if (item && !directionChosen && type !== 'transfer') setType(naturalDirection(item.category?.type));
+    };
+
+    // From and To are never the same account: picking To's as From clears To
+    const chooseFrom = (value: number | null | undefined) => {
+        setFromId(value ?? undefined);
+        if (value != null && value === toId) setToId(undefined);
     };
 
     const reset = () => {
@@ -75,15 +111,35 @@ export default function Create({ brands, showCreate, onClose, onCreate }: Create
         setAmount('');
         setCreatedAt(today());
         setNote('');
-        setDirection('out');
+        setType('out');
         setDirectionChosen(false);
+        setToId(undefined);
+        setReceived('');
+    };
+
+    const finish = (transaction: unknown) => {
+        onCreate(transaction);
+        reset();
+        onClose();
     };
 
     const handleCreate = () => {
-        if (loading || !isReady || !brand) return;
+        if (loading || !isReady) return;
 
         setLoading(true);
         setError(null);
+
+        if (isTransfer) {
+            createTransfer(transferPayload(draft, today(), now(), askReceived))
+                .then(({ transactions }: { transactions: unknown[] }) => finish(transactions?.[0]))
+                .catch((reason: unknown) => setError(transferError(reason, 'Couldn’t add the transfer. Try again.')))
+                .finally(() => setLoading(false));
+
+            return;
+        }
+
+        if (!brand) return;
+
         createTransaction({
             amount: Number(amount),
             brandId: brand.id,
@@ -94,11 +150,7 @@ export default function Create({ brands, showCreate, onClose, onCreate }: Create
             // Without accounts there's nothing to pick, and nothing is sent
             accountId: hasAccounts ? accountId : undefined,
         })
-            .then(({ data }: { data: { transaction: unknown } }) => {
-                onCreate(data.transaction);
-                reset();
-                onClose();
-            })
+            .then(({ data }: { data: { transaction: unknown } }) => finish(data.transaction))
             .catch(() => setError('Couldn’t add it. Try again.'))
             .finally(() => setLoading(false));
     };
@@ -108,10 +160,10 @@ export default function Create({ brands, showCreate, onClose, onCreate }: Create
             <DialogContent aria-describedby={undefined}>
                 <DialogTitle>Add a transaction</DialogTitle>
                 <div className="space-y-4">
-                    <Segmented label="Type" options={DIRECTION_OPTIONS} value={direction} onChange={chooseDirection} />
+                    <Segmented label="Type" options={options} value={shownType} onChange={chooseType} />
 
                     <div>
-                        <Label htmlFor="add-amount">{`Amount (${getAppCurrency()})`}</Label>
+                        <Label htmlFor="add-amount">{`Amount (${isTransfer ? currencyOf(fromId) : getAppCurrency()})`}</Label>
                         <Input
                             id="add-amount"
                             type="number"
@@ -138,26 +190,74 @@ export default function Create({ brands, showCreate, onClose, onCreate }: Create
                         />
                     </div>
 
-                    <Combobox
-                        label="Brand"
-                        items={sortedBrands}
-                        initialSelectedItem={brand}
-                        onChange={chooseBrand}
-                        displayInputValue={brandLabel}
-                        displayOptionValue={brandLabel}
-                    />
+                    {isTransfer ? (
+                        <>
+                            <div>
+                                <Label htmlFor="add-from">From</Label>
+                                <AccountPicker
+                                    id="add-from"
+                                    accounts={accounts}
+                                    value={fromId}
+                                    onChange={chooseFrom}
+                                    allowNone={false}
+                                    className="mt-1"
+                                />
+                            </div>
 
-                    {hasAccounts && (
-                        <div>
-                            <Label htmlFor="add-account">Account</Label>
-                            <AccountPicker
-                                id="add-account"
-                                accounts={accounts}
-                                value={accountId}
-                                onChange={(value) => setAccountId(value ?? null)}
-                                className="mt-1"
+                            <div>
+                                <Label htmlFor="add-to">To</Label>
+                                <AccountPicker
+                                    id="add-to"
+                                    accounts={toChoices(accounts, fromId)}
+                                    value={toId}
+                                    onChange={(value) => setToId(value ?? undefined)}
+                                    allowNone={false}
+                                    className="mt-1"
+                                />
+                            </div>
+
+                            {askReceived && (
+                                <div>
+                                    <Label htmlFor="add-received">{`Received (${currencyOf(toId)})`}</Label>
+                                    <Input
+                                        id="add-received"
+                                        type="number"
+                                        name="received"
+                                        inputMode="decimal"
+                                        min={0}
+                                        step="any"
+                                        placeholder="0.00"
+                                        value={received}
+                                        className="mt-1 font-rounded tabular"
+                                        onChange={(event) => setReceived(event.target.value)}
+                                    />
+                                </div>
+                            )}
+                        </>
+                    ) : (
+                        <>
+                            <Combobox
+                                label="Brand"
+                                items={sortedBrands}
+                                initialSelectedItem={brand}
+                                onChange={chooseBrand}
+                                displayInputValue={brandLabel}
+                                displayOptionValue={brandLabel}
                             />
-                        </div>
+
+                            {hasAccounts && (
+                                <div>
+                                    <Label htmlFor="add-account">Account</Label>
+                                    <AccountPicker
+                                        id="add-account"
+                                        accounts={accounts}
+                                        value={accountId}
+                                        onChange={(value) => setAccountId(value ?? null)}
+                                        className="mt-1"
+                                    />
+                                </div>
+                            )}
+                        </>
                     )}
 
                     <div>

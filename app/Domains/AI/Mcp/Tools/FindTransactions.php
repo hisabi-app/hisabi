@@ -86,7 +86,7 @@ class FindTransactions extends AskTool
             ->when($text !== '', fn (Builder $query) => $query->where(fn (Builder $query) => $query
                 ->where('note', 'like', "%{$text}%")
                 ->orWhereHas('brand', fn (Builder $brand) => $brand->where('name', 'like', "%{$text}%"))))
-            ->when($noBrand, fn (Builder $query) => $query->whereNull('brand_id'))
+            ->when($noBrand, fn (Builder $query) => $query->whereNull('brand_id')->where('kind', Transaction::STANDARD))
             ->when($brand, fn (Builder $query) => $query->where('brand_id', $brand->id))
             ->when($category, fn (Builder $query) => $query->whereHas('brand', fn (Builder $brand) => $brand->where('category_id', $category->id)))
             ->when($type !== '', fn (Builder $query) => $query->whereHas('brand.category', fn (Builder $category) => $category->where('type', LookupService::TYPES[$type])))

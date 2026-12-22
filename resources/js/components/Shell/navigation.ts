@@ -23,6 +23,8 @@ export interface NavAccount {
     is_debt: boolean;
     // Something to look at on its page (a gap, a card due soon)
     attention: boolean;
+    // Its currency, once accounts can have their own (PR 6); missing until then, which means the app's
+    currency?: string;
 }
 
 export interface Navigation {

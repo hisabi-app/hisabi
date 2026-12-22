@@ -25,6 +25,7 @@ class SmsTemplateDetector implements SmsTemplateDetectorContract
             $detectedTemplate['body'],
             $smsInformation,
             $detectedTemplate['direction'],
+            $detectedTemplate['transfer'],
         );
     }
 
