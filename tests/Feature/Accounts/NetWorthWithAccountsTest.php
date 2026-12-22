@@ -55,6 +55,48 @@ class NetWorthWithAccountsTest extends TestCase
         $this->actingAs(User::factory()->create())->getJson('/api/v1/metrics/net-worth')->assertJsonPath('data.value', 7000);
     }
 
+    public function test_an_account_left_out_of_net_worth_keeps_the_category_figures(): void
+    {
+        $this->categoryHistory();
+        $excluded = Account::factory()->create(['exclude_from_totals' => true]);
+        $this->check($excluded, 50000, '2026-12-01');
+        $ledger = app(Ledger::class);
+        $lookup = app(LookupService::class);
+
+        // An account that doesn't count toward totals is as good as none: the formulas stay the category ones
+        $this->assertFalse($ledger->hasAccounts());
+        $this->assertSame(7000.0, $ledger->netWorth());
+        $this->assertSame(5500.0, $ledger->cash());
+        $savings = $lookup->balance('savings');
+        $this->assertSame(1000.0, $savings['total']);
+        $this->assertSame('categories', $savings['from']);
+
+        $withExcludedAccount = $this->actingAs(User::factory()->create())->getJson('/api/v1/metrics/net-worth-trend')->assertOk()->json('data');
+        $excluded->delete();
+        $this->assertSame($withExcludedAccount, $this->getJson('/api/v1/metrics/net-worth-trend')->assertOk()->json('data'));
+    }
+
+    public function test_closed_accounts_alone_keep_the_category_figures(): void
+    {
+        $this->categoryHistory();
+        $closed = Account::factory()->create(['closed_on' => '2026-06-01']);
+        $this->check($closed, 50000, '2026-05-01');
+        $ledger = app(Ledger::class);
+        $lookup = app(LookupService::class);
+
+        // A closed account doesn't count either, so the same fallback applies
+        $this->assertFalse($ledger->hasAccounts());
+        $this->assertSame(7000.0, $ledger->netWorth());
+        $this->assertSame(5500.0, $ledger->cash());
+        $savings = $lookup->balance('savings');
+        $this->assertSame(1000.0, $savings['total']);
+        $this->assertSame('categories', $savings['from']);
+
+        $withClosedAccount = $this->actingAs(User::factory()->create())->getJson('/api/v1/metrics/net-worth-trend')->assertOk()->json('data');
+        $closed->delete();
+        $this->assertSame($withClosedAccount, $this->getJson('/api/v1/metrics/net-worth-trend')->assertOk()->json('data'));
+    }
+
     public function test_with_accounts_net_worth_is_what_the_counted_accounts_hold_less_what_is_owed(): void
     {
         $this->categoryHistory();

@@ -21,8 +21,8 @@ use Illuminate\Support\Facades\DB;
  * - A transaction's type comes from its brand's category, so a brand without a category counts in no type's total.
  * - Ranges are [from, to] with both ends included, applied to `transactions.created_at` as given:
  *   callers decide whether `to` is a moment, the end of a day, or a bare date.
- * - Once an account exists, net worth, cash, savings and investments are the accounts' balances instead
- *   (see ACCOUNT_BALANCES); with none, they stay the category formulas above.
+ * - Once an account counts (open, not left out of totals), net worth, cash, savings and investments are the
+ *   accounts' balances instead (see ACCOUNT_BALANCES); with none counted, they stay the category formulas above.
  *
  * Everything is summed in SQL.
  *
@@ -295,10 +295,11 @@ class Ledger
         return Transaction::query()->where('transactions.account_id', $accountId);
     }
 
-    // Net worth and the other balances come from accounts once there's one
+    // Net worth and the other balances come from the accounts once one counts toward them (open, not left out of
+    // totals); with none, or only excluded or closed ones, they stay the category formulas.
     public function hasAccounts(): bool
     {
-        return Account::query()->exists();
+        return Account::query()->counted()->exists();
     }
 
     /**

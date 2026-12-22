@@ -138,7 +138,7 @@ class LookupService
      * What there is now (a balance like savings or net worth, or everything a category or brand ever added up to),
      * what it was when this month started, and where it stood at the end of each of the last twelve months.
      *
-     * @return array{total: float, month_start: float, points: array<int, array{label: string, value: float}>}
+     * @return array{total: float, month_start: float, points: array<int, array{label: string, value: float}>, from: ?string}
      */
     public function balance(string $kind, ?Category $category = null, ?Brand $brand = null): array
     {
@@ -184,13 +184,15 @@ class LookupService
             'total' => $until($now->format('Y-m-d')),
             'month_start' => $until($monthStart->copy()->subDay()->format('Y-m-d')),
             'points' => $points,
+            // Only a plain balance is the category formula; a category or brand just adds up its own transactions
+            'from' => $category === null && $brand === null ? 'categories' : null,
         ];
     }
 
     /**
      * balance() from the accounts: now, at the end of last month, and at the end of each month, this one's being now.
      *
-     * @return array{total: float, month_start: float, points: array<int, array{label: string, value: float}>}
+     * @return array{total: float, month_start: float, points: array<int, array{label: string, value: float}>, from: string}
      */
     private function accountBalance(string $kind, Carbon $from, Carbon $now, Carbon $monthStart): array
     {
@@ -210,6 +212,7 @@ class LookupService
                 'label' => $period['label'],
                 'value' => round($i === $last ? $totals['now'] : $totals[$period['end']], 2),
             ], $periods, array_keys($periods)),
+            'from' => 'accounts',
         ];
     }
 
