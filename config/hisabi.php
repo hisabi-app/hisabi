@@ -5,8 +5,9 @@ return [
     // transactions stay in that one), converted at the day's rate (App\Domains\Currency\Services\ExchangeRates).
     'currency' => 'AED',
     'exchange_rates' => [
-        // Free and keyless; asked for a day's rates per US dollar, after a response, never while a page waits
-        'url' => env('HISABI_EXCHANGE_RATES_URL', 'https://api.frankfurter.app'),
+        // Free and keyless; asked in one series call per US dollar for every day a response finds missing, after it,
+        // never while a page waits
+        'url' => env('HISABI_EXCHANGE_RATES_URL', 'https://api.frankfurter.dev/v1'),
         // What Frankfurter has (the European Central Bank's list). A currency pegged to the dollar (ExchangeRates::PEGS)
         // needs no rate against a main currency that's pegged too; any other needs one typed in Settings.
         'fetched' => [

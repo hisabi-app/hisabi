@@ -8,9 +8,11 @@ use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
 
 /**
- * One day's rates from Frankfurter for the currencies accounts use, then the base amounts that waited for them.
- * ExchangeRates dispatches it after the response (never while a page waits); it asks once an hour per day at most
- * (a cache lock per day), and a failure is logged without amounts while the rate before it keeps being used.
+ * Every day's rates still missing from Frankfurter for the currencies accounts use, in one series call, then the
+ * base amounts those days now govern (ExchangeRates::rebase()). ExchangeRates collects the days a request or job
+ * finds missing and dispatches this once, after the response (never while a page waits); it asks once an hour per
+ * day at most (a cache lock per day), and a failure is logged without amounts while the rate before it keeps being
+ * used.
  */
 class FetchExchangeRates implements ShouldQueue
 {
@@ -19,11 +21,12 @@ class FetchExchangeRates implements ShouldQueue
     public int $tries = 1;
 
     public function __construct(
-        public readonly string $day
+        /** @var array<int, string> sorted 'Y-m-d', each clamped to today, no duplicates */
+        public readonly array $days
     ) {}
 
     public function handle(ExchangeRates $rates): void
     {
-        $rates->fetchOnce($this->day);
+        $rates->fetchOnce($this->days);
     }
 }

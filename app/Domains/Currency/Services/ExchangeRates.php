@@ -23,9 +23,11 @@ use Throwable;
  * - Any other reads the stored rate on or before the day (the nearest earlier), else the earliest after it, else
  *   none: an account in a currency with no rate at all is left out of net worth (never counted 1:1) and Needs you
  *   asks for one (no_rate), and its transactions' base_amount stays null until a rate arrives.
- * - Rates are fetched from Frankfurter by FetchExchangeRates, after the response (never while a page waits), when a
- *   day's rate is missing: today's when balances are read, a transaction's day when it's saved. A currency
- *   Frankfurter lacks needs a rate typed in Settings.
+ * - Rates are fetched from Frankfurter by FetchExchangeRates, in one series call per request or job (every day found
+ *   missing is collected here first, so the one job carries them all), after the response (never while a page
+ *   waits): today's when balances are read, a transaction's day when it's saved. Storing a day rebases every
+ *   transaction its window now governs, not only ones still waiting (rebase()), so a back-dated purchase or a
+ *   corrected typed rate reaches rows already written. A currency Frankfurter lacks needs a rate typed in Settings.
  *
  * One instance per request or queue job (a scoped binding): it reads the accounts' currencies once, and each rate once.
  */
@@ -48,8 +50,8 @@ class ExchangeRates
     // A day is asked for once an hour at most (a cache lock per day), so a service that's down isn't asked again and again
     private const FETCH_LOCK_MINUTES = 60;
 
-    // Days one request asks about at most, the latest first; an older day reads the rate before it meanwhile
-    private const FETCH_DAYS = 5;
+    // A series call asks for at most this many days at once (Frankfurter's own limit on a range)
+    private const FETCH_CHUNK_DAYS = 366;
 
     // Transactions written by one UPDATE
     private const CHUNK = 500;
@@ -60,8 +62,11 @@ class ExchangeRates
     /** @var array<string, ?array{day: string, rate: float}> "USD|2026-12-01" => the stored rate that day reads */
     private array $stored = [];
 
-    /** @var array<string, true> days asked for after this response */
-    private array $fetching = [];
+    /** @var array<int, string> days asked for after this response, so far; read live when the job finally goes out */
+    private array $pendingDays = [];
+
+    // Whether the one callback that dispatches $pendingDays has been registered yet this request or job
+    private bool $flushQueued = false;
 
     public static function main(): string
     {
@@ -344,120 +349,215 @@ class ExchangeRates
     }
 
     /**
-     * fetch(), once an hour per day at most (a cache lock per day, taken here so every request that finds the day
+     * fetch(), once an hour per day at most (a cache lock per day, taken here so every request that finds a day
      * missing can ask cheaply): a service that's down isn't asked again and again. What FetchExchangeRates runs.
      *
+     * @param  array<int, string>  $days
      * @return array<int, string>
      */
-    public function fetchOnce(string $day): array
+    public function fetchOnce(array $days): array
     {
-        $day = self::day($day);
+        $days = array_values(array_filter(
+            array_map(fn (string $day) => self::day($day), $days),
+            fn (string $day) => Cache::add("exchange-rates:fetch:{$day}", true, now()->addMinutes(self::FETCH_LOCK_MINUTES)),
+        ));
 
-        return Cache::add("exchange-rates:fetch:{$day}", true, now()->addMinutes(self::FETCH_LOCK_MINUTES)) ? $this->fetch($day) : [];
+        return $days === [] ? [] : $this->fetch($days);
     }
 
     /**
-     * Asks Frankfurter for $day's rates of the currencies accounts use that it has and the day doesn't, stores them,
-     * and fills the base amounts still waiting for one. Never throws: a failure is logged, without
-     * amounts, and the rate before it keeps being used. Returns the currencies stored.
+     * Asks Frankfurter in one series call for $days' rates of the currencies accounts use that it has, for whichever
+     * of them a day doesn't have yet (a request that raced past the lock, or a typed rate). Each requested day stores
+     * the latest business day Frankfurter answered on or before it (a weekend takes Friday's), so a back-dated
+     * purchase or an import across many days gets its own day's rate instead of a neighbour's; then rebases every
+     * transaction the newly stored days now govern (rebase()). Never throws: a failure is logged, without amounts,
+     * and the rate before it keeps being used. Returns the currencies stored.
      *
+     * @param  array<int, string>  $days
      * @return array<int, string>
      */
-    public function fetch(string $day): array
+    public function fetch(array $days): array
     {
-        $day = self::day($day);
         $main = self::main();
         $currencies = collect($this->accounts())->unique()->filter(fn (string $currency) => self::fetchable($currency))->values()->all();
 
-        // Only what the day doesn't have yet (a request that raced past the lock, or a typed rate)
-        if ($currencies !== []) {
-            $have = DB::table('exchange_rates')->where('day', $day)->whereIn('currency', $currencies)->pluck('currency')->map(fn ($currency) => strtoupper((string) $currency))->all();
-            $currencies = array_values(array_diff($currencies, $have));
-        }
-
-        if ($currencies === []) {
+        if ($currencies === [] || $days === []) {
             return [];
         }
 
+        $days = array_values(array_unique(array_map(fn (string $day) => self::day($day), $days)));
+        sort($days);
+
+        // Only what each day doesn't have yet, by day (one query for every day at once)
+        $have = DB::table('exchange_rates')->whereIn('day', $days)->whereIn('currency', $currencies)->get(['day', 'currency'])
+            ->groupBy(fn ($row) => substr((string) $row->day, 0, 10))
+            ->map(fn (Collection $rows) => $rows->map(fn ($row) => strtoupper((string) $row->currency))->all());
+
+        $pending = [];
+
+        foreach ($days as $day) {
+            $missing = array_values(array_diff($currencies, $have->get($day, [])));
+
+            if ($missing !== []) {
+                $pending[$day] = $missing;
+            }
+        }
+
+        if ($pending === []) {
+            return [];
+        }
+
+        $days = array_keys($pending);
+        $needed = array_values(array_unique(array_merge(...array_values($pending))));
         // Rates per dollar: the main currency's too, unless it's pegged; the dollar itself is 1
-        $asked = array_values(array_diff(array_unique([...$currencies, ...(isset(self::PEGS[$main]) ? [] : [$main])]), ['USD']));
+        $asked = array_values(array_diff(array_unique([...$needed, ...(isset(self::PEGS[$main]) ? [] : [$main])]), ['USD']));
+
+        // A margin before the first day, so a weekend or holiday at the start of the range still has Friday's to fall back on
+        $cursor = Carbon::parse($days[0])->subDays(4);
+        $end = Carbon::parse($days[count($days) - 1]);
+        $url = rtrim((string) config('hisabi.exchange_rates.url'), '/');
+        $perDollar = [];
 
         try {
-            $response = Http::timeout(5)
-                ->retry(2, 500, throw: false)
-                ->acceptJson()
-                ->get(rtrim((string) config('hisabi.exchange_rates.url'), '/') . '/' . $day, ['from' => 'USD', 'to' => implode(',', $asked)]);
+            while ($cursor->lte($end)) {
+                $chunkEnd = $cursor->copy()->addDays(self::FETCH_CHUNK_DAYS - 1)->min($end);
+
+                $response = Http::timeout(10)
+                    ->retry(2, 500, throw: false)
+                    ->acceptJson()
+                    ->get("{$url}/{$cursor->toDateString()}..{$chunkEnd->toDateString()}", ['from' => 'USD', 'to' => implode(',', $asked)]);
+
+                if (! $response->successful() || ! is_array($response->json('rates'))) {
+                    Log::warning('Exchange rates could not be fetched', ['days' => $days, 'currencies' => $needed, 'status' => $response->status()]);
+
+                    return [];
+                }
+
+                $perDollar += $response->json('rates');
+                $cursor = $chunkEnd->copy()->addDay();
+            }
         } catch (Throwable $exception) {
-            Log::warning('Exchange rates could not be fetched', ['day' => $day, 'currencies' => $currencies, 'error' => class_basename($exception)]);
+            Log::warning('Exchange rates could not be fetched', ['days' => $days, 'currencies' => $needed, 'error' => class_basename($exception)]);
 
             return [];
         }
 
-        $perDollar = $response->successful() ? $response->json('rates') : null;
+        $businessDays = array_keys($perDollar);
+        sort($businessDays);
 
-        if (! is_array($perDollar)) {
-            Log::warning('Exchange rates could not be fetched', ['day' => $day, 'currencies' => $currencies, 'status' => $response->status()]);
-
-            return [];
-        }
-
-        $of = fn (string $currency): ?float => match (true) {
+        $of = fn (string $currency, array $rates): ?float => match (true) {
             isset(self::PEGS[$currency]) => self::PEGS[$currency],
-            is_numeric($perDollar[$currency] ?? null) && (float) $perDollar[$currency] > 0 => (float) $perDollar[$currency],
+            is_numeric($rates[$currency] ?? null) && (float) $rates[$currency] > 0 => (float) $rates[$currency],
             default => null,
         };
-        $mainPerDollar = $of($main);
-
-        if ($mainPerDollar === null) {
-            Log::warning('Exchange rates came back without the main currency', ['day' => $day, 'currency' => $main]);
-
-            return [];
-        }
 
         $now = now()->format('Y-m-d H:i:s');
         $rows = [];
+        $storedDays = []; // currency => days it was stored for, this call
 
-        foreach ($currencies as $currency) {
-            $perUnit = $of($currency);
+        foreach ($days as $day) {
+            // The latest business day Frankfurter answered on or before this one
+            $businessDay = null;
 
-            if ($perUnit !== null) {
-                $rows[] = [
-                    'day' => $day,
-                    'currency' => $currency,
-                    'rate' => round($mainPerDollar / $perUnit, 10),
-                    'source' => ExchangeRate::FETCHED,
-                    'created_at' => $now,
-                    'updated_at' => $now,
-                ];
+            foreach ($businessDays as $candidate) {
+                if ($candidate > $day) {
+                    break;
+                }
+
+                $businessDay = $candidate;
             }
+
+            if ($businessDay === null) {
+                continue;
+            }
+
+            $dayRates = $perDollar[$businessDay];
+            $mainPerDollar = $of($main, $dayRates);
+
+            if ($mainPerDollar === null) {
+                Log::warning('Exchange rates came back without the main currency', ['day' => $day, 'currency' => $main]);
+
+                continue;
+            }
+
+            foreach ($pending[$day] as $currency) {
+                $perUnit = $of($currency, $dayRates);
+
+                if ($perUnit !== null) {
+                    $rows[] = [
+                        'day' => $day,
+                        'currency' => $currency,
+                        'rate' => round($mainPerDollar / $perUnit, 10),
+                        'source' => ExchangeRate::FETCHED,
+                        'created_at' => $now,
+                        'updated_at' => $now,
+                    ];
+                    $storedDays[$currency][] = $day;
+                }
+            }
+        }
+
+        if ($rows === []) {
+            return [];
         }
 
         // A rate typed for the day, or one fetched already, stays
         DB::table('exchange_rates')->insertOrIgnore($rows);
-        $stored = array_column($rows, 'currency');
         $this->forgetRates();
-        $this->fillMissing($stored);
 
-        Log::info('Exchange rates fetched', ['day' => $day, 'currencies' => $stored]);
+        foreach ($storedDays as $currency => $currencyDays) {
+            $this->rebase($currency, $this->earliestFrom($currency, min($currencyDays)), $this->nextStoredDay($currency, max($currencyDays)));
+        }
+
+        $stored = array_keys($storedDays);
+        Log::info('Exchange rates fetched', ['days' => $days, 'currencies' => $stored]);
 
         return $stored;
     }
 
     /**
-     * A rate typed in Settings for a currency Frankfurter lacks: one unit of it in the main currency, today. The
-     * base amounts waiting for a rate are filled.
+     * A rate typed in Settings for a currency Frankfurter lacks: one unit of it in the main currency. The first time,
+     * it's dated today; a correction updates that currency's one row in place, keeping its original day (so it isn't
+     * added as a second row Settings has to choose between). Rebases what the row now governs (rebase()), not only
+     * the base amounts still waiting for one.
      */
     public function setTyped(string $currency, float $rate): ExchangeRate
     {
-        $typed = ExchangeRate::query()->updateOrCreate(
-            ['day' => Carbon::today()->toDateString(), 'currency' => strtoupper($currency)],
-            ['rate' => $rate, 'source' => ExchangeRate::TYPED],
-        );
+        $currency = strtoupper($currency);
+
+        $typed = ExchangeRate::query()->where('currency', $currency)->where('source', ExchangeRate::TYPED)->orderByDesc('day')->first()
+            ?? ExchangeRate::query()->make(['day' => Carbon::today()->toDateString(), 'currency' => $currency]);
+
+        $typed->fill(['rate' => $rate, 'source' => ExchangeRate::TYPED])->save();
 
         $this->forgetRates();
-        $this->fillMissing([strtoupper($currency)]);
+        $this->rebase($currency, $this->earliestFrom($currency, $typed->day), $this->nextStoredDay($currency, $typed->day));
 
         return $typed;
+    }
+
+    /**
+     * Works base_amount out again (not only where it's null) for the transactions on accounts in $currency with
+     * created_at in [$from, $to) ($to open-ended with null), each at its own nearest rate (lookup()/writeBase()): a
+     * rate stored, typed or corrected after they were written reaches them too. Chunked by id. Returns how many were
+     * written.
+     */
+    public function rebase(string $currency, string $from, ?string $to): int
+    {
+        $currency = strtoupper($currency);
+        $rebased = 0;
+
+        DB::table('transactions')
+            ->join('accounts', 'accounts.id', '=', 'transactions.account_id')
+            ->where('accounts.currency', $currency)
+            ->where('transactions.created_at', '>=', $from)
+            ->when($to !== null, fn ($query) => $query->where('transactions.created_at', '<', $to))
+            ->select('transactions.id', 'transactions.amount', 'transactions.created_at', 'accounts.currency')
+            ->chunkById(self::CHUNK, function (Collection $rows) use (&$rebased) {
+                $rebased += $this->writeBase($rows);
+            }, 'transactions.id', 'id');
+
+        return $rebased;
     }
 
     /**
@@ -516,9 +616,11 @@ class ExchangeRates
     }
 
     /**
-     * After this response, asks Frankfurter for $day's rate of $currency when it has it and no rate is stored for
-     * that very day; a day ahead of today is asked for as today. Once per request per day here, once an hour per day
-     * in all (fetchOnce()).
+     * Collects $day for $currency to be asked about after this response, when Frankfurter has it and no rate is
+     * stored for that very day; a day ahead of today is asked for as today. Every day collected this way, across the
+     * whole request or job, goes out in the one FetchExchangeRates it dispatches (registered once, read live when it
+     * finally runs, so later days found missing the same response still make it in): once an hour per day in all
+     * (fetchOnce()'s lock).
      */
     private function fetchIfMissing(string $currency, string $day): void
     {
@@ -528,16 +630,45 @@ class ExchangeRates
 
         $day = min($day, Carbon::today()->toDateString());
 
-        if (isset($this->fetching[$day]) || ($this->storedRate($currency, $day)['day'] ?? null) === $day) {
+        if (($this->storedRate($currency, $day)['day'] ?? null) === $day) {
             return;
         }
 
-        if (count($this->fetching) >= self::FETCH_DAYS) {
-            return;
+        if (! in_array($day, $this->pendingDays, true)) {
+            $this->pendingDays[] = $day;
+            sort($this->pendingDays);
         }
 
-        $this->fetching[$day] = true;
-        FetchExchangeRates::dispatchAfterResponse($day);
+        if (! $this->flushQueued) {
+            $this->flushQueued = true;
+
+            app()->terminating(function (): void {
+                if ($this->pendingDays !== []) {
+                    FetchExchangeRates::dispatchAfterResponse($this->pendingDays);
+                }
+            });
+        }
+    }
+
+    /**
+     * The "from" bound of the window a stored day $day governs for $currency: $day itself, or, when nothing was
+     * stored before it, the beginning (so a currency's very first rate also rebases the transactions dated before it,
+     * the ones that could only ever read it as "the earliest after").
+     */
+    private function earliestFrom(string $currency, string $day): string
+    {
+        return DB::table('exchange_rates')->where('currency', $currency)->where('day', '<', $day)->exists() ? $day : '0001-01-01';
+    }
+
+    /**
+     * The "to" bound of the window a stored day $day governs for $currency: the next day already stored after it,
+     * else null (open-ended).
+     */
+    private function nextStoredDay(string $currency, string $day): ?string
+    {
+        $next = DB::table('exchange_rates')->where('currency', $currency)->where('day', '>', $day)->orderBy('day')->value('day');
+
+        return $next === null ? null : substr((string) $next, 0, 10);
     }
 
     /**
