@@ -23,14 +23,15 @@ class ChangeLog
 
     // What points at each table: undo never leaves a row pointing at nothing
     private const REFERENCES = [
-        'transactions' => [['sms', 'transaction_id']],
+        'transactions' => [['sms', 'transaction_id'], ['balance_checks', 'transaction_id']],
         'brands' => [['transactions', 'brand_id']],
         'categories' => [['brands', 'category_id'], ['budget_category', 'category_id'], ['goal_category', 'category_id']],
         'budgets' => [['budget_category', 'budget_id']],
+        'accounts' => [['transactions', 'account_id'], ['balance_checks', 'account_id']],
     ];
 
     // Rows a change created are removed children first, so their parents are free to go
-    private const REMOVAL_ORDER = ['sms', 'budget_category', 'goal_category', 'transactions', 'budgets', 'brands', 'categories'];
+    private const REMOVAL_ORDER = ['sms', 'balance_checks', 'budget_category', 'goal_category', 'transactions', 'budgets', 'brands', 'categories', 'accounts'];
 
     // What each table's rows point at: undo refuses rather than bring a row back, or leave one,
     // pointing at a parent that's gone (no foreign key enforces this at the database level)
@@ -40,12 +41,14 @@ class ChangeLog
         'sms' => ['transaction_id' => 'transactions'],
         'budget_category' => ['budget_id' => 'budgets', 'category_id' => 'categories'],
         'goal_category' => ['goal_id' => 'goals', 'category_id' => 'categories'],
+        'balance_checks' => ['account_id' => 'accounts', 'transaction_id' => 'transactions', 'sms_id' => 'sms'],
     ];
 
-    // Parents a real foreign key enforces: checked before a deleted row comes back as well, or the insert itself
+    // Parents a real foreign key enforces: checked before a row is written back as well, or the write itself
     // would fail with no reason to give
     private const FOREIGN_KEYS = [
         'transactions' => ['account_id'],
+        'balance_checks' => ['account_id', 'transaction_id', 'sms_id'],
     ];
 
     // A table whose rows aren't a model each: two rows with the same values in these columns count the
@@ -186,9 +189,12 @@ class ChangeLog
 
         $this->assertUnchanged($this->name($model, $row->subject_id), $current, $row->attribute_changes->get('attributes'));
 
+        $old = $row->attribute_changes->get('old');
+        $this->assertHaveParents($model->getTable(), [[...$old, 'id' => $row->subject_id]], self::FOREIGN_KEYS[$model->getTable()] ?? []);
+
         DB::table($model->getTable())
             ->where($model->getKeyName(), $row->subject_id)
-            ->update($row->attribute_changes->get('old'));
+            ->update($old);
 
         return [['table' => $model->getTable(), 'id' => $row->subject_id]];
     }
@@ -251,6 +257,10 @@ class ChangeLog
             if (! self::same($current[$id], $row->getProperty('to'))) {
                 throw new CannotUndoChange($this->name($model, $id).' has been changed since.');
             }
+        }
+
+        if (in_array($column, self::FOREIGN_KEYS[$model->getTable()] ?? [], true)) {
+            $this->assertHaveParents($model->getTable(), array_map(fn ($id, $old) => ['id' => $id, $column => $old], array_keys($from), $from), [$column]);
         }
 
         $idsByValue = [];

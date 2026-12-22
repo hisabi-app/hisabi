@@ -61,8 +61,8 @@ class FindTransactionsTest extends TestCase
             ->assertStructuredContentPaths([
                 'count' => 6,
                 'currency' => 'AED',
-                'transactions.0' => ['id' => 3, 'date' => '2026-12-11', 'amount' => 12.5, 'brand' => 'Green Bakery', 'category' => 'Groceries', 'type' => 'expenses', 'note' => 'Bread for the CAKE stall'],
-                'transactions.2' => ['id' => 6, 'date' => '2026-12-05', 'amount' => 999, 'brand' => 'No brand', 'category' => null, 'type' => null, 'note' => 'Left without a brand'],
+                'transactions.0' => ['id' => 3, 'date' => '2026-12-11', 'amount' => 12.5, 'brand' => 'Green Bakery', 'category' => 'Groceries', 'type' => 'expenses', 'account' => null, 'direction' => 'out', 'note' => 'Bread for the CAKE stall'],
+                'transactions.2' => ['id' => 6, 'date' => '2026-12-05', 'amount' => 999, 'brand' => 'No brand', 'category' => null, 'type' => null, 'account' => null, 'direction' => 'out', 'note' => 'Left without a brand'],
                 'transactions.4.type' => 'income',
             ])
             ->assertStructuredContentPath('transactions', fn (array $rows) => array_column($rows, 'id') === [3, 2, 6, 1, 4, 5]);

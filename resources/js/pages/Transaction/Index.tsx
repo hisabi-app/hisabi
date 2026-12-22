@@ -5,11 +5,13 @@ import { format, isThisYear, isToday, isYesterday, parseISO } from 'date-fns';
 import { MagnifyingGlassIcon, X } from '@phosphor-icons/react';
 
 import Authenticated from '@/Layouts/Authenticated';
+import ChangeAccount from './ChangeAccount';
 import ChangeBrand from './ChangeBrand';
 import Edit from './Edit';
 import Filters from './Filters';
 import SelectionBar from './SelectionBar';
 import SelectTile from './SelectTile';
+import { useOpenAccounts } from '@/components/Accounts/useOpenAccounts';
 import DetailSheet from '@/components/Home/DetailSheet';
 import type { Detail, UncategorizedBrand } from '@/components/Home/types';
 import EmptyState from '@/components/Wallet/EmptyState';
@@ -24,7 +26,7 @@ import { getAllCategories } from '@/Api/categories';
 import { getHome } from '@/Api/home';
 import { useDataChanged } from '@/hooks/useDataChanged';
 import { cn } from '@/lib/utils';
-import { daySpent } from '@/Utils/transactions';
+import { daySpent, isMoneyIn, rowAmount, rowLine } from '@/Utils/transactions';
 
 const dayLabel = (date: string) => {
     const day = parseISO(date);
@@ -42,6 +44,8 @@ export default function Index({ auth }: { auth: any }) {
         categoryId: urlParams.get('category') || '',
         dateFrom: urlParams.get('dateFrom') || '',
         dateTo: urlParams.get('dateTo') || '',
+        // An account's id, or "none" for the ones without (Needs you links here)
+        accountId: urlParams.get('account') || '',
     };
 
     const [transactions, setTransactions] = useState<any[]>([]);
@@ -58,6 +62,8 @@ export default function Index({ auth }: { auth: any }) {
     const [uncategorized, setUncategorized] = useState<UncategorizedBrand[]>([]);
     const [selected, setSelected] = useState<Set<number>>(new Set());
     const [changingBrand, setChangingBrand] = useState(false);
+    const [changingAccount, setChangingAccount] = useState(false);
+    const { accounts } = useOpenAccounts();
 
     useEffect(() => {
         getAllBrands()
@@ -87,7 +93,8 @@ export default function Index({ auth }: { auth: any }) {
     };
     useDataChanged(reload);
 
-    const onUpdate = (updated: any) => setTransactions((current) => current.map((transaction) => (transaction.id === updated.id ? updated : transaction)));
+    const onUpdate = (updated: any) =>
+        setTransactions((current) => current.map((transaction) => (transaction.id === updated.id ? updated : transaction)));
     const onDelete = (deleted: any) => setTransactions((current) => current.filter((transaction) => transaction.id != deleted.id));
 
     // Only what's on screen counts as selected, so a search or a reload never moves rows out of sight
@@ -104,20 +111,21 @@ export default function Index({ auth }: { auth: any }) {
     const clearSelection = () => setSelected(new Set());
 
     useEffect(() => {
-        if (!selecting || changingBrand) return;
+        if (!selecting || changingBrand || changingAccount) return;
 
         const onKeyDown = (event: KeyboardEvent) => event.key === 'Escape' && clearSelection();
         window.addEventListener('keydown', onKeyDown);
 
         return () => window.removeEventListener('keydown', onKeyDown);
-    }, [selecting, changingBrand]);
+    }, [selecting, changingBrand, changingAccount]);
 
     const onMoved = (moved: any[]) => {
         const byId = new Map(moved.map((transaction) => [transaction.id, transaction]));
         setTransactions((current) => current.map((transaction) => byId.get(transaction.id) ?? transaction));
         setChangingBrand(false);
+        setChangingAccount(false);
         clearSelection();
-        // The sidebar's counts (transactions without a brand) come with the props
+        // The sidebar's counts (transactions without a brand) and the accounts' balances come with the props
         router.reload({ only: ['nav'] });
     };
 
@@ -139,6 +147,7 @@ export default function Index({ auth }: { auth: any }) {
         const url = new URL(window.location.href);
         next.brandId ? url.searchParams.set('brand', next.brandId) : url.searchParams.delete('brand');
         next.categoryId ? url.searchParams.set('category', next.categoryId) : url.searchParams.delete('category');
+        next.accountId ? url.searchParams.set('account', next.accountId) : url.searchParams.delete('account');
         if (next.dateFrom && next.dateTo) {
             url.searchParams.set('dateFrom', next.dateFrom);
             url.searchParams.set('dateTo', next.dateTo);
@@ -179,8 +188,25 @@ export default function Index({ auth }: { auth: any }) {
             label: filters.brandId === 'none' ? 'No brand' : (allBrands.find((brand) => brand.id == filters.brandId)?.name ?? 'Brand'),
             clear: { ...filters, brandId: '' },
         },
-        filters.categoryId && { key: 'category', label: allCategories.find((category) => category.id == filters.categoryId)?.name ?? 'Category', clear: { ...filters, categoryId: '' } },
-        filters.dateFrom && filters.dateTo && { key: 'date', label: `${format(parseISO(filters.dateFrom), 'd MMM')} to ${format(parseISO(filters.dateTo), 'd MMM yyyy')}`, clear: { ...filters, dateFrom: '', dateTo: '' } },
+        filters.categoryId && {
+            key: 'category',
+            label: allCategories.find((category) => category.id == filters.categoryId)?.name ?? 'Category',
+            clear: { ...filters, categoryId: '' },
+        },
+        filters.accountId && {
+            key: 'account',
+            label:
+                filters.accountId === 'none'
+                    ? 'No account'
+                    : (accounts.find((account) => account.id === Number(filters.accountId))?.name ?? 'Account'),
+            clear: { ...filters, accountId: '' },
+        },
+        filters.dateFrom &&
+            filters.dateTo && {
+                key: 'date',
+                label: `${format(parseISO(filters.dateFrom), 'd MMM')} to ${format(parseISO(filters.dateTo), 'd MMM yyyy')}`,
+                clear: { ...filters, dateFrom: '', dateTo: '' },
+            },
     ].filter(Boolean) as { key: string; label: string; clear: typeof initialFilters }[];
 
     const filtered = Boolean(searchQuery) || chips.length > 0;
@@ -191,6 +217,7 @@ export default function Index({ auth }: { auth: any }) {
 
             <Edit transaction={editItem} brands={allBrands} onUpdate={onUpdate} onDelete={onDelete} onClose={() => setEditItem(null)} />
             <ChangeBrand open={changingBrand} transactions={chosen} brands={allBrands} onMoved={onMoved} onClose={() => setChangingBrand(false)} />
+            <ChangeAccount open={changingAccount} transactions={chosen} onMoved={onMoved} onClose={() => setChangingAccount(false)} />
             <DetailSheet
                 detail={detail}
                 brands={uncategorized}
@@ -205,8 +232,19 @@ export default function Index({ auth }: { auth: any }) {
 
                 <div className="rise flex flex-wrap items-center gap-2" style={{ '--i': 1 } as React.CSSProperties}>
                     <div className="relative w-full sm:w-64">
-                        <MagnifyingGlassIcon size={16} className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
-                        <Input name="search" placeholder="Search brands, categories, notes" className="pl-9" defaultValue={searchQuery} onChange={performSearch} aria-label="Search transactions" />
+                        <MagnifyingGlassIcon
+                            size={16}
+                            className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-muted-foreground"
+                            aria-hidden="true"
+                        />
+                        <Input
+                            name="search"
+                            placeholder="Search brands, categories, notes"
+                            className="pl-9"
+                            defaultValue={searchQuery}
+                            onChange={performSearch}
+                            aria-label="Search transactions"
+                        />
                     </div>
                     {chips.map((chip) => (
                         <button
@@ -221,7 +259,7 @@ export default function Index({ auth }: { auth: any }) {
                         </button>
                     ))}
                     <div className="ml-auto">
-                        <Filters brands={allBrands} categories={allCategories} onApply={applyFilters} activeFilters={filters} />
+                        <Filters brands={allBrands} categories={allCategories} accounts={accounts} onApply={applyFilters} activeFilters={filters} />
                     </div>
                 </div>
 
@@ -241,22 +279,33 @@ export default function Index({ auth }: { auth: any }) {
                 )}
 
                 {groups.map((group, i) => (
-                    <section key={group.day} className={cn('rounded-2xl bg-card px-4 py-3 shadow-card sm:px-[18px]', i < 6 && 'rise')} style={{ '--i': i + 2 } as React.CSSProperties}>
+                    <section
+                        key={group.day}
+                        className={cn('rounded-2xl bg-card px-4 py-3 shadow-card sm:px-[18px]', i < 6 && 'rise')}
+                        style={{ '--i': i + 2 } as React.CSSProperties}
+                    >
                         <div className="flex items-baseline justify-between gap-3 border-b pb-2">
                             <h2 className="font-bold tracking-[-0.01em]">{dayLabel(group.day)}</h2>
-                            {group.spent > 0 && <span className="text-[13px] text-muted-foreground font-rounded tabular">{money(group.spent, 2)} spent</span>}
+                            {group.spent > 0 && (
+                                <span className="text-[13px] text-muted-foreground font-rounded tabular">{money(group.spent, 2)} spent</span>
+                            )}
                         </div>
                         <div className="divide-y">
                             {group.items.map((transaction) => {
                                 const category = transaction.brand.category;
-                                const isIncome = category?.type === 'INCOME';
+                                const moneyIn = isMoneyIn(transaction);
+                                // After the category (or what asks for one): the account it's on and the note
+                                const rest = rowLine(transaction.account?.name, transaction.note);
 
                                 return (
                                     <div
                                         key={transaction.id}
                                         // Once something is selected, a click anywhere on a row adds it or takes it out
                                         onClick={selecting ? () => toggle(transaction.id) : undefined}
-                                        className={cn('grid grid-cols-[36px_minmax(0,1fr)_auto] items-center gap-x-3 py-2.5', selecting && 'cursor-pointer select-none')}
+                                        className={cn(
+                                            'grid grid-cols-[36px_minmax(0,1fr)_auto] items-center gap-x-3 py-2.5',
+                                            selecting && 'cursor-pointer select-none',
+                                        )}
                                     >
                                         <SelectTile
                                             category={category}
@@ -268,15 +317,25 @@ export default function Index({ auth }: { auth: any }) {
                                         {selecting ? (
                                             <span className="min-w-0 truncate font-semibold">{transaction.brand.name}</span>
                                         ) : (
-                                            <button type="button" onClick={() => setEditItem(transaction)} className="min-w-0 truncate text-left font-semibold hover:underline">
+                                            <button
+                                                type="button"
+                                                onClick={() => setEditItem(transaction)}
+                                                className="min-w-0 truncate text-left font-semibold hover:underline"
+                                            >
                                                 {transaction.brand.name}
                                             </button>
                                         )}
                                         <p className="col-start-2 truncate text-[12.5px] text-muted-foreground">
                                             {selecting ? (
-                                                transaction.brand.id === null ? null : (category?.name ?? 'No category')
+                                                transaction.brand.id === null ? null : (
+                                                    (category?.name ?? 'No category')
+                                                )
                                             ) : transaction.brand.id === null ? (
-                                                <button type="button" onClick={() => setEditItem(transaction)} className="font-semibold text-info hover:underline">
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setEditItem(transaction)}
+                                                    className="font-semibold text-info hover:underline"
+                                                >
                                                     Choose a brand
                                                 </button>
                                             ) : category ? (
@@ -286,11 +345,20 @@ export default function Index({ auth }: { auth: any }) {
                                                     Choose a category
                                                 </button>
                                             )}
-                                            {transaction.note && <span>{selecting && transaction.brand.id === null ? '' : ' · '}{transaction.note}</span>}
+                                            {rest && (
+                                                <span>
+                                                    {selecting && transaction.brand.id === null ? '' : ' · '}
+                                                    {rest}
+                                                </span>
+                                            )}
                                         </p>
-                                        <p className={cn('col-start-3 row-span-2 row-start-1 text-right text-sm font-semibold font-rounded tabular', isIncome && 'text-success')}>
-                                            {isIncome ? '+' : ''}
-                                            {amount(transaction.amount, 2)}
+                                        <p
+                                            className={cn(
+                                                'col-start-3 row-span-2 row-start-1 text-right text-sm font-semibold font-rounded tabular',
+                                                moneyIn && 'text-success',
+                                            )}
+                                        >
+                                            {rowAmount(transaction)}
                                         </p>
                                     </div>
                                 );
@@ -317,6 +385,7 @@ export default function Index({ auth }: { auth: any }) {
                     allSelected={allSelected}
                     onToggleAll={() => (allSelected ? clearSelection() : setSelected(new Set(transactions.map((transaction) => transaction.id))))}
                     onChangeBrand={() => setChangingBrand(true)}
+                    onMoveToAccount={accounts.length > 0 ? () => setChangingAccount(true) : undefined}
                     onClear={clearSelection}
                 />
             )}

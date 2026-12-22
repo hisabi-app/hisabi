@@ -17,9 +17,9 @@ use Laravel\Mcp\Request;
 trait DescribesTransactions
 {
     /**
-     * A transaction as the tools answer with it. Load brand.category first, for a list.
+     * A transaction as the tools answer with it. Load brand.category and account first, for a list.
      *
-     * @return array{id: int, date: string, amount: float, brand: string, category: ?string, type: ?string, note: ?string}
+     * @return array{id: int, date: string, amount: float, brand: string, category: ?string, type: ?string, account: ?string, direction: string, note: ?string}
      */
     protected function row(Transaction $transaction): array
     {
@@ -33,6 +33,10 @@ trait DescribesTransactions
             'category' => $category?->name,
             // A brand without a category gives its transactions no kind of money
             'type' => $category ? (array_search($category->type, LookupService::TYPES, true) ?: null) : null,
+            // The account's name (never its numbers), null on none; read only when it has one
+            'account' => $transaction->account_id === null ? null : $transaction->account?->name,
+            // Which way the money moved on the account: out or in
+            'direction' => $transaction->direction,
             'note' => $transaction->note,
         ];
     }

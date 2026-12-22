@@ -12,7 +12,7 @@ import UpdateBalance from '@/components/Accounts/UpdateBalance';
 import { cycleLine, dayLabel, limitLine, limitPercentage, signedAmount } from '@/components/Accounts/format';
 import { kindLook } from '@/components/Accounts/kinds';
 import { accountsChanged } from '@/components/Accounts/refresh';
-import type { AccountDetail, ActivityTransaction, BalancePoint, SeriesPeriod } from '@/components/Accounts/types';
+import type { AccountDetail, AccountSummary, ActivityTransaction, BalancePoint, SeriesPeriod } from '@/components/Accounts/types';
 import CountUp from '@/components/Wallet/CountUp';
 import EmptyState from '@/components/Wallet/EmptyState';
 import PageHeader from '@/components/Wallet/PageHeader';
@@ -166,7 +166,7 @@ function AccountPage({ accountId }: { accountId: number }) {
     const [closing, setClosing] = useState(false);
     const [deleting, setDeleting] = useState(false);
     const [notice, setNotice] = useState<string | null>(null);
-    const [transaction, setTransaction] = useState<(ActivityTransaction & { created_at: string }) | null>(null);
+    const [transaction, setTransaction] = useState<(ActivityTransaction & { account: AccountSummary | null }) | null>(null);
     const [brands, setBrands] = useState<any[] | null>(null);
 
     const load = useCallback(() => {
@@ -186,7 +186,12 @@ function AccountPage({ accountId }: { accountId: number }) {
 
     // The usual edit, as on the Transactions page; it needs the brands to pick from
     const openTransaction = (picked: ActivityTransaction) => {
-        const forEdit = { ...picked, created_at: picked.created_at.slice(0, 10) };
+        // It's on this account, which the activity rows don't repeat; the edit's account picker starts there
+        const forEdit = {
+            ...picked,
+            created_at: picked.created_at.slice(0, 10),
+            account: detail ? { id: detail.account.id, name: detail.account.name, kind: detail.account.kind } : null,
+        };
         if (brands) {
             setTransaction(forEdit);
             return;

@@ -2,13 +2,17 @@
 
 namespace App\Domains\AI\Mcp\Tools;
 
+use App\Domains\Account\Models\Account;
 use App\Domains\AI\Mcp\Tools\Concerns\DescribesTransactions;
 use App\Domains\AI\Services\ChangeLog;
+use App\Domains\AI\Services\ChangeRecorder;
 use App\Domains\AI\Services\LookupService;
 use App\Domains\Brand\Models\Brand;
 use App\Domains\Brand\Services\BrandMatcher;
 use App\Domains\Category\Models\Category;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Laravel\Mcp\Request;
@@ -134,6 +138,34 @@ abstract class WriteTool extends Tool
     }
 
     /**
+     * The account given by its name or id (closed ones too), refused under $key with the closest names when it
+     * isn't clear.
+     */
+    protected function accountNamed(mixed $value, string $key = 'account'): Account
+    {
+        if ((! is_string($value) && ! is_int($value)) || trim((string) $value) === '') {
+            throw ValidationException::withMessages([$key => 'Give the account\'s name or id, from list_accounts.']);
+        }
+
+        [$account, $closest] = app(LookupService::class)->findAccount((string) $value);
+
+        return $account ?? $this->notFound('account', trim((string) $value), $closest, $key);
+    }
+
+    /**
+     * Refused under $key when the account is closed: money is recorded on open accounts only ($except, the account a
+     * transaction is on already, stays allowed).
+     */
+    protected function refuseClosed(Account $account, string $key = 'account', ?int $except = null): void
+    {
+        if ($account->isClosed() && $account->id !== $except) {
+            throw ValidationException::withMessages([
+                $key => "{$account->name} was closed on {$account->closed_on->toDateString()}; give an open account (list_accounts).",
+            ]);
+        }
+    }
+
+    /**
      * @param  array<int, string>  $closest
      */
     protected function notFound(string $kind, string $name, array $closest, ?string $key = null): never
@@ -229,6 +261,42 @@ abstract class WriteTool extends Tool
                 'brand' => "Did you mean {$names}? \"{$trimmed}\" would also match other merchants later; give the merchant's full name, or an existing brand.",
             ]);
         }
+    }
+
+    /**
+     * Each row's updated_at as the database holds it, by id, read before a service moves rows with a query-builder
+     * UPDATE through Eloquent (BrandService moving transactions, CategoryService leaving brands without a category, AccountService leaving
+     * transactions without an account),
+     * which stamps updated_at on every row it moves.
+     *
+     * @param  class-string<Model>  $model
+     * @return array<int, mixed>
+     */
+    protected function stamps(string $model, string $column, array $values): array
+    {
+        $instance = new $model;
+
+        return DB::table($instance->getTable())->whereIn($column, $values)->pluck($instance->getUpdatedAtColumn(), $instance->getKeyName())->all();
+    }
+
+    /**
+     * Records the updated_at that UPDATE stamped on the rows in $before (from stamps(), limited to the rows it moved),
+     * as a column change, so undo gives each row its own back and the database is exactly as it was.
+     *
+     * @param  class-string<Model>  $model
+     * @param  array<int, mixed>  $before
+     */
+    protected function recordStamps(ChangeRecorder $change, string $model, array $before): void
+    {
+        if ($before === []) {
+            return;
+        }
+
+        $instance = new $model;
+        $column = $instance->getUpdatedAtColumn();
+
+        // One UPDATE stamped them all alike
+        $change->columnChanged($model, $column, $before, DB::table($instance->getTable())->where($instance->getKeyName(), array_key_first($before))->value($column));
     }
 
     // Said with every new brand: it has no category yet, like one a new SMS merchant makes

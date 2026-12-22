@@ -6,15 +6,27 @@ import { FunnelIcon } from '@phosphor-icons/react';
 import { DatePickerWithRange } from '@/components/ui/date-picker-with-range';
 import { DateRange } from 'react-day-picker';
 import Combobox from '@/components/Global/Combobox';
+import AccountPicker from '@/components/Accounts/AccountPicker';
+import type { AccountSummary } from '@/components/Accounts/types';
+import { Label } from '@/components/ui/label';
 import { toLocalDate } from '@/Utils/dates';
 import { parseISO } from 'date-fns';
 
 interface FilterProps {
     brands: any[];
     categories: any[];
+    // Open accounts; the Account filter shows once there's one (or one is filtered on)
+    accounts?: AccountSummary[];
     onApply: (filters: any) => void;
     activeFilters: any;
 }
+
+// The filter's value as the URL and the API take it ("" for all, "none", or an id) and back
+export const accountFilterValue = (choice: number | null | undefined): string =>
+    choice === undefined ? '' : choice === null ? 'none' : String(choice);
+
+export const accountFilterChoice = (value?: string | null): number | null | undefined =>
+    !value ? undefined : value === 'none' ? null : Number(value);
 
 // `new Date('yyyy-mm-dd')` parses the string as UTC midnight, which west of UTC reads back as the day
 // before; parseISO reads it as a local calendar date, matching how toLocalDate() saved it.
@@ -28,7 +40,7 @@ export const getInitialDateRange = (dateFrom?: string, dateTo?: string): DateRan
     return undefined;
 };
 
-export default function TransactionFilters({ brands, categories, onApply, activeFilters }: FilterProps) {
+export default function TransactionFilters({ brands, categories, accounts = [], onApply, activeFilters }: FilterProps) {
     const [isOpen, setIsOpen] = useState(false);
 
     const handleBrandChange = (brand: any) => {
@@ -46,6 +58,7 @@ export default function TransactionFilters({ brands, categories, onApply, active
         if (activeFilters.brandId) count++;
         if (activeFilters.categoryId) count++;
         if (activeFilters.dateFrom && activeFilters.dateTo) count++;
+        if (activeFilters.accountId) count++;
         return count;
     };
 
@@ -95,20 +108,25 @@ export default function TransactionFilters({ brands, categories, onApply, active
             <PopoverContent className="w-80" align="end">
                 <div className="grid gap-4">
                     {/* Brand Filter */}
-                    <Combobox
-                        label="Brand"
-                        items={brands}
-                        initialSelectedItem={getSelectedBrand()}
-                        onChange={handleBrandChange}
-                    />
+                    <Combobox label="Brand" items={brands} initialSelectedItem={getSelectedBrand()} onChange={handleBrandChange} />
 
                     {/* Category Filter */}
-                    <Combobox
-                        label="Category"
-                        items={categories}
-                        initialSelectedItem={getSelectedCategory()}
-                        onChange={handleCategoryChange}
-                    />
+                    <Combobox label="Category" items={categories} initialSelectedItem={getSelectedCategory()} onChange={handleCategoryChange} />
+
+                    {(accounts.length > 0 || activeFilters.accountId) && (
+                        <div>
+                            <Label htmlFor="filter-account" className="text-sm text-foreground">
+                                Account
+                            </Label>
+                            <AccountPicker
+                                id="filter-account"
+                                accounts={accounts}
+                                value={accountFilterChoice(activeFilters.accountId)}
+                                allLabel="All accounts"
+                                onChange={(choice) => onApply({ ...activeFilters, accountId: accountFilterValue(choice) })}
+                            />
+                        </div>
+                    )}
 
                     {/* Date Filter */}
                     <div className="grid gap-2">
@@ -122,4 +140,3 @@ export default function TransactionFilters({ brands, categories, onApply, active
         </Popover>
     );
 }
-

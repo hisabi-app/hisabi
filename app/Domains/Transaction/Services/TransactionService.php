@@ -31,6 +31,10 @@ class TransactionService
                 AllowedFilter::callback('brand_id', function ($query, $value) {
                     $value === 'none' ? $query->whereNull('brand_id') : $query->whereIn('brand_id', (array) $value);
                 }),
+                // "none" lists the transactions on no account
+                AllowedFilter::callback('account_id', function ($query, $value) {
+                    $value === 'none' ? $query->whereNull('account_id') : $query->whereIn('account_id', (array) $value);
+                }),
                 AllowedFilter::callback('category_id', function ($query, $value) {
                     $query->whereHas('brand', function($builder) use($value) {
                         $builder->where('category_id', $value);
@@ -46,15 +50,15 @@ class TransactionService
             ->allowedIncludes(['brand.category'])
             ->allowedSorts(['id', 'amount', 'created_at'])
             ->defaultSort('-id')
-            ->with(['brand.category'])
+            ->with(['brand.category', 'account'])
             ->paginate($perPage);
     }
 
-    // Every transaction, oldest first, read a chunk at a time
+    // Every transaction, oldest first, read a chunk at a time (each chunk with its brands and accounts)
     public function getAllForExport(): LazyCollection
     {
         return Transaction::query()
-            ->with(['brand.category'])
+            ->with(['brand.category', 'account'])
             ->orderBy('created_at')
             ->orderBy('id')
             ->lazy(500);
@@ -132,7 +136,21 @@ class TransactionService
 
         Transaction::query()->whereIn('id', $ids)->update(['brand_id' => $brandId]);
 
-        return Transaction::query()->with('brand.category')->whereIn('id', $ids)->get();
+        return Transaction::query()->with(['brand.category', 'account'])->whereIn('id', $ids)->get();
+    }
+
+    // Puts every one of them on the account (none with null), or none if one is gone, like changeBrand.
+    public function changeAccount(array $ids, ?int $accountId): Collection
+    {
+        $ids = array_values(array_unique($ids));
+
+        if (Transaction::query()->whereIn('id', $ids)->count() !== count($ids)) {
+            throw ValidationException::withMessages(['ids' => 'Some of these transactions no longer exist. Reload and try again.']);
+        }
+
+        Transaction::query()->whereIn('id', $ids)->update(['account_id' => $accountId]);
+
+        return Transaction::query()->with(['brand.category', 'account'])->whereIn('id', $ids)->get();
     }
 
     public function delete(int $id): Transaction

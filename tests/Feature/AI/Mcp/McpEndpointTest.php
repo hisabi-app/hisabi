@@ -3,6 +3,7 @@
 namespace Tests\Feature\AI\Mcp;
 
 use App\Domains\AI\Mcp\HisabiServer;
+use App\Domains\AI\Mcp\Tools\AddBalanceCheck;
 use App\Domains\AI\Mcp\Tools\AddSms;
 use App\Domains\AI\Mcp\Tools\AddTransaction;
 use App\Domains\AI\Mcp\Tools\ApplyImport;
@@ -10,14 +11,18 @@ use App\Domains\AI\Mcp\Tools\Balance;
 use App\Domains\AI\Mcp\Tools\Breakdown;
 use App\Domains\AI\Mcp\Tools\Budgets;
 use App\Domains\AI\Mcp\Tools\CategorizeBrands;
+use App\Domains\AI\Mcp\Tools\CloseAccount;
 use App\Domains\AI\Mcp\Tools\ConfirmDelete;
+use App\Domains\AI\Mcp\Tools\CreateAccount;
 use App\Domains\AI\Mcp\Tools\CreateBudget;
 use App\Domains\AI\Mcp\Tools\CreateCategory;
+use App\Domains\AI\Mcp\Tools\DeleteAccount;
 use App\Domains\AI\Mcp\Tools\DeleteBrand;
 use App\Domains\AI\Mcp\Tools\DeleteBudget;
 use App\Domains\AI\Mcp\Tools\DeleteCategory;
 use App\Domains\AI\Mcp\Tools\DeleteTransaction;
 use App\Domains\AI\Mcp\Tools\FindTransactions;
+use App\Domains\AI\Mcp\Tools\ListAccounts;
 use App\Domains\AI\Mcp\Tools\ListBrands;
 use App\Domains\AI\Mcp\Tools\ListCategories;
 use App\Domains\AI\Mcp\Tools\ListChanges;
@@ -29,6 +34,7 @@ use App\Domains\AI\Mcp\Tools\Spending;
 use App\Domains\AI\Mcp\Tools\Transactions;
 use App\Domains\AI\Mcp\Tools\Trend;
 use App\Domains\AI\Mcp\Tools\UndoChange;
+use App\Domains\AI\Mcp\Tools\UpdateAccount;
 use App\Domains\AI\Mcp\Tools\UpdateBrand;
 use App\Domains\AI\Mcp\Tools\UpdateBudget;
 use App\Domains\AI\Mcp\Tools\UpdateCategory;
@@ -57,13 +63,14 @@ class McpEndpointTest extends TestCase
 
     private const TOOLS = [
         'overview', 'spending', 'breakdown', 'trend', 'balance', 'budgets', 'transactions', 'find_transactions',
-        'list_brands', 'list_categories', 'list_changes', 'list_sms',
+        'list_brands', 'list_categories', 'list_accounts', 'list_changes', 'list_sms',
     ];
 
     private const WRITE_TOOLS = [
         'add_transaction', 'update_transaction', 'delete_transaction', 'confirm_delete', 'add_sms',
         'create_budget', 'update_budget', 'delete_budget',
         'categorize_brands', 'update_brand', 'merge_brands', 'delete_brand', 'create_category', 'update_category', 'delete_category',
+        'create_account', 'update_account', 'close_account', 'add_balance_check', 'delete_account',
         'preview_import', 'apply_import',
         'undo_change',
     ];
@@ -83,7 +90,7 @@ class McpEndpointTest extends TestCase
 
         HisabiServer::tools()->assertRegistered([
             Overview::class, Spending::class, Breakdown::class, Trend::class, Balance::class, Budgets::class, Transactions::class,
-            FindTransactions::class, ListBrands::class, ListCategories::class, ListChanges::class, ListSms::class,
+            FindTransactions::class, ListBrands::class, ListCategories::class, ListAccounts::class, ListChanges::class, ListSms::class,
         ]);
 
         $this->assertSame(self::TOOLS, array_column($this->mcp('tools/list')->assertOk()->json('result.tools'), 'name'));
@@ -98,6 +105,7 @@ class McpEndpointTest extends TestCase
             CreateBudget::class, UpdateBudget::class, DeleteBudget::class, UndoChange::class,
             CategorizeBrands::class, UpdateBrand::class, MergeBrands::class, DeleteBrand::class,
             CreateCategory::class, UpdateCategory::class, DeleteCategory::class,
+            CreateAccount::class, UpdateAccount::class, CloseAccount::class, AddBalanceCheck::class, DeleteAccount::class,
             PreviewImport::class, ApplyImport::class,
         ]);
 
@@ -209,6 +217,11 @@ class McpEndpointTest extends TestCase
         $this->assertSame(['readOnlyHint' => true], $annotations['merge_brands']);
         $this->assertSame(['readOnlyHint' => true], $annotations['delete_brand']);
         $this->assertSame(['readOnlyHint' => true], $annotations['delete_category']);
+        $this->assertSame(['readOnlyHint' => true], $annotations['delete_account']);
+        $this->assertSame(['destructiveHint' => false], $annotations['create_account']);
+        $this->assertSame(['destructiveHint' => false], $annotations['update_account']);
+        $this->assertSame(['destructiveHint' => false], $annotations['close_account']);
+        $this->assertSame(['destructiveHint' => false], $annotations['add_balance_check']);
         $this->assertSame(['destructiveHint' => true], $annotations['confirm_delete']);
         $this->assertSame(['destructiveHint' => true], $annotations['undo_change']);
         // A statement's preview adds nothing; applying it only adds

@@ -114,7 +114,7 @@ class AddSms extends WriteTool
                 }
             }
 
-            $transactions = Transaction::query()->with('brand.category')->whereIn('id', $newTransactionIds)->get()->keyBy('id');
+            $transactions = Transaction::query()->with(['brand.category', 'account'])->whereIn('id', $newTransactionIds)->get()->keyBy('id');
             $newBrands = $transactions->pluck('brand')->filter(fn (?Brand $brand) => $brand && $brand->id > $lastBrandId)->unique('id');
 
             $newBrands->each(fn (Brand $brand) => $change->created($brand));

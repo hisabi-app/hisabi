@@ -39,7 +39,7 @@ class HandleInertiaRequests extends Middleware
                 'user' => $request->user(),
             ],
             // Evaluated per response, so the sidebar counts stay current
-            'nav' => fn () => $request->user() ? app(HomeService::class)->getNavigation() : null,
+            'nav' => fn () => $request->user() ? app(HomeService::class)->getNavigation($request->user()) : null,
         ]);
     }
 }

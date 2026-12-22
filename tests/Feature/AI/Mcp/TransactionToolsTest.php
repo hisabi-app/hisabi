@@ -378,8 +378,8 @@ class TransactionToolsTest extends TestCase
         foreach ([
             [['id' => 999, 'amount' => 50], 'No transaction has id 999. find_transactions gives the ids.'],
             [['amount' => 50], 'Give the transaction\'s id'],
-            [['id' => $transaction->id], 'Give at least one of amount, brand, date or note to change.'],
-            [['id' => $transaction->id, 'amount' => '', 'brand' => ' '], 'Give at least one of amount, brand, date or note to change.'],
+            [['id' => $transaction->id], 'Give at least one of amount, brand, date, note, account or direction to change.'],
+            [['id' => $transaction->id, 'amount' => '', 'brand' => ' '], 'Give at least one of amount, brand, date, note, account or direction to change.'],
             [['id' => $transaction->id, 'amount' => -5], 'The amount is a positive number'],
             [['id' => $transaction->id, 'date' => '2027-01-01'], '2027-01-01 is in the future.'],
         ] as [$arguments, $error]) {

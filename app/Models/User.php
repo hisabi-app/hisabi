@@ -53,6 +53,30 @@ class User extends Authenticatable
         $this->forceFill(['preferences' => $preferences])->save();
     }
 
+    /**
+     * The account a transaction was last added to by hand, which Add by hand starts on next time.
+     * Merged into the preferences, never replacing what else they hold.
+     */
+    public function rememberLastAccount(int $accountId): void
+    {
+        $preferences = $this->preferences ?? [];
+
+        if (($preferences['last_account_id'] ?? null) === $accountId) {
+            return;
+        }
+
+        $preferences['last_account_id'] = $accountId;
+
+        $this->forceFill(['preferences' => $preferences])->save();
+    }
+
+    public function lastAccountId(): ?int
+    {
+        $id = $this->preferences['last_account_id'] ?? null;
+
+        return is_numeric($id) ? (int) $id : null;
+    }
+
     public function dismissedThisMonth(string $key): bool
     {
         return ($this->preferences['dismissed'][$key] ?? null) === now()->format('Y-m');

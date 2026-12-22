@@ -23,6 +23,10 @@ class UpdateTransactionCommandHandler
                 createdAt: $data['created_at'] ?? null,
                 // A note sent empty clears it; one not sent stays
                 note: array_key_exists('note', $data) ? ($data['note'] ?? '') : null,
+                // An account not sent stays; one sent as null comes off
+                accountId: isset($data['account_id']) ? (int) $data['account_id'] : null,
+                direction: $data['direction'] ?? null,
+                changeAccount: array_key_exists('account_id', $data),
             );
             return new UpdateTransactionCommandResponse($transaction);
         });

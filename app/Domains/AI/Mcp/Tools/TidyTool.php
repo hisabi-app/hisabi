@@ -3,16 +3,13 @@
 namespace App\Domains\AI\Mcp\Tools;
 
 use App\Domains\AI\Services\ChangeLog;
-use App\Domains\AI\Services\ChangeRecorder;
 use App\Domains\AI\Services\LookupService;
 use App\Domains\Brand\Models\Brand;
 use App\Domains\Brand\Services\BrandMatcher;
 use App\Domains\Brand\Services\BrandService;
 use App\Domains\Category\Models\Category;
 use App\Domains\Category\Services\CategoryService;
-use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Collection;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
@@ -242,41 +239,6 @@ abstract class TidyTool extends WriteTool
             'icon.string' => 'The icon is one of the category dialog\'s, like shopping-cart, car or paw-print.',
             'icon.in' => 'The icon is one of the category dialog\'s, like shopping-cart, car or paw-print.',
         ];
-    }
-
-    /**
-     * Each row's updated_at as the database holds it, by id, read before a service moves rows with a query-builder
-     * UPDATE through Eloquent (BrandService moving transactions, CategoryService leaving brands without a category),
-     * which stamps updated_at on every row it moves.
-     *
-     * @param  class-string<Model>  $model
-     * @return array<int, mixed>
-     */
-    protected function stamps(string $model, string $column, array $values): array
-    {
-        $instance = new $model;
-
-        return DB::table($instance->getTable())->whereIn($column, $values)->pluck($instance->getUpdatedAtColumn(), $instance->getKeyName())->all();
-    }
-
-    /**
-     * Records the updated_at that UPDATE stamped on the rows in $before (from stamps(), limited to the rows it moved),
-     * as a column change, so undo gives each row its own back and the database is exactly as it was.
-     *
-     * @param  class-string<Model>  $model
-     * @param  array<int, mixed>  $before
-     */
-    protected function recordStamps(ChangeRecorder $change, string $model, array $before): void
-    {
-        if ($before === []) {
-            return;
-        }
-
-        $instance = new $model;
-        $column = $instance->getUpdatedAtColumn();
-
-        // One UPDATE stamped them all alike
-        $change->columnChanged($model, $column, $before, DB::table($instance->getTable())->where($instance->getKeyName(), array_key_first($before))->value($column));
     }
 
     // Refused when another category already has this name, any case

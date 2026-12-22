@@ -51,7 +51,7 @@ class DeleteTransaction extends WriteTool implements ConfirmsDelete
         $request->validate(['id' => ['required', 'integer', 'min:1']], ['required' => $message, 'integer' => $message, 'min' => $message]);
 
         $id = (int) $request->get('id');
-        $transaction = Transaction::query()->with('brand.category')->find($id)
+        $transaction = Transaction::query()->with(['brand.category', 'account'])->find($id)
             ?? throw ValidationException::withMessages(['id' => "No transaction has id {$id}. find_transactions gives the ids."]);
 
         $what = $this->describe($transaction);

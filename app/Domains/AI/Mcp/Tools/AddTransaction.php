@@ -7,6 +7,7 @@ use App\Domains\AI\Services\ChangeRecorder;
 use App\Domains\Transaction\Models\Transaction;
 use App\Domains\Transaction\Services\TransactionService;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
+use Illuminate\Validation\Rule;
 use Laravel\Mcp\Request;
 use Laravel\Mcp\ResponseFactory;
 use Laravel\Mcp\Server\Attributes\Description;
@@ -23,7 +24,8 @@ use Laravel\Mcp\Server\Tools\Annotations\IsDestructive;
     . 'an SMS merchant (a brand whose name or alias appears in what you write); give category too when a name like "Others" exists in '
     . 'more than one category, so Hisabi knows which one. When none matches, a new brand with that name is made, without a category, '
     . 'unless the name is too short, wildcard-shaped, or close enough to an existing brand that it would go on to catch unrelated SMS '
-    . 'merchants later, which is refused instead. The change is logged and can be undone with undo_change.'
+    . 'merchants later, which is refused instead. Give the account it moved on (its name or id, from list_accounts) when known; a '
+    . 'closed account is refused. The change is logged and can be undone with undo_change.'
 )]
 #[IsDestructive(false)]
 class AddTransaction extends WriteTool
@@ -46,6 +48,9 @@ class AddTransaction extends WriteTool
                 ->required(),
             'category' => $schema->string()->description('A category name, to pick the right brand when its name (like "Others") exists in more than one category.'),
             'note' => $schema->string()->description('A note, if any.'),
+            'account' => $schema->string()->description('The account the money moved on: its name or id, from list_accounts. Open accounts only.'),
+            'direction' => $schema->string()->enum([Transaction::OUT, Transaction::IN])
+                ->description('Which way the money moved on the account. Best left out: Hisabi takes in for an income brand and out for the rest. Spending or income still comes from the brand\'s category.'),
         ];
     }
 
@@ -57,6 +62,7 @@ class AddTransaction extends WriteTool
             'date' => ['required', 'string', 'date_format:Y-m-d'],
             'category' => ['nullable', 'string', 'max:255'],
             'note' => ['nullable', 'string', 'max:1000'],
+            'direction' => ['nullable', Rule::in([Transaction::OUT, Transaction::IN])],
         ], [
             'amount.required' => 'Give the amount, a positive number like 45.5.',
             'amount.numeric' => 'The amount is a positive number, like 45.5.',
@@ -68,6 +74,7 @@ class AddTransaction extends WriteTool
             'date.date_format' => 'Dates must be YYYY-MM-DD, like 2026-01-31.',
             'category.max' => 'The category name is too long; 255 characters at most.',
             'note.max' => 'The note is too long; 1000 characters at most.',
+            'direction.in' => 'The direction is out or in.',
         ]);
 
         $amount = (float) $request->get('amount');
@@ -76,8 +83,14 @@ class AddTransaction extends WriteTool
         $date = $this->day($request);
         $category = $this->category($request);
         $note = $request->string('note')->trim()->value() ?: null;
+        $account = filled($request->get('account')) ? $this->accountNamed($request->get('account')) : null;
+        $direction = $request->string('direction')->value() ?: null;
 
-        $result = $this->changes->run(fn (array $result) => $result['summary'], $this->app($request), function (ChangeRecorder $change) use ($amount, $name, $date, $category, $note) {
+        if ($account) {
+            $this->refuseClosed($account);
+        }
+
+        $result = $this->changes->run(fn (array $result) => $result['summary'], $this->app($request), function (ChangeRecorder $change) use ($amount, $name, $date, $category, $note, $account, $direction) {
             [$brand, $isNew] = $this->brandNamed($name, $category);
 
             if ($isNew) {
@@ -90,15 +103,16 @@ class AddTransaction extends WriteTool
                 brandId: $brand->id,
                 createdAt: $date,
                 note: $note,
-                direction: Transaction::directionFor($brand->category?->type),
+                accountId: $account?->id,
+                direction: $direction ?? Transaction::directionFor($brand->category?->type),
             );
             $change->created($transaction);
-            $transaction->setRelation('brand', $brand);
+            $transaction->setRelation('brand', $brand)->setRelation('account', $account);
 
             return [
                 'transaction' => $transaction,
                 'new_brand' => $isNew,
-                'summary' => 'Added ' . $this->money($transaction->amount) . ' ' . $this->at($brand),
+                'summary' => 'Added ' . $this->money($transaction->amount) . ' ' . $this->at($brand) . ($account ? " on {$account->name}" : ''),
                 'group' => $change->group(),
             ];
         });

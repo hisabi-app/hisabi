@@ -1,3 +1,4 @@
+import type { AccountSummary } from '@/components/Accounts/types';
 import type { Goal } from '@/Utils/goals';
 import type { BudgetStatus } from '@/Utils/budgets';
 
@@ -40,6 +41,9 @@ export interface Budget {
     icon: string | null;
 }
 
+// Did money leave the account (out) or arrive (in)? The bank's fact, whatever the brand's category
+export type Direction = 'out' | 'in';
+
 export interface Transaction {
     id: number;
     amount: number | string;
@@ -51,6 +55,20 @@ export interface Transaction {
         name: string;
         category: (CategorySummary & { type: string }) | null;
     };
+    // Missing from older servers and from lists that don't send it
+    direction?: Direction;
+    // null without one; missing where the server doesn't send it (a budget's detail)
+    account?: AccountSummary | null;
+}
+
+// A card or account number SMS name that no account has yet
+export interface NewNumber {
+    number: string;
+    // Transactions without an account whose SMS name it
+    transactions: number;
+    // The latest one's brand and day
+    brand: string | null;
+    created_at: string;
 }
 
 export type Insight =
@@ -65,6 +83,9 @@ export interface HomeData {
         budgets: AttentionBudget[];
         unparsed_sms: number;
         no_brand: number;
+        // Both only once an open account exists; missing from older servers
+        new_numbers?: { count: number; items: NewNumber[] };
+        no_account?: number;
     };
     month: {
         spent: number;

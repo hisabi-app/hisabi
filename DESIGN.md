@@ -48,6 +48,9 @@ The logo is the original Hisabi wordmark with three green bars: `public/images/l
 - Add (paste a bank SMS, add by hand) is part of the page: an Add button in the header of Home and Transactions on laptops (`components/Shell/AddButton.tsx`), the + in the middle of the dock on phones. The sidebar holds navigation and, between the main items and Manage, the open accounts with their balances (whole units in rounded tabular figures, debts with a −); the group's label links to the Accounts page (with no accounts yet it's the label alone, the way to add the first one), and the group scrolls on its own when long. Phones reach Accounts from the dock's More sheet.
 - Category tiles: 36px rounded squares (10px radius) with a white icon.
 - Account tiles: the same sizes, ink (`bg-primary`) with the kind's white icon (`components/Accounts/KindTile.tsx`). Never a category color: color stays with categories and status.
+- Transaction rows: the category tile, the brand, and under it "Groceries · Everyday · 3 Dec" (the account's name only, left out when there's none). Money that came in reads "+1,200.00", whatever the brand's category.
+- Choosing one of a few (Expense / Income in Add by hand, a chart's period) is a segmented pill with the choice in ink (`components/Domain/Segmented.tsx`, `Accounts/RangeControl.tsx`).
+- Account pickers list each open account as its ink tile and name, with "No account" on a quiet tile (`components/Accounts/AccountPicker.tsx`).
 
 ## Layout
 

@@ -24,15 +24,18 @@ use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
     . 'last month (with the comparison in words, once there\'s a last month to compare with), and income so far. '
     . 'needs_you: what\'s waiting for the owner, only what\'s there (empty when nothing is): brands without a category, with the '
     . 'latest few names (their transactions count in no total until they have one; list_brands with uncategorized lists them all), '
-    . 'budgets over or ahead of pace, with their status in words, transactions whose brand was deleted ("No brand"), and SMS '
-    . 'Hisabi couldn\'t read (list_sms shows them). stage: new (nothing recorded yet), early (less than a month of it) or full.'
+    . 'budgets over or ahead of pace, with their status in words, card and account numbers SMS name that no account has (with how many '
+    . 'transactions each, and the latest one\'s brand and day; update_account with add_numbers gives one its account), transactions on no '
+    . 'account (find_transactions with the account "none" lists them; both only once an account exists), transactions whose brand was '
+    . 'deleted ("No brand"), and SMS Hisabi couldn\'t read (list_sms shows them). stage: new (nothing recorded yet), early (less than a '
+    . 'month of it) or full.'
 )]
 #[IsReadOnly]
 class Overview extends AskTool
 {
     use DescribesBudgets;
 
-    // Brand names listed with their count; Home shows three
+    // Brand names (and new numbers) listed with their count; Home shows three
     private const NAMES = 5;
 
     public function __construct(
@@ -79,7 +82,8 @@ class Overview extends AskTool
     }
 
     /**
-     * Needs you in the home's order, each only when there's something: brands, budgets, no brand, SMS.
+     * Needs you in the home's order, each only when there's something: brands, budgets, new numbers, no account,
+     * no brand, SMS.
      *
      * @param  array<string, mixed>  $needsYou  HomeService::getNeedsYou()
      * @param  Collection<int, Budget>  $current  the current budgets, categories loaded
@@ -102,6 +106,17 @@ class Overview extends AskTool
                 'count' => $budgets->count(),
                 'budgets' => $budgets->map(fn (Budget $budget) => self::budgetRow($budget))->all(),
             ] : null,
+            $needsYou['new_numbers']['count'] > 0 ? [
+                'kind' => 'new_numbers',
+                'count' => $needsYou['new_numbers']['count'],
+                'numbers' => array_map(fn (array $item) => [
+                    'number' => $item['number'],
+                    'transactions' => $item['transactions'],
+                    'latest_brand' => $item['brand'],
+                    'latest_date' => $item['created_at'],
+                ], array_slice($needsYou['new_numbers']['items'], 0, self::NAMES)),
+            ] : null,
+            $needsYou['no_account'] > 0 ? ['kind' => 'transactions_without_account', 'count' => $needsYou['no_account']] : null,
             $needsYou['no_brand'] > 0 ? ['kind' => 'transactions_without_brand', 'count' => $needsYou['no_brand']] : null,
             $needsYou['unparsed_sms'] > 0 ? ['kind' => 'sms_not_read', 'count' => $needsYou['unparsed_sms']] : null,
         ]));

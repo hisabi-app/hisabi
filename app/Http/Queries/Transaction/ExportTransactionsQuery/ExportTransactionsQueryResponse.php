@@ -29,7 +29,8 @@ readonly class ExportTransactionsQueryResponse
 
             // A byte order mark, so Excel reads Arabic and other non-Latin names as UTF-8
             fwrite($output, "\u{FEFF}");
-            fputcsv($output, ['Date', "Amount ({$this->currency})", 'Brand', 'Category', 'Type', 'Note'], escape: '');
+            // New columns go last, so the ones before keep their places in a spreadsheet built on an older export
+            fputcsv($output, ['Date', "Amount ({$this->currency})", 'Brand', 'Category', 'Type', 'Note', 'Account', 'Direction'], escape: '');
 
             foreach ($this->transactions as $transaction) {
                 fputcsv($output, $this->row($transaction), escape: '');
@@ -53,6 +54,9 @@ readonly class ExportTransactionsQueryResponse
             $this->text($category?->name),
             self::TYPES[$category?->type] ?? '',
             $this->text($transaction->note),
+            $this->text($transaction->account?->name),
+            // out or in: which way the money moved on its account
+            $transaction->direction,
         ];
     }
 

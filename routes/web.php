@@ -32,6 +32,7 @@ Route::middleware(['auth'])->group(function () {
         Route::get('/transactions/export', [\App\Http\Controllers\Api\V1\TransactionController::class, 'export']);
         // Before the resource, whose PUT transactions/{id} would take it
         Route::put('/transactions/brand', [\App\Http\Controllers\Api\V1\TransactionController::class, 'changeBrand']);
+        Route::put('/transactions/account', [\App\Http\Controllers\Api\V1\TransactionController::class, 'changeAccount']);
         Route::apiResource('transactions', \App\Http\Controllers\Api\V1\TransactionController::class)
             ->except(['show']);
         Route::get('/brands', [\App\Http\Controllers\Api\V1\BrandController::class, 'index']);
@@ -72,6 +73,7 @@ Route::middleware(['auth'])->group(function () {
         Route::get('/accounts/{id}/series', [\App\Http\Controllers\Api\V1\AccountController::class, 'series'])->whereNumber('id');
         Route::post('/accounts/{id}/checks', [\App\Http\Controllers\Api\V1\AccountController::class, 'addCheck'])->whereNumber('id');
         Route::post('/accounts/{id}/past', [\App\Http\Controllers\Api\V1\AccountController::class, 'assignPast'])->whereNumber('id');
+        Route::post('/accounts/{id}/numbers', [\App\Http\Controllers\Api\V1\AccountController::class, 'addNumber'])->whereNumber('id');
         Route::delete('/balance-checks/{id}', [\App\Http\Controllers\Api\V1\AccountController::class, 'destroyCheck'])->whereNumber('id');
         Route::put('/user/profile', [\App\Http\Controllers\Api\V1\UserController::class, 'updateProfile']);
         Route::get('/kiosk', [\App\Http\Controllers\Api\V1\KioskController::class, 'index']);

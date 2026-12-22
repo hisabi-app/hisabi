@@ -4,6 +4,13 @@ export type AccountKind = 'current' | 'savings' | 'cash' | 'credit_card' | 'inve
 
 export type AccountGroupKey = 'cash' | 'cards' | 'investments' | 'property' | 'loans';
 
+// What a transaction says about its account, and what an account picker lists
+export interface AccountSummary {
+    id: number;
+    name: string;
+    kind: AccountKind;
+}
+
 export interface Account {
     id: number;
     name: string;

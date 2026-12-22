@@ -2,6 +2,8 @@
 
 namespace App\Http\Controllers\Api\V1;
 
+use App\Http\Commands\Account\AddAccountNumberCommand\AddAccountNumberCommand;
+use App\Http\Commands\Account\AddAccountNumberCommand\AddAccountNumberCommandHandler;
 use App\Http\Commands\Account\AddBalanceCheckCommand\AddBalanceCheckCommand;
 use App\Http\Commands\Account\AddBalanceCheckCommand\AddBalanceCheckCommandHandler;
 use App\Http\Commands\Account\AssignPastTransactionsCommand\AssignPastTransactionsCommand;
@@ -31,6 +33,7 @@ use App\Http\Queries\Account\GetNetWorthSeriesQuery\GetNetWorthSeriesQuery;
 use App\Http\Queries\Account\GetNetWorthSeriesQuery\GetNetWorthSeriesQueryHandler;
 use App\Http\Queries\Account\GetPastTransactionsQuery\GetPastTransactionsQuery;
 use App\Http\Queries\Account\GetPastTransactionsQuery\GetPastTransactionsQueryHandler;
+use App\Http\Requests\Api\V1\AddAccountNumberRequest;
 use App\Http\Requests\Api\V1\AddBalanceCheckRequest;
 use App\Http\Requests\Api\V1\CloseAccountRequest;
 use App\Http\Requests\Api\V1\CreateAccountRequest;
@@ -106,6 +109,11 @@ class AccountController extends Controller
     public function assignPast(AssignPastTransactionsCommandHandler $handler, int $id): JsonResponse
     {
         return $handler->handle(new AssignPastTransactionsCommand(id: $id))->toResponse();
+    }
+
+    public function addNumber(AddAccountNumberRequest $request, AddAccountNumberCommandHandler $handler, int $id): JsonResponse
+    {
+        return $handler->handle(new AddAccountNumberCommand(id: $id, number: (string) $request->validated('number')))->toResponse();
     }
 
     public function addCheck(AddBalanceCheckRequest $request, AddBalanceCheckCommandHandler $handler, int $id): JsonResponse

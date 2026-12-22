@@ -131,7 +131,7 @@ class GoalService
             'running' => ['from' => $from->toDateString(), 'totals' => $totals],
             'transactions' => $this->ledger->inCategories($categoryIds)
                 ->where('transactions.created_at', '>=', $from)
-                ->with('brand.category')
+                ->with(['brand.category', 'account'])
                 ->orderByDesc('created_at')
                 ->orderByDesc('id')
                 ->limit(50)

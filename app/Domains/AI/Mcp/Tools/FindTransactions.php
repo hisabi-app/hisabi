@@ -22,8 +22,9 @@ use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 #[Title('Find transactions')]
 #[Description(
     'Finds transactions, with their ids for changing or deleting one: by text (in the brand name or the note), brand, category, '
-    . 'kind of money, amount and days, latest or largest first. Each comes with its day, amount, brand, category, kind and note; '
-    . 'with how many matched in all. Use "No brand" as the brand for transactions whose brand was deleted.'
+    . 'kind of money, account, amount and days, latest or largest first. Each comes with its day, amount, brand, category, kind, '
+    . 'account, direction (out or in on its account) and note; with how many matched in all. Use "No brand" as the brand for '
+    . 'transactions whose brand was deleted, and "none" as the account for those on no account.'
 )]
 #[IsReadOnly]
 class FindTransactions extends AskTool
@@ -42,6 +43,7 @@ class FindTransactions extends AskTool
             'brand' => $schema->string()->description('A brand (merchant) name, or "No brand".'),
             'category' => $schema->string()->description('A category name.'),
             'type' => $schema->string()->enum(array_keys(LookupService::TYPES))->description('The kind of money. Every kind by default.'),
+            'account' => $schema->string()->description('An account\'s name or id (list_accounts), or "none" for transactions on no account.'),
             'amount' => $schema->number()->description('An exact amount.'),
             'min_amount' => $schema->number()->description('The smallest amount.'),
             'max_amount' => $schema->number()->description('The largest amount.'),
@@ -76,6 +78,7 @@ class FindTransactions extends AskTool
         $category = $this->category($request);
         $brand = $noBrand ? null : $this->brand($request);
         $type = $request->string('type')->value();
+        $account = $this->accountFilter($request);
         $amount = $request->get('amount');
         $limit = $this->limit($request, 20, self::MAX_ROWS);
 
@@ -87,6 +90,9 @@ class FindTransactions extends AskTool
             ->when($brand, fn (Builder $query) => $query->where('brand_id', $brand->id))
             ->when($category, fn (Builder $query) => $query->whereHas('brand', fn (Builder $brand) => $brand->where('category_id', $category->id)))
             ->when($type !== '', fn (Builder $query) => $query->whereHas('brand.category', fn (Builder $category) => $category->where('type', LookupService::TYPES[$type])))
+            ->when($account !== null, fn (Builder $query) => $account === self::NO_ACCOUNT
+                ? $query->whereNull('account_id')
+                : $query->where('account_id', $account->id))
             ->when(filled($amount), fn (Builder $query) => $query->whereBetween('amount', [(float) $amount - self::HALF_A_THOUSANDTH, (float) $amount + self::HALF_A_THOUSANDTH]))
             ->when(filled($request->get('min_amount')), fn (Builder $query) => $query->where('amount', '>=', (float) $request->get('min_amount') - self::HALF_A_THOUSANDTH))
             ->when(filled($request->get('max_amount')), fn (Builder $query) => $query->where('amount', '<=', (float) $request->get('max_amount') + self::HALF_A_THOUSANDTH))
@@ -94,7 +100,7 @@ class FindTransactions extends AskTool
             ->where('created_at', '<=', $to);
 
         $rows = (clone $query)
-            ->with('brand.category')
+            ->with(['brand.category', 'account'])
             ->orderByDesc($request->get('sort') === 'largest' ? 'amount' : 'created_at')
             ->orderByDesc('id')
             ->limit($limit)

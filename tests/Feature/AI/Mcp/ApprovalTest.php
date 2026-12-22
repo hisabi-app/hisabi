@@ -91,7 +91,7 @@ class ApprovalTest extends TestCase
             ->assertOk()
             ->assertJsonPath('result.tools.*.name', [
                 'overview', 'spending', 'breakdown', 'trend', 'balance', 'budgets', 'transactions', 'find_transactions',
-                'list_brands', 'list_categories', 'list_changes', 'list_sms',
+                'list_brands', 'list_categories', 'list_accounts', 'list_changes', 'list_sms',
             ]);
         $this->postJson('/api/v1/sms/sync', ['messages' => []], ['Authorization' => "Bearer {$token}"])->assertUnauthorized();
     }
