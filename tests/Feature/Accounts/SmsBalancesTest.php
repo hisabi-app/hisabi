@@ -117,7 +117,8 @@ class SmsBalancesTest extends TestCase
         $this->assertSame($card->id, $check->account_id);
         // Owed: the limit less what's available
         $this->assertSame(64.2, $check->balance);
-        $this->assertSame(['available' => 9935.8], $check->meta);
+        // B6: the limit it was read against, kept for a later credit_limit change to read it right (reread())
+        $this->assertSame(['available' => 9935.8, 'limit' => 10000], $check->meta);
     }
 
     public function test_a_card_without_a_limit_gets_no_check_from_its_available_limit(): void

@@ -70,22 +70,25 @@ class BalanceGapsTest extends TestCase
         $this->assertSame('matches', $days[2]['state']);
     }
 
-    public function test_sms_of_one_day_coming_in_out_of_order_do_not_flag_it(): void
+    public function test_sms_of_one_day_coming_in_out_of_order_is_compared_by_its_last_check(): void
     {
-        // The bank took 100, then 50; the second's SMS came first, so Hisabi has it earlier in the day
+        // The bank took 100, then 50; the second's SMS came first, so Hisabi has it earlier in the day. B1/B5:
+        // a day's bank figure is its last check by THE PLACEMENT RULE's order, full stop — there's no "a day
+        // matches when any of its checks agrees" any more, so the day shows off (recoverable with "it's right")
         $this->smsCheck($this->spend($this->everyday, 50, '2026-12-03 10:00:00'), 850);
         $this->smsCheck($this->spend($this->everyday, 100, '2026-12-03 10:00:07'), 900);
 
-        $this->assertSame('matches', $this->days()[1]['state']);
+        $this->assertSame(['off', 50.0], [$this->days()[1]['state'], $this->days()[1]['difference']]);
     }
 
-    public function test_sms_without_a_time_that_came_in_out_of_order_do_not_flag_their_day(): void
+    public function test_sms_without_a_time_that_came_in_out_of_order_are_compared_in_the_order_they_came(): void
     {
-        // Both at midnight (the message gives only the day), in the order they came, not the bank's
+        // Both at midnight (the message gives only the day): with no real SMS to time them by, both fall to the
+        // end of the day and are compared in the order they came, not the bank's — so the day shows off here too
         $this->smsCheck($this->spend($this->everyday, 50, '2026-12-03 00:00:00'), 850);
         $this->smsCheck($this->spend($this->everyday, 100, '2026-12-03 00:00:00'), 900);
 
-        $this->assertSame('matches', $this->days()[1]['state']);
+        $this->assertSame(['off', 50.0], [$this->days()[1]['state'], $this->days()[1]['difference']]);
     }
 
     public function test_money_after_the_days_last_check_counts_toward_the_next_check(): void
@@ -472,12 +475,19 @@ class BalanceGapsTest extends TestCase
         ]);
     }
 
-    // A check read from the SMS of $transaction: the balance right after it, as the bank shows it
+    // A check read from the SMS of $transaction: the balance right after it, as the bank shows it. THE PLACEMENT
+    // RULE: a timed transaction's own moment; a midnight one (no real SMS here to time it by) falls to the end of
+    // its day, after everything else that day.
     private function smsCheck(Transaction $transaction, float $balance): BalanceCheck
     {
+        $createdAt = $transaction->created_at->format('Y-m-d H:i:s');
+        $at = $transaction->created_at->format('H:i:s') === '00:00:00'
+            ? $transaction->created_at->format('Y-m-d') . ' 23:59:59'
+            : $createdAt;
+
         return BalanceCheck::create([
             'account_id' => $transaction->account_id,
-            'at' => $transaction->created_at,
+            'at' => $at,
             'transaction_id' => $transaction->id,
             'balance' => $balance,
             'source' => BalanceCheck::SMS,

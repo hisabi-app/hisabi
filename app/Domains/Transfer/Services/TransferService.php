@@ -96,6 +96,7 @@ class TransferService
         ];
 
         $moved = [];
+        $repositioned = [];
 
         foreach ($sides as $direction => [$leg, $accountId, $legAmount]) {
             if ($leg !== null) {
@@ -103,10 +104,15 @@ class TransferService
                     $moved[] = $leg->id;
                 }
 
+                $moment = $this->moment($date, $time, $leg);
+                if ($moment !== $leg->created_at->format('Y-m-d H:i:s')) {
+                    $repositioned[] = $leg->id;
+                }
+
                 $leg->update([
                     'account_id' => $accountId,
                     'amount' => abs($legAmount),
-                    'created_at' => $this->moment($date, $time, $leg),
+                    'created_at' => $moment,
                     ...($changeNote ? ['note' => $note] : []),
                 ]);
 
@@ -125,6 +131,11 @@ class TransferService
 
         // A leg read from an SMS takes the balance it carries to its new account
         $this->balances->follow($moved);
+
+        // B7: a leg's moment can move a midnight check's place (its own moment, or the end of its new day)
+        if ($repositioned !== []) {
+            $this->balances->place($repositioned);
+        }
 
         return $this->withLegs($transfer->fresh());
     }

@@ -72,7 +72,8 @@ class SmsChecksFollowTest extends TestCase
 
         // 20,000 less the 9,935.80 available
         $this->assertSame([$this->travel->id, 10064.2], [BalanceCheck::sole()->account_id, BalanceCheck::sole()->balance]);
-        $this->assertSame(['available' => 9935.8], BalanceCheck::sole()->meta);
+        // B6: the limit it was read against is the new account's, not the old one's
+        $this->assertSame(['available' => 9935.8, 'limit' => 20000], BalanceCheck::sole()->meta);
 
         // A card without a limit can't take it
         $noLimit = Account::factory()->create(['name' => 'Store card', 'kind' => Account::CREDIT_CARD]);

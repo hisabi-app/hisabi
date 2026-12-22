@@ -201,6 +201,11 @@ class TransactionService
             app(BalanceReader::class)->follow([$id]);
         }
 
+        // B7: a date/time edit can move a midnight check's place (its own moment, or the end of its new day)
+        if (array_key_exists('created_at', $changes)) {
+            app(BalanceReader::class)->place([$id]);
+        }
+
         return $transaction->fresh();
     }
 
