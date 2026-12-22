@@ -34,6 +34,43 @@ class SmsTemplateDetectorTest extends TestCase
         $this->assertEquals('01-02-2026', $smsTemplate->data()['datetime']);
     }
 
+    public function test_a_template_with_a_fixed_merchant_reads_it_as_its_brand()
+    {
+        Config::set('hisabi.sms_templates', [
+            ['Cash Withdrawal of AED {amount} with {card} at ', 'merchant' => 'Cash Withdrawal'],
+            ['Refund of AED {amount} from {brand} to {card}.', 'merchant' => 'Some Refund'],
+        ]);
+
+        $sut = new SmsTemplateDetector;
+
+        $withdrawal = $sut->detect('Cash Withdrawal of AED 200.00 with Debit Card ending 4821 at EXAMPLE BANK ATM, DUBAI.');
+        $this->assertEquals('Cash Withdrawal', $withdrawal->data()['brand']);
+        $this->assertEquals('Debit Card ending 4821', $withdrawal->data()['card']);
+        $this->assertFalse($withdrawal->refund());
+
+        // A template that names its merchant keeps the one it read
+        $this->assertEquals('Example Store', $sut->detect('Refund of AED 10.00 from Example Store to Card 4821.')->data()['brand']);
+    }
+
+    public function test_only_a_template_marked_as_a_refund_is_one()
+    {
+        Config::set('hisabi.sms_templates', [
+            ['Refund of AED {amount} from {brand} to {card}.', 'direction' => 'in', 'refund' => true],
+            ['Credit of AED {amount} from {brand} to {card}.', 'direction' => 'in'],
+            // A leg has no brand to be refunded at
+            ['Transfer of AED {amount} to {card}.', 'transfer' => 'in', 'refund' => true],
+        ]);
+
+        $sut = new SmsTemplateDetector;
+
+        $refund = $sut->detect('Refund of AED 10.00 from Example Store to Card 4821.');
+        $this->assertTrue($refund->refund());
+        $this->assertSame('in', $refund->direction());
+
+        $this->assertFalse($sut->detect('Credit of AED 10.00 from Example Store to Card 4821.')->refund());
+        $this->assertFalse($sut->detect('Transfer of AED 10.00 to Card 4821.')->refund());
+    }
+
     public function test_it_returns_correct_matched_template_with_extracted_data()
     {
         $templates = [

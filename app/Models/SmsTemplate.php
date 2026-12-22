@@ -10,18 +10,20 @@ class SmsTemplate
     protected $data;
     protected $direction;
     protected $transfer;
+    protected $refund;
 
-    public function __construct(String $body, array $data, string $direction = SmsTemplates::OUT, ?string $transfer = null)
+    public function __construct(String $body, array $data, string $direction = SmsTemplates::OUT, ?string $transfer = null, bool $refund = false)
     {
         $this->body = $body;
         $this->data = $data;
         $this->direction = $direction;
         $this->transfer = $transfer;
+        $this->refund = $refund;
     }
 
-    public static function make(String $body, array $data, string $direction = SmsTemplates::OUT, ?string $transfer = null): SmsTemplate
+    public static function make(String $body, array $data, string $direction = SmsTemplates::OUT, ?string $transfer = null, bool $refund = false): SmsTemplate
     {
-        return new static($body, $data, $direction, $transfer);
+        return new static($body, $data, $direction, $transfer, $refund);
     }
 
     public function body()
@@ -44,6 +46,12 @@ class SmsTemplate
     public function transfer(): ?string
     {
         return $this->transfer;
+    }
+
+    // Money a merchant gave back: stored as a refund at its brand (Transaction::shape()), never as more spending
+    public function refund(): bool
+    {
+        return $this->refund;
     }
 
     public function toArray(): array

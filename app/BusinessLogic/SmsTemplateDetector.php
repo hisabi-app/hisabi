@@ -21,11 +21,18 @@ class SmsTemplateDetector implements SmsTemplateDetectorContract
 
         $smsInformation = $this->extractSmsInformation($detectedTemplate['body'], $sms);
 
+        // A template with a fixed merchant ("Cash Withdrawal") reads it as its {brand}, kept in the SMS's data
+        // like any merchant it names
+        if ($detectedTemplate['merchant'] !== null && ! isset($smsInformation['brand'])) {
+            $smsInformation['brand'] = $detectedTemplate['merchant'];
+        }
+
         return SmsTemplate::make(
             $detectedTemplate['body'],
             $smsInformation,
             $detectedTemplate['direction'],
             $detectedTemplate['transfer'],
+            $detectedTemplate['refund'],
         );
     }
 
@@ -63,7 +70,7 @@ class SmsTemplateDetector implements SmsTemplateDetectorContract
      * The first template the message matches, as SmsTemplates reads it.
      *
      * @param $sms
-     * @return array{body: string, direction: string, transfer: ?string}|null
+     * @return array{body: string, direction: string, transfer: ?string, merchant: ?string, refund: bool}|null
      */
     private function getDetectedTemplate($sms): ?array
     {

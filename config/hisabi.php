@@ -35,6 +35,8 @@ return [
     // ['... credited to your {account} ...', 'direction' => 'in'] (see App\BusinessLogic\SmsTemplates).
     // Money moving between your own accounts is ['...', 'transfer' => 'out'] (or 'in'): a transfer leg, which needs
     // no {brand}; {to} (or {from}) names the other account's number, whose side is then linked or made too.
+    // 'merchant' => 'Cash Withdrawal' is the merchant of a template without {brand}, matched to a brand like any
+    // other; 'refund' => true (with 'direction' => 'in') is money a merchant gave back, which lowers its spending.
     'sms_templates' => [
         'Purchase of AED {amount} with {card} at {brand},',
         'Payment of AED {amount} to {brand} with {card}.',
@@ -56,17 +58,33 @@ return [
         'Your Cr.Card {card} was used for AED{amount} on {date} {time} at {brand},{ignore}. {ignore}',
         // Emirates NBD
         'Funds Transfer of AED {amount} has been made using your {card} at {brand}. Your current balance',
+        // Money into an NBD account doesn't say where it came from: a transfer leg, linked when its other side fits,
+        // else waiting in Needs you ("Where did it come from?") to be settled to an account, untracked or a brand
+        ['AED {amount} has been credited to your account {account} towards instant transfer', 'transfer' => 'in'],
+        ['AED {amount} has been credited to account {account}. Current balance is', 'transfer' => 'in'],
+        ['AED {amount} has been transferred to your account {account}. The available balance', 'transfer' => 'in'],
+        // A telegraphic transfer out (often paying a card)
+        ['AED {amount} has been deducted from your account {account} for issuance of Telegraphic Transfer', 'transfer' => 'out'],
+        // A direct debit: its mandate reference ("DDR-...") is the merchant, which an alias on the loan's brand catches
+        'AED {amount} has been debited from your account no{ignore} {account} {brand}. The available balance',
+        // A cash withdrawal names the ATM, not what the cash was for: always the merchant "Cash Withdrawal", which an
+        // alias puts on your cash brand. Never "{brand} of AED", which would read NBD's purchases ("Purchase of AED")
+        ['Cash Withdrawal of AED {amount} with {card} at ', 'merchant' => 'Cash Withdrawal'],
         // ADCB credit cards (AED only: foreign-currency messages don't give the amount in AED)
         'Credit Card {card} was used for AED{amount} on {date} {time} at {brand},',
         'Credit Card {card} used for AED{amount} {ignore} foreign txn fee{ignore} on {date} {time} at {brand},',
         // Emirates Islamic credit cards
         "Credit Card Purchase\nCard Ending: {card}\nAt: {brand}, {ignore}\nAmount: AED {amount}\nDate: {date}, {time}\nAvailable Limit",
+        // A merchant's refund to the card: it lowers what was spent at that brand
+        ['Amount of AED {amount} from {brand} has been credited to your {card}. Available Limit', 'direction' => 'in', 'refund' => true],
         // Dubai Islamic Bank
         'Online Purchase of AED {amount} from {account} on {date} {time} from {brand},',
         ['{brand} amount of AED {amount} credited to your {account} on {date}. Available balance', 'direction' => 'in'],
         // Moving money between your own accounts isn't spending: a transfer leg, linked when its other side fits
         ['AED {amount} has been drawn from {account} as OWN ACCOUNT', 'transfer' => 'out'],
         'AED {amount} has been drawn from {account} as {brand}. Available balance',
+        // Money in from another bank ("INWARD UAE FUNDS TRANSFER IPI"): a transfer leg, like NBD's credits
+        ['AED {amount} has been credited to your {account} as INWARD', 'transfer' => 'in'],
     ],
     // What banks say an account holds after a message, read from the whole message once a template has made its
     // transaction (the templates above stay as they are), as a balance check on that transaction's account:
@@ -78,7 +96,8 @@ return [
         // Emirates NBD debit cards and transfers
         'Avl Balance is AED {balance}',
         'Avl Bal is AED {balance}',
-        'Your current balance is AED {balance}',
+        // ("Your current balance is", and the credits' "Current balance is")
+        'Current balance is AED {balance}',
         // Emirates NBD credit cards
         'Avl Cr. Limit is AED {available}',
         // ADCB credit cards
@@ -86,7 +105,7 @@ return [
         'Avl. Cr.limit AED{available}',
         'Available limit is AED {available}',
         'Available limit AED{available}',
-        // Emirates Islamic credit cards (the last line of the purchase)
+        // Emirates Islamic credit cards (the last line of the purchase; a refund's "Available Limit is" reads above)
         'Available Limit: AED {available}',
         // Dubai Islamic Bank ("Available balance is  23,870.00", with or without AED) and others
         'Available balance is {balance}',

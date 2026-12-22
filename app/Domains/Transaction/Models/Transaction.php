@@ -221,7 +221,10 @@ class Transaction extends Model
 
     /**
      * The transaction an SMS describes, on the account its card or account number (or its sender) points at,
-     * in the direction its template gives (money out unless the template says in).
+     * in the direction its template gives (money out unless the template says in). A refund template's money is
+     * shaped like a refund typed by hand (shape()): negative at a spending brand, so it lowers that brand's
+     * spending rather than adding to it; a brand without a category yet counts as a spending one, so the refund
+     * still nets once the owner gives it one. Any other message is stored exactly as the bank wrote it.
      */
     public static function tryCreateFromSms($sms, ?SmsTemplate $template = null)
     {
@@ -241,13 +244,18 @@ class Transaction extends Model
         $brand = app(BrandMatcher::class)->matchOrCreate($brandFromSms);
 
         $account = app(AccountMatcher::class)->forSms($data, $sms->sender);
+        $direction = $template?->direction() ?? self::OUT;
+
+        if ($template?->refund()) {
+            [$amount, $direction] = self::shape($amount, $direction, $brand->category?->type ?? Category::EXPENSES);
+        }
 
         return static::create([
             'amount' => $amount,
             'brand_id' => $brand->id,
             'created_at' => static::momentFromSms($data),
             'account_id' => $account?->id,
-            'direction' => $template?->direction() ?? self::OUT,
+            'direction' => $direction,
         ]);
     }
 
