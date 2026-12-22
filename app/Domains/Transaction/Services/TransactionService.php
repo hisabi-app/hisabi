@@ -66,8 +66,9 @@ class TransactionService
     }
 
     /**
-     * Without a direction, money in for an income brand and out for the rest (one query for the brand's
-     * category; a caller that already has it passes the direction).
+     * Without a direction, money in for an income brand and out for the rest. Shaped against the brand's
+     * category type (B5): money the "wrong" way for it (a refund, or its mirror) is stored negative instead,
+     * so the category's total nets it rather than double counting it.
      */
     public function create(
         float $amount,
@@ -77,21 +78,27 @@ class TransactionService
         ?int $accountId = null,
         ?string $direction = null,
     ): Transaction {
+        $categoryType = $this->categoryTypeOf($brandId);
+        [$amount, $direction] = Transaction::shape($amount, $direction ?? Transaction::directionFor($categoryType), $categoryType);
+
         return Transaction::query()->create([
             'amount' => $amount,
             'brand_id' => $brandId,
             'created_at' => $createdAt,
             'note' => $note,
             'account_id' => $accountId,
-            'direction' => $direction ?? Transaction::directionFor(
-                Brand::query()->join('categories', 'categories.id', '=', 'brands.category_id')->whereKey($brandId)->value('categories.type')
-            ),
+            'direction' => $direction,
         ]);
     }
 
     /**
      * Changes only what's given: null leaves a field as it is, and an empty note clears it. The account is
      * changed only when $changeAccount is set, so null can take a transaction off its account.
+     *
+     * An amount, brand or direction given is shaped (B5) against the resulting brand's category type, unless
+     * it resolves to the same amount, brand and real direction (movesIn()) already stored, in which case
+     * neither is touched at all — so re-saving Edit's own values, or a note/date/account-only edit, never
+     * nudges a total, even an older refund still stored the raw way (+X/in on a spending brand).
      */
     public function update(
         int $id,
@@ -112,18 +119,39 @@ class TransactionService
             $createdAt = null;
         }
 
-        // Off no account to one, with no direction given, takes what its SMS template says now rather than the
-        // migration's guess from the brand (changeAccount() does the same for a bulk move)
-        if ($changeAccount && $accountId !== null && $direction === null && $transaction->account_id === null) {
-            $direction = app(AccountService::class)->directionsFromSms([$id])[$id] ?? null;
-        }
-
+        // 'amount' is deliberately left out here: it's only ever set below, through shape() (or raw, alongside an
+        // SMS-read direction) — never as the plain given value, which the unchanged check below could otherwise
+        // still end up writing back over a stored refund's negative sign
         $changes = array_filter([
-            'amount' => $amount,
             'brand_id' => $brandId,
             'created_at' => $createdAt,
-            'direction' => $direction,
         ], fn ($value) => $value !== null);
+
+        if ($changeAccount && $accountId !== null && $direction === null && $transaction->account_id === null) {
+            // Off no account to one, with no direction given, takes what its SMS template says now rather than
+            // the migration's guess from the brand (changeAccount() does the same for a bulk move): the bank's
+            // own fact, written raw and never shaped like a refund would be
+            if ($smsDirection = app(AccountService::class)->directionsFromSms([$id])[$id] ?? null) {
+                $changes['direction'] = $smsDirection;
+            }
+
+            if ($amount !== null) {
+                $changes['amount'] = $amount;
+            }
+        } elseif ($amount !== null || $brandId !== null || $direction !== null) {
+            $brandForType = $brandId ?? $transaction->brand_id;
+            $categoryType = $this->categoryTypeOf($brandForType);
+            $abs = abs($amount ?? $transaction->amount);
+            $dir = $direction ?? ($transaction->movesIn() ? Transaction::IN : Transaction::OUT);
+
+            $unchanged = (int) $brandForType === (int) $transaction->brand_id
+                && abs($abs - abs($transaction->amount)) < 0.0005
+                && $dir === ($transaction->movesIn() ? Transaction::IN : Transaction::OUT);
+
+            if (! $unchanged) {
+                [$changes['amount'], $changes['direction']] = Transaction::shape($abs, $dir, $categoryType);
+            }
+        }
 
         if ($changeAccount) {
             $changes['account_id'] = $accountId;
@@ -136,6 +164,14 @@ class TransactionService
         $transaction->update($changes);
 
         return $transaction->fresh();
+    }
+
+    // The category type of a brand (null without one), for shape(): one query, shared by create() and update()
+    private function categoryTypeOf(?int $brandId): ?string
+    {
+        return $brandId
+            ? Brand::query()->join('categories', 'categories.id', '=', 'brands.category_id')->whereKey($brandId)->value('categories.type')
+            : null;
     }
 
     // Moves every one of them to the brand, or none if one is gone. Counted before the UPDATE:

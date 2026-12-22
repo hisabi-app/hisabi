@@ -69,12 +69,37 @@ class TransactionAccountToolsTest extends TestCase
                 'change.summary' => 'Added 45.00 at Corner Shop on Everyday',
             ]);
 
+        // Income at Corner Shop, an EXPENSES brand, is a refund (B5): stored negative with the brand's own direction, out
         HisabiServer::tool(AddTransaction::class, ['amount' => 20, 'brand' => 'Corner Shop', 'date' => '2026-12-04', 'account' => (string) $this->visa->id, 'direction' => 'in'])
             ->assertOk()
-            ->assertStructuredContentPaths(['transaction.account' => 'Visa', 'transaction.direction' => 'in']);
+            ->assertStructuredContentPaths(['transaction.account' => 'Visa', 'transaction.direction' => 'out', 'transaction.amount' => -20]);
 
-        $this->assertSame([$this->everyday->id, $this->visa->id], Transaction::query()->orderBy('id')->pluck('account_id')->all());
-        $this->assertSame(['out', 'in'], Transaction::query()->orderBy('id')->pluck('direction')->all());
+        $rows = Transaction::query()->orderBy('id')->get();
+        $this->assertSame([$this->everyday->id, $this->visa->id], $rows->pluck('account_id')->all());
+        $this->assertSame(['out', 'out'], $rows->pluck('direction')->all());
+        $this->assertSame([45.0, -20.0], $rows->pluck('amount')->all());
+    }
+
+    public function test_adding_income_at_a_spending_brand_stores_it_as_a_refund(): void
+    {
+        HisabiServer::tool(AddTransaction::class, ['amount' => 45, 'brand' => 'Corner Shop', 'date' => '2026-12-03', 'direction' => 'in'])
+            ->assertOk()
+            ->assertStructuredContentPaths(['transaction.direction' => 'out', 'transaction.amount' => -45]);
+
+        $transaction = Transaction::sole();
+        $this->assertSame(-45.0, $transaction->amount);
+        $this->assertSame('out', $transaction->direction);
+    }
+
+    public function test_adding_with_a_time_counts_after_the_same_days_balance_check(): void
+    {
+        BalanceCheck::create(['account_id' => $this->everyday->id, 'at' => '2026-12-20 09:30:00', 'balance' => 300, 'source' => BalanceCheck::TYPED]);
+
+        HisabiServer::tool(AddTransaction::class, [
+            'amount' => 20, 'brand' => 'Corner Shop', 'date' => '2026-12-20', 'time' => '13:00', 'account' => 'Everyday',
+        ])->assertOk();
+
+        HisabiServer::tool(Balance::class, ['account' => 'Everyday'])->assertOk()->assertStructuredContentPaths(['balance' => 280]);
     }
 
     public function test_adding_refuses_a_closed_or_unknown_account_and_a_wrong_direction(): void
@@ -115,21 +140,27 @@ class TransactionAccountToolsTest extends TestCase
     {
         $transaction = $this->spend($this->everyday, 45, '2026-12-03 10:00:00');
 
-        HisabiServer::tool(UpdateTransaction::class, ['id' => $transaction->id, 'direction' => 'in'])
+        // Moved to an income brand it matched, direction follows (no direction given, no SMS, not a refund)
+        HisabiServer::tool(UpdateTransaction::class, ['id' => $transaction->id, 'brand' => 'Acme Payroll'])
             ->assertOk()
-            ->assertStructuredContentPaths(['transaction.direction' => 'in', 'change.summary' => 'Changed 45.00 at Corner Shop to money in']);
-
-        // Set otherwise than its brand's, it stays when the brand changes
-        HisabiServer::tool(UpdateTransaction::class, ['id' => $transaction->id, 'brand' => 'Acme Payroll'])->assertOk();
+            ->assertStructuredContentPaths(['transaction.brand' => 'Acme Payroll', 'transaction.direction' => 'in']);
         $this->assertSame('in', $transaction->fresh()->direction);
+        $this->assertSame(45.0, $transaction->fresh()->amount);
 
-        // Back on an expense brand from an income one, which it matched, it turns out
+        // Back on a spending brand, it turns out again
         HisabiServer::tool(UpdateTransaction::class, ['id' => $transaction->id, 'brand' => 'Corner Shop'])->assertOk();
         $this->assertSame('out', $transaction->fresh()->direction);
+        $this->assertSame(45.0, $transaction->fresh()->amount);
 
-        // Unless the direction is given
-        HisabiServer::tool(UpdateTransaction::class, ['id' => $transaction->id, 'brand' => 'Acme Payroll', 'direction' => 'out'])->assertOk();
-        $this->assertSame('out', $transaction->fresh()->direction);
+        // Unless the direction is given: money out at an income brand is the mirror (B5) — stored negative, in,
+        // not literally "out" — and only the brand really changed (movesIn() stays "out" either side), so the
+        // summary reads as a plain move, not a direction change
+        $result = HisabiServer::tool(UpdateTransaction::class, ['id' => $transaction->id, 'brand' => 'Acme Payroll', 'direction' => 'out'])
+            ->assertOk()
+            ->assertStructuredContentPaths(['transaction.direction' => 'in', 'transaction.amount' => -45]);
+        $this->assertSame('Moved 45.00 from Corner Shop to Acme Payroll', $this->value($result, 'change.summary'));
+        $this->assertSame('in', $transaction->fresh()->direction);
+        $this->assertSame(-45.0, $transaction->fresh()->amount);
     }
 
     public function test_an_sms_backed_direction_is_the_banks_own_fact_and_never_follows_the_brand(): void
@@ -148,12 +179,18 @@ class TransactionAccountToolsTest extends TestCase
             'transaction_id' => $transaction->id,
         ]);
 
-        // Moved to a spending brand, the SMS's own "in" stays: a brand, with or without a category, says nothing about an SMS's direction
+        // Moved to a spending brand, the SMS's own credit stays real: B5 re-shapes it onto the new brand instead
+        // of flipping it to match (−9,000/out), since a brand, with or without a category, never gets to say an
+        // SMS's money moved the other way
         HisabiServer::tool(UpdateTransaction::class, ['id' => $transaction->id, 'brand' => 'Corner Shop'])
             ->assertOk()
-            ->assertStructuredContentPaths(['transaction.brand' => 'Corner Shop', 'transaction.direction' => 'in']);
+            ->assertStructuredContentPaths(['transaction.brand' => 'Corner Shop', 'transaction.direction' => 'out', 'transaction.amount' => -9000]);
 
-        $this->assertSame('in', $transaction->fresh()->direction);
+        $fresh = $transaction->fresh();
+        $this->assertSame('out', $fresh->direction);
+        $this->assertSame(-9000.0, $fresh->amount);
+        // The real movement never changed: still a 9,000 credit
+        $this->assertTrue($fresh->movesIn());
     }
 
     public function test_a_hand_made_transaction_moved_to_a_new_uncategorized_brand_keeps_its_direction(): void

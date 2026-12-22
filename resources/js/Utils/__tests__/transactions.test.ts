@@ -25,6 +25,13 @@ it('daySpent ignores INCOME rows', () => {
     expect(daySpent([salary])).toBe(0);
 });
 
+it('daySpent nets a refund stored negative against the spending it offsets (B5)', () => {
+    const purchase = item(100, { type: 'EXPENSES' });
+    const refund = { ...item(-45, { type: 'EXPENSES' }), direction: 'out' as const };
+
+    expect(daySpent([purchase, refund])).toBe(55);
+});
+
 it('reads money in from the direction, so a refund on a spending brand shows a plus', () => {
     const refund = { ...item(120, { type: 'EXPENSES' }), direction: 'in' as const };
 
@@ -45,8 +52,18 @@ it('falls back to the category without a direction, as before accounts', () => {
     expect(rowAmount(item(45.5, null, null))).toBe('45.50');
 });
 
-it('never writes a plus before a minus', () => {
-    expect(rowAmount({ ...item(-30, { type: 'EXPENSES' }), direction: 'in' as const })).toBe('-30.00');
+it('reads a refund stored negative (B5) as money in, shown positive', () => {
+    const refund = { ...item(-45, { type: 'EXPENSES' }), direction: 'out' as const };
+
+    expect(isMoneyIn(refund)).toBe(true);
+    expect(rowAmount(refund)).toBe('+45.00');
+});
+
+it('reads an expense at an income brand (the mirror) as money out, shown positive', () => {
+    const correction = { ...item(-500, { type: 'INCOME' }), direction: 'in' as const };
+
+    expect(isMoneyIn(correction)).toBe(false);
+    expect(rowAmount(correction)).toBe('500.00');
 });
 
 it('joins only the parts a row has', () => {

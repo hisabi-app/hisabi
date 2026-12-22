@@ -8,6 +8,7 @@ use App\Domains\Brand\Models\Brand;
 use App\Domains\Category\Models\Category;
 use App\Domains\Sms\Models\Sms;
 use App\Domains\Transaction\Models\Transaction;
+use App\Domains\Transaction\Services\Ledger;
 use App\Models\User;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -120,10 +121,13 @@ class TransactionAccountsTest extends TestCase
     public function test_adding_one_takes_the_direction_given_or_the_brands(): void
     {
         $this->actingAs($this->user)->postJson('/api/v1/transactions', ['amount' => 9000, 'brand_id' => $this->employer->id, 'created_at' => '2026-12-01'])->assertCreated();
+        // Income at an EXPENSES brand is a refund (B5): stored negative with the brand's own direction, out
         $this->actingAs($this->user)->postJson('/api/v1/transactions', ['amount' => 20, 'brand_id' => $this->shop->id, 'created_at' => '2026-12-02', 'direction' => 'in'])->assertCreated();
         $this->actingAs($this->user)->postJson('/api/v1/transactions', ['amount' => 20, 'brand_id' => $this->shop->id, 'created_at' => '2026-12-03', 'direction' => null])->assertCreated();
 
-        $this->assertSame(['in', 'in', 'out'], Transaction::query()->orderBy('id')->pluck('direction')->all());
+        $rows = Transaction::query()->orderBy('id')->get();
+        $this->assertSame(['in', 'out', 'out'], $rows->pluck('direction')->all());
+        $this->assertSame([9000.0, -20.0, 20.0], $rows->pluck('amount')->all());
         // No account given, nothing to remember
         $this->assertNull($this->user->fresh()->preferences);
     }
@@ -164,16 +168,19 @@ class TransactionAccountsTest extends TestCase
         $edit([])->assertOk()->assertJsonPath('transaction.account.id', $this->everyday->id);
         $this->assertSame($this->everyday->id, $transaction->fresh()->account_id);
 
+        // Money in at a spending brand is a refund (B5): stored negative, out, not literally "in"
         $edit(['account_id' => $this->card->id, 'direction' => 'in'])
             ->assertOk()
             ->assertJsonPath('transaction.account.name', 'Travel card')
-            ->assertJsonPath('transaction.direction', 'in')
+            ->assertJsonPath('transaction.direction', 'out')
+            ->assertJsonPath('transaction.amount', -30)
             ->assertJsonPath('transaction.created_at', '2026-12-05');
         $this->assertSame($this->card->id, $transaction->fresh()->account_id);
-        $this->assertSame('in', $transaction->fresh()->direction);
+        $this->assertSame('out', $transaction->fresh()->direction);
+        $this->assertSame(-30.0, $transaction->fresh()->amount);
 
-        // Not sent: the direction stays
-        $edit(['account_id' => null])->assertOk()->assertJsonPath('transaction.account', null)->assertJsonPath('transaction.direction', 'in');
+        // Not sent: the refund stays as it is
+        $edit(['account_id' => null])->assertOk()->assertJsonPath('transaction.account', null)->assertJsonPath('transaction.direction', 'out');
         $this->assertNull($transaction->fresh()->account_id);
     }
 
@@ -367,6 +374,111 @@ class TransactionAccountsTest extends TestCase
             ->assertJsonPath('transactions.0.direction', 'out');
 
         $this->assertSame('out', $transaction->fresh()->direction);
+    }
+
+    public function test_income_at_a_spending_brand_is_stored_as_a_refund_that_nets_against_spending(): void
+    {
+        BalanceCheck::create(['account_id' => $this->everyday->id, 'at' => '2026-12-01 23:59:59', 'balance' => 1000, 'source' => BalanceCheck::TYPED]);
+        Transaction::factory()->create(['brand_id' => $this->shop->id, 'account_id' => $this->everyday->id, 'amount' => 100, 'created_at' => '2026-12-05']);
+        $this->actingAs($this->user);
+        $before = $this->getJson("/api/v1/accounts/{$this->everyday->id}")->assertOk()->json('account.balance');
+
+        $this->postJson('/api/v1/transactions', [
+            'amount' => 45, 'brand_id' => $this->shop->id, 'created_at' => '2026-12-06', 'account_id' => $this->everyday->id, 'direction' => 'in',
+        ])
+            ->assertCreated()
+            ->assertJsonPath('transaction.amount', -45)
+            ->assertJsonPath('transaction.direction', 'out');
+
+        $refund = Transaction::query()->where('amount', '<', 0)->sole();
+        $this->assertSame(-45.0, $refund->amount);
+        $this->assertSame('out', $refund->direction);
+
+        // 100 spent, a 45 refund nets to 55 — not 145
+        $this->assertSame(55.0, app(Ledger::class)->spending());
+        // The account still rises by the refund
+        $after = $this->getJson("/api/v1/accounts/{$this->everyday->id}")->assertOk()->json('account.balance');
+        $this->assertSame(45.0, round($after - $before, 2));
+    }
+
+    public function test_an_expense_at_an_income_brand_is_stored_as_its_mirror(): void
+    {
+        $this->actingAs($this->user)->postJson('/api/v1/transactions', [
+            'amount' => 9000, 'brand_id' => $this->employer->id, 'created_at' => '2026-12-01',
+        ])->assertCreated();
+
+        $this->actingAs($this->user)
+            ->postJson('/api/v1/transactions', [
+                'amount' => 500, 'brand_id' => $this->employer->id, 'created_at' => '2026-12-02', 'direction' => 'out',
+            ])
+            ->assertCreated()
+            ->assertJsonPath('transaction.amount', -500)
+            ->assertJsonPath('transaction.direction', 'in');
+
+        // Income drops by what went the other way
+        $this->assertSame(8500.0, app(Ledger::class)->total(Category::INCOME));
+    }
+
+    public function test_editing_a_refund_without_its_direction_leaves_it_a_refund(): void
+    {
+        $refund = Transaction::factory()->create(['brand_id' => $this->shop->id, 'amount' => -45, 'direction' => Transaction::OUT, 'created_at' => '2026-12-05']);
+
+        $this->actingAs($this->user)
+            ->putJson("/api/v1/transactions/{$refund->id}", ['amount' => 45, 'brand_id' => $this->shop->id, 'created_at' => '2026-12-05'])
+            ->assertOk()
+            ->assertJsonPath('transaction.amount', -45)
+            ->assertJsonPath('transaction.direction', 'out');
+
+        $this->assertSame(-45.0, $refund->fresh()->amount);
+        $this->assertSame('out', $refund->fresh()->direction);
+    }
+
+    public function test_editing_a_refunds_direction_turns_it_into_a_plain_expense(): void
+    {
+        $refund = Transaction::factory()->create(['brand_id' => $this->shop->id, 'amount' => -45, 'direction' => Transaction::OUT, 'created_at' => '2026-12-05']);
+
+        $this->actingAs($this->user)
+            ->putJson("/api/v1/transactions/{$refund->id}", [
+                'amount' => 45, 'brand_id' => $this->shop->id, 'created_at' => '2026-12-05', 'direction' => 'out',
+            ])
+            ->assertOk()
+            ->assertJsonPath('transaction.amount', 45)
+            ->assertJsonPath('transaction.direction', 'out');
+
+        $this->assertSame(45.0, $refund->fresh()->amount);
+        $this->assertSame('out', $refund->fresh()->direction);
+    }
+
+    public function test_a_note_only_edit_never_reshapes_an_older_refund_still_stored_the_raw_way(): void
+    {
+        // Before B5, a refund on a spending brand could be stored +X/in (the SMS's own direction, raw)
+        $legacy = Transaction::factory()->create(['brand_id' => $this->shop->id, 'amount' => 45, 'direction' => Transaction::IN, 'created_at' => '2026-12-05']);
+
+        $this->actingAs($this->user)
+            ->putJson("/api/v1/transactions/{$legacy->id}", [
+                'amount' => 45, 'brand_id' => $this->shop->id, 'created_at' => '2026-12-05', 'note' => 'Refund',
+            ])
+            ->assertOk()
+            ->assertJsonPath('transaction.amount', 45)
+            ->assertJsonPath('transaction.direction', 'in');
+
+        $this->assertSame(45.0, $legacy->fresh()->amount);
+        $this->assertSame('in', $legacy->fresh()->direction);
+        $this->assertSame('Refund', $legacy->fresh()->note);
+    }
+
+    public function test_adding_one_for_today_counts_after_a_balance_checked_earlier_today(): void
+    {
+        BalanceCheck::create(['account_id' => $this->everyday->id, 'at' => '2026-12-20 09:30:00', 'balance' => 300, 'source' => BalanceCheck::TYPED]);
+
+        // Add by hand sends a time when the day is today (B6), so this counts after the 09:30 check
+        $this->actingAs($this->user)
+            ->postJson('/api/v1/transactions', [
+                'amount' => 20, 'brand_id' => $this->shop->id, 'created_at' => '2026-12-20 13:00:00', 'account_id' => $this->everyday->id,
+            ])
+            ->assertCreated();
+
+        $this->getJson("/api/v1/accounts/{$this->everyday->id}")->assertOk()->assertJsonPath('account.balance', 280);
     }
 
     public function test_the_navigation_says_the_last_account_while_it_is_open(): void

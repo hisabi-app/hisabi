@@ -53,6 +53,7 @@ beforeEach(() => {
 afterEach(() => {
     cleanup();
     jest.clearAllMocks();
+    jest.useRealTimers();
 });
 
 const open = () => render(<CreateTransaction brands={brands} showCreate onClose={jest.fn()} onCreate={jest.fn()} />);
@@ -104,6 +105,35 @@ it('starts on No account when the last one is closed', () => {
     open();
 
     expect(screen.getByLabelText('Account')).toHaveTextContent('No account');
+});
+
+it('sends a time for today, so a balance checked earlier the same day still counts it (B6)', async () => {
+    jest.useFakeTimers().setSystemTime(new Date(2026, 11, 20, 10, 0, 0));
+    mockedCreate.mockResolvedValue({ data: { transaction: { id: 1 } } });
+    open();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Carrefour' }));
+    fireEvent.change(screen.getByLabelText('Amount (AED)'), { target: { value: '45' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+    jest.useRealTimers();
+
+    await waitFor(() => expect(mockedCreate).toHaveBeenCalled());
+    expect(mockedCreate.mock.calls[0][0]).toEqual(expect.objectContaining({ createdAt: '2026-12-20 10:00:00' }));
+});
+
+it('leaves a past day date-only, with no time (B6)', async () => {
+    jest.useFakeTimers().setSystemTime(new Date(2026, 11, 20, 10, 0, 0));
+    mockedCreate.mockResolvedValue({ data: { transaction: { id: 1 } } });
+    open();
+
+    fireEvent.change(screen.getByLabelText('Date'), { target: { value: '2026-12-01' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Carrefour' }));
+    fireEvent.change(screen.getByLabelText('Amount (AED)'), { target: { value: '45' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+    jest.useRealTimers();
+
+    await waitFor(() => expect(mockedCreate).toHaveBeenCalled());
+    expect(mockedCreate.mock.calls[0][0]).toEqual(expect.objectContaining({ createdAt: '2026-12-01' }));
 });
 
 it('leaves the account out entirely without accounts', async () => {

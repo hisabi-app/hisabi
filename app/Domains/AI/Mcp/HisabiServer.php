@@ -111,7 +111,7 @@ class HisabiServer extends Server
 
         Start with overview for a question like "how am I doing?": it gives what Hisabi's home shows, this month's spending against the same point last month and what's waiting for the owner (Needs you).
 
-        - Amounts are plain numbers in {$currency}, the owner's currency, and always positive: whether money is spent or earned comes from the brand's category.
+        - Amounts are plain numbers in {$currency}, the owner's currency, and always positive: whether money is spent or earned comes from the brand's category. A refund (money in at a spending brand) or its mirror (money out at an income, savings or investment brand) is stored negative on that brand instead, so its category's total nets it rather than counting it twice; the account itself still moves by the full amount either way.
         - Only expenses count as spending. Savings and investment are money put aside: neither spending nor income.
         - An account's balance is as its bank shows it: what it holds, or for a card or a loan what's owed. Once an account counts toward net worth, net worth, cash, savings and investments come from the accounts' balances.
         - Dates are YYYY-MM-DD in the owner's local time, and a period's last day counts in full.

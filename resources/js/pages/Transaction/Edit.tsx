@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { format } from 'date-fns';
 
 import { updateTransaction, deleteTransaction } from '@/Api';
 import AccountPicker from '@/components/Accounts/AccountPicker';
@@ -36,6 +37,10 @@ interface EditProps {
 
 const brandLabel = (item: PickerBrand | null) => (item ? `${item.name} (${item.category?.name ?? 'N/A'})` : '');
 
+// The owner's own clock, which the server's may not agree with
+const today = () => format(new Date(), 'yyyy-MM-dd');
+const now = () => format(new Date(), 'HH:mm:ss');
+
 export default function Edit({ transaction, brands, onUpdate, onDelete, onClose }: EditProps) {
     const { accounts } = useOpenAccounts();
     const [amount, setAmount] = useState<string>('');
@@ -54,7 +59,8 @@ export default function Edit({ transaction, brands, onUpdate, onDelete, onClose 
     useEffect(() => {
         if (!transaction) return;
 
-        setAmount(String(transaction.amount));
+        // Always shown positive (B5): a refund is stored negative, and Expense/Income (direction) says which way
+        setAmount(String(Math.abs(Number(transaction.amount))));
         // A transaction whose brand was deleted has none until one is picked
         setBrand(transaction.brand?.id ? (transaction.brand as PickerBrand) : null);
         setCreatedAt(transaction.created_at);
@@ -68,11 +74,14 @@ export default function Edit({ transaction, brands, onUpdate, onDelete, onClose 
         if (!transaction || !brand) return;
 
         setError(null);
+        // A date left as it is stays date-only, keeping its own time (an SMS's); changed to today it sends a
+        // time too, so a balance checked earlier today still counts it (B6) — a changed past day stays date-only
+        const dateChangedToToday = createdAt !== transaction.created_at && createdAt === today();
         updateTransaction({
             id: transaction.id,
             amount,
             brandId: brand.id,
-            createdAt,
+            createdAt: dateChangedToToday ? `${createdAt} ${now()}` : createdAt,
             note,
             // Only what changed, so a screen that doesn't know the account never takes it off
             direction: direction !== startDirection ? direction : undefined,

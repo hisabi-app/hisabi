@@ -23,6 +23,8 @@ interface CreateProps {
 
 // Most transactions added by hand happened today
 const today = () => format(new Date(), 'yyyy-MM-dd');
+// The owner's own clock, which the server's may not agree with
+const now = () => format(new Date(), 'HH:mm:ss');
 
 export const brandLabel = (item: PickerBrand | null) => (item ? `${item.name} (${item.category?.name ?? 'N/A'})` : '');
 
@@ -85,7 +87,8 @@ export default function Create({ brands, showCreate, onClose, onCreate }: Create
         createTransaction({
             amount: Number(amount),
             brandId: brand.id,
-            createdAt,
+            // Today sits at this moment, not midnight, so a balance checked earlier today still counts it (B6)
+            createdAt: createdAt === today() ? `${createdAt} ${now()}` : createdAt,
             note,
             direction,
             // Without accounts there's nothing to pick, and nothing is sent

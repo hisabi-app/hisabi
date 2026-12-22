@@ -23,6 +23,7 @@ const mockedUpdate = updateTransaction as unknown as jest.Mock<(...args: unknown
 afterEach(() => {
     cleanup();
     jest.clearAllMocks();
+    jest.useRealTimers();
 });
 
 const brand = { id: 10, name: 'Carrefour', category: { id: 1, name: 'Groceries', type: 'EXPENSES' } };
@@ -63,4 +64,42 @@ it('keeps a closed account pickable for the transaction on it', () => {
     open(transaction({ account: { id: 9, name: 'Old card', kind: 'credit_card' } }));
 
     expect(screen.getByLabelText('Account')).toHaveTextContent('Old card');
+});
+
+it('opens a refund (B5) as Income with a positive amount, and saves it with no direction so it stays a refund', async () => {
+    mockedUpdate.mockResolvedValue({ data: { transaction: { id: 5 } } });
+    open(transaction({ amount: -45, direction: 'out' }));
+
+    expect(screen.getByRole('radio', { name: 'Income' })).toHaveAttribute('aria-checked', 'true');
+    expect(screen.getByLabelText(/Amount/)).toHaveValue(45);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    await waitFor(() => expect(mockedUpdate).toHaveBeenCalled());
+    expect(mockedUpdate.mock.calls[0][0]).toEqual(expect.objectContaining({ amount: '45', direction: undefined }));
+});
+
+it('sends a time when the date is changed to today (B6)', async () => {
+    jest.useFakeTimers().setSystemTime(new Date(2026, 11, 20, 14, 30, 0));
+    mockedUpdate.mockResolvedValue({ data: { transaction: { id: 5 } } });
+    open(transaction({ created_at: '2026-12-03' }));
+
+    fireEvent.change(screen.getByLabelText('Date'), { target: { value: '2026-12-20' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    jest.useRealTimers();
+
+    await waitFor(() => expect(mockedUpdate).toHaveBeenCalled());
+    expect(mockedUpdate.mock.calls[0][0]).toEqual(expect.objectContaining({ createdAt: '2026-12-20 14:30:00' }));
+});
+
+it('leaves an unchanged date date-only, even when it is today (B6)', async () => {
+    jest.useFakeTimers().setSystemTime(new Date(2026, 11, 3, 14, 30, 0));
+    mockedUpdate.mockResolvedValue({ data: { transaction: { id: 5 } } });
+    open(transaction({ created_at: '2026-12-03' }));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    jest.useRealTimers();
+
+    await waitFor(() => expect(mockedUpdate).toHaveBeenCalled());
+    expect(mockedUpdate.mock.calls[0][0]).toEqual(expect.objectContaining({ createdAt: '2026-12-03' }));
 });

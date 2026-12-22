@@ -114,12 +114,16 @@ class UpdateTransaction extends WriteTool
             }
 
             // Only a hand-made transaction (no stored SMS: the bank's own direction never follows the brand) moved to a
-            // categorized brand of the other kind (income, or the rest) takes that kind's direction, unless given or set otherwise
+            // categorized brand of the other kind (income, or the rest) takes that kind's direction, unless given or set
+            // otherwise. "Set otherwise" is read from movesIn(), the money's real direction, not the raw stored field:
+            // a refund (money moved the opposite way from its old brand's own kind) keeps being a refund on the new
+            // brand instead of following it, even though it's stored with the old brand's own direction (B5).
             $newCategoryType = $brand?->loadMissing('category')->category?->type;
+            $oldBrandMovesIn = Transaction::directionFor($transaction->brand?->category?->type) === Transaction::IN;
             if (
                 $brand && $direction === null && $newCategoryType !== null
                 && ! Sms::query()->where('transaction_id', $id)->exists()
-                && $transaction->direction === Transaction::directionFor($transaction->brand?->category?->type)
+                && $transaction->movesIn() === $oldBrandMovesIn
             ) {
                 $direction = Transaction::directionFor($newCategoryType);
             }
@@ -157,23 +161,25 @@ class UpdateTransaction extends WriteTool
     }
 
     /**
-     * What changed, in a few words: "Changed 120.00 at Corner Shop to 125.00", "Moved 45.00 from Corner Shop
-     * to Green Bakery", "Changed the note on 45.00 at Corner Shop", "Put 45.00 at Corner Shop on Everyday".
+     * What changed, in a few words, read off movesIn() (the money's real direction) and the amounts' size rather
+     * than the raw stored fields: a refund (B5) is stored with the brand's own direction and a negative amount,
+     * so a summary built from the raw fields would call a direction change an amount change, or print a signed
+     * amount back at the owner where every other amount here is positive.
      */
     private function summary(Transaction $before, Transaction $after): string
     {
-        $amount = abs($before->amount - $after->amount) >= 0.0005;
+        $amount = abs(abs($before->amount) - abs($after->amount)) >= 0.0005;
         $brand = (int) $before->brand_id !== (int) $after->brand_id;
         $day = ! $before->created_at->isSameDay($after->created_at);
         $note = $before->note !== $after->note;
         $account = $before->account_id != $after->account_id;
-        $direction = $before->direction !== $after->direction;
+        $direction = $before->movesIn() !== $after->movesIn();
         $only = fn (bool $changed) => $changed && count(array_filter([$amount, $brand, $day, $note, $account, $direction])) === 1;
 
-        $was = $this->money($before->amount) . ' ' . $this->at($before->brand);
+        $was = $this->money(abs($before->amount)) . ' ' . $this->at($before->brand);
 
         if ($only($brand)) {
-            return 'Moved ' . $this->money($before->amount) . ' from ' . $this->brandName($before->brand) . ' to ' . $this->brandName($after->brand);
+            return 'Moved ' . $this->money(abs($before->amount)) . ' from ' . $this->brandName($before->brand) . ' to ' . $this->brandName($after->brand);
         }
 
         if ($only($day)) {
@@ -189,13 +195,13 @@ class UpdateTransaction extends WriteTool
         }
 
         if ($only($direction)) {
-            return "Changed {$was} to money " . $after->direction;
+            return "Changed {$was} to money " . ($after->movesIn() ? 'in' : 'out');
         }
 
         $to = [];
 
         if ($amount) {
-            $to[] = $this->money($after->amount);
+            $to[] = $this->money(abs($after->amount));
         }
 
         if ($brand) {

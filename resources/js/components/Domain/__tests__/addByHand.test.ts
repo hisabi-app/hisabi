@@ -50,6 +50,15 @@ it('reads a transaction’s direction, or its brand’s side from an older serve
     expect(naturalDirection(undefined)).toBe('out');
 });
 
+it('flips a negative amount’s direction, a refund stored the shaped way (B5)', () => {
+    // -45/out is a refund: the real direction is in, which the Income/Expense toggle should open on
+    expect(directionOf({ direction: 'out', amount: -45, brand: { category: groceries } })).toBe('in');
+    expect(directionOf({ direction: 'out', amount: '-45', brand: { category: groceries } })).toBe('in');
+    // Unaffected when the amount is positive, or missing entirely
+    expect(directionOf({ direction: 'out', amount: 45, brand: { category: groceries } })).toBe('out');
+    expect(directionOf({ direction: 'in', brand: { category: salary } })).toBe('in');
+});
+
 it('keeps a closed account pickable for the transaction that’s on it', () => {
     const open = [{ id: 3, name: 'Everyday', kind: 'current' as const }];
     const closed = { id: 5, name: 'Old card', kind: 'credit_card' as const };
