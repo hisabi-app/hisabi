@@ -655,9 +655,8 @@ class AccountService
     /**
      * Reads every stored SMS that made a transaction, a chunk at a time, and finds the ones whose numbers point at
      * $numbers (the {account} first, then the {card}, with every other account's numbers in play too, as AccountMatcher
-     * reads a new SMS). Returns those without an account (id => the direction a new SMS would get: the template
-     * stored at parse time, or the transaction's own stored direction when no template matches it any more), and
-     * how many are on another account.
+     * reads a new SMS). Returns those without an account (id => the transaction's own stored direction, the migration's
+     * guess for an old one), and how many are on another account.
      *
      * @return array{0: array<int, string>, 1: int}
      */
@@ -699,17 +698,45 @@ class AccountService
                     }
 
                     if ($row->account_id === null) {
-                        // The migration's backfill could only guess the direction from the brand; the template it
-                        // was parsed against (its body, kept in meta) says it properly, when it's still configured
-                        $direction = (is_array($meta) ? SmsTemplates::directionOf((string) ($meta['body'] ?? '')) : null) ?? $row->direction;
-                        $unassigned[(int) $row->transaction_id] = $direction;
+                        $unassigned[(int) $row->transaction_id] = $row->direction;
                     } else {
                         $elsewhere[(int) $row->transaction_id] = true;
                     }
                 }
             }, 'sms.id', 'id');
 
-        return [$unassigned, count($elsewhere)];
+        // The migration's backfill could only guess the direction from the brand; one query gives what each
+        // template was parsed against (its body, kept in meta) says properly, for the ones still configured
+        return [$this->directionsFromSms(array_keys($unassigned)) + $unassigned, count($elsewhere)];
+    }
+
+    /**
+     * The direction each of these transactions' stored SMS says now (SmsTemplates::directionOf on the template
+     * body kept in its meta at parse time): id => direction, left out when a transaction has no SMS or its
+     * template isn't configured any more, so a caller falls back to the transaction's own stored direction.
+     * One query over sms.transaction_id IN $ids. Shared by matchPast() and TransactionService.
+     *
+     * @param  array<int, int>  $ids
+     * @return array<int, string>
+     */
+    public function directionsFromSms(array $ids): array
+    {
+        if ($ids === []) {
+            return [];
+        }
+
+        $directions = [];
+
+        DB::table('sms')->whereIn('transaction_id', $ids)->select('transaction_id', 'meta')->get()->each(function ($row) use (&$directions) {
+            $meta = json_decode((string) $row->meta, true);
+            $direction = is_array($meta) ? SmsTemplates::directionOf((string) ($meta['body'] ?? '')) : null;
+
+            if ($direction !== null) {
+                $directions[(int) $row->transaction_id] = $direction;
+            }
+        });
+
+        return $directions;
     }
 
     // The place of a page's oldest transaction, which the next page starts before: YmdHis-id

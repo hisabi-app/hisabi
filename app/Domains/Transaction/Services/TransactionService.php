@@ -2,6 +2,7 @@
 
 namespace App\Domains\Transaction\Services;
 
+use App\Domains\Account\Services\AccountService;
 use App\Domains\Brand\Models\Brand;
 use App\Domains\Transaction\Models\Transaction;
 use DateTimeInterface;
@@ -104,6 +105,19 @@ class TransactionService
     ): Transaction {
         $transaction = Transaction::query()->findOrFail($id);
 
+        // The Edit form always sends a date-only value; keeping it on the same day it's already on keeps the
+        // time too (an SMS's), which setting the date alone would move to midnight, silently dropping it off a
+        // same-day balance check
+        if (is_string($createdAt) && preg_match('/^\d{4}-\d{2}-\d{2}$/', $createdAt) && $createdAt === $transaction->created_at->format('Y-m-d')) {
+            $createdAt = null;
+        }
+
+        // Off no account to one, with no direction given, takes what its SMS template says now rather than the
+        // migration's guess from the brand (changeAccount() does the same for a bulk move)
+        if ($changeAccount && $accountId !== null && $direction === null && $transaction->account_id === null) {
+            $direction = app(AccountService::class)->directionsFromSms([$id])[$id] ?? null;
+        }
+
         $changes = array_filter([
             'amount' => $amount,
             'brand_id' => $brandId,
@@ -146,6 +160,22 @@ class TransactionService
 
         if (Transaction::query()->whereIn('id', $ids)->count() !== count($ids)) {
             throw ValidationException::withMessages(['ids' => 'Some of these transactions no longer exist. Reload and try again.']);
+        }
+
+        if ($accountId !== null) {
+            // Rows moving off no account take the direction their SMS template says now, like assignPast(): the
+            // migration's backfill could only guess it from the brand, so a past credit shouldn't count as money
+            // out. One already on another account keeps its direction untouched.
+            $unassigned = Transaction::query()->whereIn('id', $ids)->whereNull('account_id')->pluck('direction', 'id')->all();
+
+            if ($unassigned !== []) {
+                $directions = app(AccountService::class)->directionsFromSms(array_keys($unassigned)) + $unassigned;
+
+                // preserveKeys: groupBy re-indexes a group from 0 otherwise, losing the transaction ids its keys are
+                foreach (collect($directions)->groupBy(fn (string $direction) => $direction, true) as $direction => $group) {
+                    Transaction::query()->whereIn('id', $group->keys()->all())->update(['account_id' => $accountId, 'direction' => $direction]);
+                }
+            }
         }
 
         Transaction::query()->whereIn('id', $ids)->update(['account_id' => $accountId]);

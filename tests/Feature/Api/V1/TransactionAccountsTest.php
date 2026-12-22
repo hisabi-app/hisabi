@@ -3,8 +3,10 @@
 namespace Tests\Feature\Api\V1;
 
 use App\Domains\Account\Models\Account;
+use App\Domains\Account\Models\BalanceCheck;
 use App\Domains\Brand\Models\Brand;
 use App\Domains\Category\Models\Category;
+use App\Domains\Sms\Models\Sms;
 use App\Domains\Transaction\Models\Transaction;
 use App\Models\User;
 use Carbon\Carbon;
@@ -263,6 +265,108 @@ class TransactionAccountsTest extends TestCase
             ->assertOk()
             ->assertJsonPath('data.recent.0.account.name', 'Travel card')
             ->assertJsonPath('data.recent.0.direction', 'out');
+    }
+
+    public function test_editing_keeps_a_timed_transaction_on_the_same_day_so_a_same_day_check_still_counts_it(): void
+    {
+        // Typed at 09:00 for today
+        BalanceCheck::create(['account_id' => $this->everyday->id, 'at' => '2026-12-20 09:00:00', 'balance' => 5000, 'source' => BalanceCheck::TYPED]);
+        // An SMS purchase at 14:05, on no account yet
+        $transaction = Transaction::factory()->create(['brand_id' => $this->shop->id, 'amount' => 45, 'created_at' => '2026-12-20 14:05:00']);
+        $this->actingAs($this->user);
+
+        // Edit picks the account; the date field still sends the same day
+        $this->putJson("/api/v1/transactions/{$transaction->id}", [
+            'amount' => 45, 'brand_id' => $this->shop->id, 'created_at' => '2026-12-20', 'account_id' => $this->everyday->id,
+        ])->assertOk();
+
+        $this->assertSame('2026-12-20 14:05:00', $transaction->fresh()->created_at->format('Y-m-d H:i:s'));
+        $this->getJson("/api/v1/accounts/{$this->everyday->id}")->assertOk()->assertJsonPath('account.balance', 4955);
+
+        // A note-only edit, still sending the same day, does the same
+        $this->putJson("/api/v1/transactions/{$transaction->id}", [
+            'amount' => 45, 'brand_id' => $this->shop->id, 'created_at' => '2026-12-20', 'note' => 'Milk',
+        ])->assertOk();
+        $this->assertSame('2026-12-20 14:05:00', $transaction->fresh()->created_at->format('Y-m-d H:i:s'));
+
+        // A different day still moves it (to midnight, as before)
+        $this->putJson("/api/v1/transactions/{$transaction->id}", [
+            'amount' => 45, 'brand_id' => $this->shop->id, 'created_at' => '2026-12-19', 'account_id' => $this->everyday->id,
+        ])->assertOk();
+        $this->assertSame('2026-12-19 00:00:00', $transaction->fresh()->created_at->format('Y-m-d H:i:s'));
+    }
+
+    public function test_moving_many_off_no_account_takes_the_sms_templates_direction_not_the_migrations_guess(): void
+    {
+        // Before accounts existed, the migration could only guess 'out' from the brand; this SMS was a credit
+        $transaction = Transaction::factory()->create(['brand_id' => $this->shop->id, 'direction' => Transaction::OUT, 'amount' => 2000, 'created_at' => '2026-12-05']);
+        Sms::create([
+            'body' => 'Inward Remittance of AED 2,000.00 has been credited into your account',
+            'meta' => ['body' => '{brand} of AED {amount} has been credited into ', 'data' => []],
+            'transaction_id' => $transaction->id,
+        ]);
+        BalanceCheck::create(['account_id' => $this->everyday->id, 'at' => '2026-12-01 23:59:59', 'balance' => 4000, 'source' => BalanceCheck::TYPED]);
+
+        $this->actingAs($this->user)
+            ->putJson('/api/v1/transactions/account', ['ids' => [$transaction->id], 'account_id' => $this->everyday->id])
+            ->assertOk()
+            ->assertJsonPath('transactions.0.direction', 'in');
+
+        $this->assertSame('in', $transaction->fresh()->direction);
+        // The check (4,000) plus the credit, not minus it
+        $this->getJson("/api/v1/accounts/{$this->everyday->id}")->assertOk()->assertJsonPath('account.balance', 6000);
+    }
+
+    public function test_editing_one_off_no_account_takes_the_sms_templates_direction_too(): void
+    {
+        $transaction = Transaction::factory()->create(['brand_id' => $this->shop->id, 'direction' => Transaction::OUT, 'amount' => 2000, 'created_at' => '2026-12-05']);
+        Sms::create([
+            'body' => 'Inward Remittance of AED 2,000.00 has been credited into your account',
+            'meta' => ['body' => '{brand} of AED {amount} has been credited into ', 'data' => []],
+            'transaction_id' => $transaction->id,
+        ]);
+        BalanceCheck::create(['account_id' => $this->everyday->id, 'at' => '2026-12-01 23:59:59', 'balance' => 4000, 'source' => BalanceCheck::TYPED]);
+
+        $this->actingAs($this->user)
+            ->putJson("/api/v1/transactions/{$transaction->id}", [
+                'amount' => 2000, 'brand_id' => $this->shop->id, 'created_at' => '2026-12-05', 'account_id' => $this->everyday->id,
+            ])
+            ->assertOk()
+            ->assertJsonPath('transaction.direction', 'in');
+
+        $this->assertSame('in', $transaction->fresh()->direction);
+        $this->getJson("/api/v1/accounts/{$this->everyday->id}")->assertOk()->assertJsonPath('account.balance', 6000);
+    }
+
+    public function test_moving_from_one_account_to_another_keeps_its_direction(): void
+    {
+        $transaction = Transaction::factory()->create(['brand_id' => $this->employer->id, 'direction' => Transaction::IN, 'account_id' => $this->card->id, 'amount' => 500]);
+        // Its SMS would say 'out' on its own, but it's already on an account: the move leaves its direction alone
+        Sms::create([
+            'body' => 'Purchase of AED 500.00 with Debit Card ending 1234 at Corner Shop,',
+            'meta' => ['body' => 'Purchase of AED {amount} with {card} at {brand},', 'data' => ['card' => 'Debit Card ending 1234']],
+            'transaction_id' => $transaction->id,
+        ]);
+
+        $this->actingAs($this->user)
+            ->putJson('/api/v1/transactions/account', ['ids' => [$transaction->id], 'account_id' => $this->everyday->id])
+            ->assertOk()
+            ->assertJsonPath('transactions.0.direction', 'in');
+
+        $this->assertSame('in', $transaction->fresh()->direction);
+        $this->assertSame($this->everyday->id, $transaction->fresh()->account_id);
+    }
+
+    public function test_moving_many_off_no_account_with_no_sms_keeps_its_direction(): void
+    {
+        $transaction = Transaction::factory()->create(['brand_id' => $this->shop->id, 'direction' => Transaction::OUT, 'amount' => 20]);
+
+        $this->actingAs($this->user)
+            ->putJson('/api/v1/transactions/account', ['ids' => [$transaction->id], 'account_id' => $this->everyday->id])
+            ->assertOk()
+            ->assertJsonPath('transactions.0.direction', 'out');
+
+        $this->assertSame('out', $transaction->fresh()->direction);
     }
 
     public function test_the_navigation_says_the_last_account_while_it_is_open(): void
