@@ -35,7 +35,9 @@ return [
         'Outward {brand} of AED {amount} is debited from your {account}. Your {card} as of {date} {time}.',
         'An ATM cash {brand} of AED{amount} has been debited from your {account} on {date} {time}.',
         // Paying a credit card from the app: a transfer into the card {to} names
-        ['{ignore} PAYMENT for {to} via MOBAPP of AED {amount} was debited from {date} {time}.', 'transfer' => 'out'],
+        ['CREDIT CARD PAYMENT for {to} via MOBAPP of AED {amount} was debited from {date} {time}.', 'transfer' => 'out'],
+        // Any other MOBAPP payment (a bill, a biller, a utility) is still spending at its brand, not a transfer
+        '{brand} PAYMENT for {card} via MOBAPP of AED {amount} was debited from {date} {time}.',
         'Your Cr.Card {card} was used for AED{amount} on {date} {time} at {brand},{ignore}. {ignore}',
         // Emirates NBD
         'Funds Transfer of AED {amount} has been made using your {card} at {brand}. Your current balance',

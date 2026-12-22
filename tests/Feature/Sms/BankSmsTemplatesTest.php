@@ -173,6 +173,21 @@ class BankSmsTemplatesTest extends TestCase
         $this->assertEquals(0, Brand::count());
     }
 
+    public function test_mobapp_bill_payment_that_is_not_a_card_payment_is_still_spending_at_its_brand()
+    {
+        // Regression: only "CREDIT CARD PAYMENT for ... via MOBAPP" is a transfer; any other biller name there
+        // (a utility, a loan, etc.) must still fall through to the standard {brand} PAYMENT template.
+        Account::factory()->create(['numbers' => ['123456']]);
+
+        $transaction = $this->transactionFrom('UTILITY BILL PAYMENT for 2000123456 via MOBAPP of AED 450.00 was debited from 05/03/2026 10:00.');
+
+        $this->assertSame(Transaction::STANDARD, $transaction->kind);
+        $this->assertSame(Transaction::OUT, $transaction->direction);
+        $this->assertEquals('UTILITY BILL', $transaction->brand->name);
+        $this->assertEquals(450, $transaction->amount);
+        $this->assertEquals('2026-03-05', $transaction->created_at->format('Y-m-d'));
+    }
+
     public function test_without_an_open_account_moves_between_accounts_create_no_transaction()
     {
         $messages = [
