@@ -3,6 +3,7 @@
 namespace App\Domains\AI\Mcp\Tools;
 
 use App\Domains\Account\Models\Account;
+use App\Domains\AI\Mcp\Tools\Concerns\RecordsBalanceChecks;
 use App\Domains\AI\Services\ChangeRecorder;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Illuminate\Validation\ValidationException;
@@ -25,6 +26,8 @@ use Laravel\Mcp\Server\Tools\Annotations\IsDestructive;
 #[IsDestructive(false)]
 class UpdateAccount extends AccountTool
 {
+    use RecordsBalanceChecks;
+
     // Cleared when given as null
     private const CLEARABLE = ['credit_limit', 'statement_day', 'due_day'];
 
@@ -84,10 +87,19 @@ class UpdateAccount extends AccountTool
             throw ValidationException::withMessages(['id' => 'Give at least one of name, kind, add_numbers, remove_numbers, credit_limit, statement_day, due_day or exclude_from_totals to change.']);
         }
 
-        $result = $this->changes->run(fn (array $result) => $result['summary'], $this->app($request), function (ChangeRecorder $change) use ($account, $changes) {
+        // B6: a card's limit or the account's kind can remake, change or remove its own SMS checks (AccountService::update()
+        // re-reads them); read them before so undo can put them back exactly
+        $rereads = array_key_exists('credit_limit', $changes) || array_key_exists('kind', $changes);
+
+        $result = $this->changes->run(fn (array $result) => $result['summary'], $this->app($request), function (ChangeRecorder $change) use ($account, $changes, $rereads) {
             $before = Account::query()->lockForUpdate()->findOrFail($account->id)->getAttributes();
+            $checksBefore = $rereads ? $this->smsChecksOfAccount($account->id) : null;
             $updated = $this->accounts->update($account->id, $changes);
             $change->updated($updated, $before);
+
+            if ($checksBefore !== null) {
+                $this->recordAccountChecks($change, $checksBefore, $account->id);
+            }
 
             return [
                 'account' => $updated,

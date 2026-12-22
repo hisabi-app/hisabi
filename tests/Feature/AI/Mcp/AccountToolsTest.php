@@ -198,6 +198,35 @@ class AccountToolsTest extends TestCase
 
     // update_account
 
+    // B6: a card's SMS checks are read against its credit_limit (meta.available kept, the limit it was read with);
+    // changing the limit re-reads every one of them against the new limit, and undo puts them back exactly
+    public function test_changing_a_cards_limit_re_reads_its_sms_checks_and_undo_restores_them(): void
+    {
+        // Read with the old 20,000 limit: 19,900 available, 100 owed
+        $check = BalanceCheck::create([
+            'account_id' => $this->visa->id,
+            'at' => '2026-12-06 10:00:00',
+            'balance' => 100,
+            'source' => BalanceCheck::SMS,
+            'meta' => ['available' => 19900, 'limit' => 20000],
+        ]);
+        $before = $this->snapshot();
+
+        $response = HisabiServer::tool(UpdateAccount::class, ['account' => 'Visa', 'credit_limit' => 25000])
+            ->assertOk()
+            ->assertStructuredContentPath('account.credit_limit', 25000);
+
+        // Re-read against the new limit: 25,000 − 19,900 owed
+        $this->assertSame(5100.0, $check->fresh()->balance);
+        $this->assertSame(25000.0, (float) $check->fresh()->meta['limit']);
+
+        HisabiServer::tool(UndoChange::class, ['group' => $this->value($response, 'change.group')])->assertOk();
+
+        $this->assertEquals($before, $this->snapshot());
+        $this->assertSame(100.0, $check->fresh()->balance);
+        $this->assertSame(20000.0, $this->visa->fresh()->credit_limit);
+    }
+
     public function test_it_renames_an_account_and_adds_and_removes_numbers_never_replacing_them(): void
     {
         $this->everyday->update(['numbers' => ['4821', '1290']]);

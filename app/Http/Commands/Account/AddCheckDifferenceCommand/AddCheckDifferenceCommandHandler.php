@@ -15,7 +15,7 @@ class AddCheckDifferenceCommandHandler
     {
         // The check is locked first, so a second tap waits and then finds nothing left to add
         return DB::transaction(function () use ($command) {
-            ['transaction' => $transaction, 'account' => $account] = $this->accountService->addDifference($command->id);
+            ['transaction' => $transaction, 'account' => $account] = $this->accountService->addDifference($command->id, $command->difference);
 
             return new AddCheckDifferenceCommandResponse($transaction, $account);
         });

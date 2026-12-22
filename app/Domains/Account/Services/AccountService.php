@@ -146,8 +146,10 @@ class AccountService
 
     /**
      * How the account stands with its bank, for its page: status (off: its latest gap not marked right in the last
-     * 60 days, with its day, bank − app and check; matches: the day of $lastCheck, its latest; none: no checks, or a
-     * kind whose checks are valuations) and, for a card due soon, what's left to pay and the day. Three queries.
+     * 60 days, with its day, bank − app and check; matches: the day of $lastCheck, its latest, itself within the last
+     * 60 days; none: no checks, a kind whose checks are valuations, or a last check older than that, with nothing
+     * recent enough to say either way — the page falls back to naming when it was last checked) and, for a card due
+     * soon, what's left to pay and the day. Three queries.
      *
      * @return array{status: array{state: string, day: ?string, difference: ?float, check_id: ?int}, due: ?array{amount: float, on: string}}
      */
@@ -161,10 +163,12 @@ class AccountService
 
         $attention = $this->attention([$account]);
         $gap = $attention['off_by'][$account->id] ?? null;
+        $lastDay = $lastCheck !== null ? substr((string) ($lastCheck->place_time ?? $lastCheck->at), 0, 10) : null;
 
+        // B8: a check so old it's outside the window Needs you itself asks about is no word either way, not a false "matches"
         $status = match (true) {
             $gap !== null => ['state' => 'off', 'day' => $gap['day'], 'difference' => $gap['difference'], 'check_id' => $gap['check_id']],
-            $lastCheck !== null => ['state' => 'matches', 'day' => substr((string) ($lastCheck->place_time ?? $lastCheck->at), 0, 10), 'difference' => null, 'check_id' => null],
+            $lastDay !== null && $lastDay >= Carbon::today()->subDays(self::GAP_DAYS)->toDateString() => ['state' => 'matches', 'day' => $lastDay, 'difference' => null, 'check_id' => null],
             default => $none,
         };
 
@@ -176,11 +180,15 @@ class AccountService
      * Payment" when the app holds more than the bank said, money in at "Unidentified Income" when the bank holds
      * more, for the difference (brands matched like an SMS merchant, made without a category when there's none; a
      * brand in a category of the other kind takes it as a refund, as any transaction). The check must be its day's
-     * last and off (422 otherwise). Returns the transaction and the account with its balance.
+     * last and off (422 under check otherwise); $difference is bank − app as the screen showed it when "Add the
+     * difference" was tapped, and must still be what the server reads now (422 under difference, nothing written,
+     * when the balances moved since). The write sits at 00:00:00 of the check's day: always before the check itself
+     * under THE PLACEMENT RULE (Ledger), whatever time of day it actually sits at. The day is then read again, and
+     * anything but a match (422 under difference) rolls the write back — the handler's DB::transaction.
      *
      * @return array{transaction: Transaction, account: Account}
      */
-    public function addDifference(int $checkId): array
+    public function addDifference(int $checkId, float $difference): array
     {
         $check = BalanceCheck::query()->lockForUpdate()->findOrFail($checkId);
         $account = Account::query()->findOrFail($check->account_id);
@@ -191,24 +199,31 @@ class AccountService
             throw ValidationException::withMessages(['check' => 'This balance agrees with the transactions: there\'s no difference to add.']);
         }
 
+        // B3: the server's own word over a possibly stale screen; nothing written when they disagree by half a cent or more
+        if (abs(round($gap['difference'] - $difference, 3)) >= 0.005) {
+            throw ValidationException::withMessages(['difference' => 'The balances changed since. Look again.']);
+        }
+
         // Asset-style: below zero, the app holds more than the bank (or owes less), so money left that it doesn't know of
         $missing = $account->fromShown($gap['difference']);
         $direction = $missing < 0 ? Transaction::OUT : Transaction::IN;
         $brand = $this->brands->matchOrCreate($missing < 0 ? self::UNIDENTIFIED_PAYMENT : self::UNIDENTIFIED_INCOME);
 
-        // At the start of the day, so it counts before the check; after the check the day starts from when there's one
-        $at = $day->copy()->startOfDay();
-        if ($gap['since'] !== null && $gap['since'] >= $at->format('Y-m-d H:i:s')) {
-            $at = Carbon::parse($gap['since'])->addSecond();
-        }
-
         $transaction = $this->transactions->create(
             amount: abs($missing),
             brandId: $brand->id,
-            createdAt: $at->format('Y-m-d H:i:s'),
+            // B2: the start of the check's day, which always counts before it under THE PLACEMENT RULE
+            createdAt: $day->copy()->startOfDay()->format('Y-m-d H:i:s'),
             accountId: $account->id,
             direction: $direction,
         );
+
+        // B2: something else must have moved too if this alone didn't settle it; the handler rolls the write back
+        $after = collect($this->ledger->gaps([$account], $day, $day)[$account->id] ?? [])->firstWhere('check_id', $check->id);
+
+        if (($after['state'] ?? null) !== Ledger::MATCHES) {
+            throw ValidationException::withMessages(['difference' => "Adding it didn't settle the difference. Look again."]);
+        }
 
         return ['transaction' => $transaction, 'account' => $this->find($account->id)];
     }
@@ -317,7 +332,9 @@ class AccountService
 
     /**
      * Changes the fields given (name, kind, numbers, credit_limit, statement_day, due_day, exclude_from_totals);
-     * a field given as null is cleared.
+     * a field given as null is cleared. B6: a card's SMS checks are read against its credit_limit, and a kind
+     * decides whether its checks hold a balance at all, so changing either re-reads every SMS check already
+     * stored on the account (BalanceReader::reread()), keeping them in step with it.
      */
     public function update(int $id, array $changes): Account
     {
@@ -332,7 +349,12 @@ class AccountService
             $fields['exclude_from_totals'] = (bool) $fields['exclude_from_totals'];
         }
 
+        $before = ['credit_limit' => $account->credit_limit, 'kind' => $account->kind];
         $account->update($fields);
+
+        if ($account->credit_limit !== $before['credit_limit'] || $account->kind !== $before['kind']) {
+            $this->balanceReader->reread($account);
+        }
 
         return $this->find($account->id);
     }

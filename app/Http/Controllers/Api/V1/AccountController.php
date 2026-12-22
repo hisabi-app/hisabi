@@ -39,6 +39,7 @@ use App\Http\Queries\Account\GetPastTransactionsQuery\GetPastTransactionsQuery;
 use App\Http\Queries\Account\GetPastTransactionsQuery\GetPastTransactionsQueryHandler;
 use App\Http\Requests\Api\V1\AddAccountNumberRequest;
 use App\Http\Requests\Api\V1\AddBalanceCheckRequest;
+use App\Http\Requests\Api\V1\AddCheckDifferenceRequest;
 use App\Http\Requests\Api\V1\CloseAccountRequest;
 use App\Http\Requests\Api\V1\CreateAccountRequest;
 use App\Http\Requests\Api\V1\GetAccountActivityRequest;
@@ -138,9 +139,11 @@ class AccountController extends Controller
     }
 
     // "Add the difference": the gap before a check, as a transaction on that day
-    public function addCheckDifference(AddCheckDifferenceCommandHandler $handler, int $id): JsonResponse
+    public function addCheckDifference(AddCheckDifferenceRequest $request, AddCheckDifferenceCommandHandler $handler, int $id): JsonResponse
     {
-        return $handler->handle(new AddCheckDifferenceCommand(id: $id))->toResponse();
+        $command = new AddCheckDifferenceCommand(id: $id, difference: (float) $request->validated('difference'));
+
+        return $handler->handle($command)->toResponse();
     }
 
     // "It's right": the gap before a check is let be

@@ -117,7 +117,7 @@ class BalanceGapsTest extends TestCase
         $check = $this->smsCheck($this->spend($this->everyday, 50, '2026-12-03 15:00:00'), 826.6);
 
         $response = $this->actingAs(User::factory()->create())
-            ->postJson("/api/v1/balance-checks/{$check->id}/difference")
+            ->postJson("/api/v1/balance-checks/{$check->id}/difference", ['difference' => -23.4])
             ->assertCreated()
             ->assertJsonPath('transaction.amount', 23.4)
             ->assertJsonPath('transaction.direction', 'out')
@@ -130,7 +130,7 @@ class BalanceGapsTest extends TestCase
         $this->assertSame('matches', $this->days()[1]['state']);
 
         // Nothing left to add
-        $this->postJson("/api/v1/balance-checks/{$check->id}/difference")->assertUnprocessable();
+        $this->postJson("/api/v1/balance-checks/{$check->id}/difference", ['difference' => -23.4])->assertUnprocessable();
         $this->assertSame(1, Transaction::query()->where('brand_id', $added->brand_id)->count());
     }
 
@@ -139,7 +139,7 @@ class BalanceGapsTest extends TestCase
         $check = $this->smsCheck($this->spend($this->everyday, 100, '2026-12-03 10:00:00'), 950);
 
         $this->actingAs(User::factory()->create())
-            ->postJson("/api/v1/balance-checks/{$check->id}/difference")
+            ->postJson("/api/v1/balance-checks/{$check->id}/difference", ['difference' => 50])
             ->assertCreated()
             ->assertJsonPath('transaction.amount', 50)
             ->assertJsonPath('transaction.direction', 'in')
@@ -158,7 +158,7 @@ class BalanceGapsTest extends TestCase
         $this->assertSame([50.0, 'off'], [$this->days($card)[1]['difference'], $this->days($card)[1]['state']]);
 
         $this->actingAs(User::factory()->create())
-            ->postJson("/api/v1/balance-checks/{$check->id}/difference")
+            ->postJson("/api/v1/balance-checks/{$check->id}/difference", ['difference' => 50])
             ->assertCreated()
             ->assertJsonPath('transaction.direction', 'out')
             ->assertJsonPath('transaction.amount', 50)
@@ -174,7 +174,7 @@ class BalanceGapsTest extends TestCase
         $check = $this->smsCheck($this->spend($this->everyday, 100, '2026-12-03 10:00:00'), 950);
 
         $this->actingAs(User::factory()->create())
-            ->postJson("/api/v1/balance-checks/{$check->id}/difference")
+            ->postJson("/api/v1/balance-checks/{$check->id}/difference", ['difference' => 50])
             ->assertCreated()
             ->assertJsonPath('transaction.amount', -50)
             ->assertJsonPath('transaction.direction', 'out');
@@ -186,7 +186,7 @@ class BalanceGapsTest extends TestCase
     {
         $check = $this->smsCheck($this->spend($this->everyday, 100, '2026-12-03 00:00:00'), 876.6);
 
-        $this->actingAs(User::factory()->create())->postJson("/api/v1/balance-checks/{$check->id}/difference")->assertCreated();
+        $this->actingAs(User::factory()->create())->postJson("/api/v1/balance-checks/{$check->id}/difference", ['difference' => -23.4])->assertCreated();
 
         $this->assertSame('matches', $this->days()[1]['state']);
     }
@@ -208,7 +208,7 @@ class BalanceGapsTest extends TestCase
         $this->show($this->everyday)->assertJsonPath('status.state', 'matches')->assertJsonPath('status.day', '2026-12-04');
 
         $this->postJson('/api/v1/balance-checks/999/accept')->assertNotFound();
-        $this->postJson('/api/v1/balance-checks/999/difference')->assertNotFound();
+        $this->postJson('/api/v1/balance-checks/999/difference', ['difference' => 0])->assertNotFound();
     }
 
     public function test_the_account_page_says_whether_it_matches_the_bank(): void
@@ -232,7 +232,8 @@ class BalanceGapsTest extends TestCase
         $this->typed($old, 1200, '2026-10-01 23:59:59');
 
         $this->assertSame(0, $this->needsYou()['off_by']['count']);
-        $this->show($old)->assertJsonPath('status.state', 'matches');
+        // B8: its last check (1 Oct) is itself outside the 60-day window Needs you asks about: no word either way
+        $this->show($old)->assertJsonPath('status.state', 'none');
 
         // One within the last 60 days, compared with the check before it however old
         $this->typed($old, 1300, '2026-12-10 23:59:59');
