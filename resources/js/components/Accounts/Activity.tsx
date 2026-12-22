@@ -191,7 +191,8 @@ function CheckRow({ item, onRemoved, onSettled, highlighted, rowRef }: CheckRowP
 
         setSettling(kind);
         setSettleError(null);
-        (kind === 'difference' ? addCheckDifference(item.id) : acceptBalanceCheck(item.id))
+        // Posts the difference this row shows, never a freshly computed one, so a stale screen can't write the wrong amount
+        (kind === 'difference' ? addCheckDifference(item.id, item.difference as number) : acceptBalanceCheck(item.id))
             .then(() => {
                 // The action turns into a check until the page's data comes back with the new state
                 setSettled(kind);

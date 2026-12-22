@@ -68,8 +68,9 @@ export const addBalanceCheck = (id, { balance, on, time }) => request(`/api/v1/a
 
 export const deleteBalanceCheck = async (id) => (await request(`/api/v1/balance-checks/${id}`, 'DELETE')).account;
 
-// The gap before a check becomes a transaction on its day ("Unidentified Payment" or "Unidentified Income"): { transaction, account }
-export const addCheckDifference = (id) => request(`/api/v1/balance-checks/${id}/difference`, 'POST');
+// The gap before a check becomes a transaction on its day ("Unidentified Payment" or "Unidentified Income"): { transaction, account }.
+// Sends the difference the row showed (bank − app), so the server can refuse with a 422 if its own figure has moved since.
+export const addCheckDifference = (id, difference) => request(`/api/v1/balance-checks/${id}/difference`, 'POST', { difference });
 
 // "It's right": the gap before a check stays, and the days after start from it: { account }
 export const acceptBalanceCheck = (id) => request(`/api/v1/balance-checks/${id}/accept`, 'POST');

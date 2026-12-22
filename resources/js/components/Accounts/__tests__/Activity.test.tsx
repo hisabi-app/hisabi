@@ -194,7 +194,8 @@ it('adds the difference of a check that’s off, then refreshes the page', async
     expect(await screen.findAllByRole('button', { name: 'Add the difference' })).toHaveLength(1);
     fireEvent.click(screen.getByRole('button', { name: 'Add the difference' }));
 
-    expect(mockedDifference).toHaveBeenCalledWith(12);
+    // Posts the row's own figure, not one recomputed from fresh data
+    expect(mockedDifference).toHaveBeenCalledWith(12, -23.4);
     expect(screen.getByRole('button', { name: 'Adding…' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'It’s right' })).toBeDisabled();
 
@@ -233,13 +234,14 @@ it('marks a check right, and shows what the server says once the page reloads', 
 it('says when it couldn’t, with the server’s reason when it gives one, and keeps both actions', async () => {
     const onCheckSettled = jest.fn();
     mockedActivity.mockResolvedValue({ items: [offCheck()], next: null });
-    mockedDifference.mockRejectedValue(new AccountRequestError('Invalid', 422, { check: ['There’s no difference left to add.'] }));
+    mockedDifference.mockRejectedValue(new AccountRequestError('Invalid', 422, { difference: ['The balances changed since. Look again.'] }));
     mockedAccept.mockRejectedValue(new AccountRequestError('Server Error', 500));
 
     render(<Activity accountId={3} version={0} isDebt={false} index={2} onCheckSettled={onCheckSettled} />);
 
     fireEvent.click(await screen.findByRole('button', { name: 'Add the difference' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('There’s no difference left to add.');
+    expect(await screen.findByRole('alert')).toHaveTextContent('The balances changed since. Look again.');
+    expect(mockedDifference).toHaveBeenCalledWith(12, -23.4);
 
     fireEvent.click(await screen.findByRole('button', { name: 'It’s right' }));
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Couldn’t save that. Try again.'));
