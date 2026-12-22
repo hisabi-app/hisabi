@@ -88,8 +88,8 @@ class TransferControllerTest extends TestCase
             ->assertJsonPath('transactions.0.transfer', [
                 'id' => $transfer->id,
                 'label' => 'Card payment',
-                'from' => ['id' => $this->everyday->id, 'name' => 'Everyday', 'kind' => Account::CURRENT],
-                'to' => ['id' => $this->card->id, 'name' => 'Travel card', 'kind' => Account::CREDIT_CARD],
+                'from' => ['id' => $this->everyday->id, 'name' => 'Everyday', 'kind' => Account::CURRENT, 'currency' => 'AED'],
+                'to' => ['id' => $this->card->id, 'name' => 'Travel card', 'kind' => Account::CREDIT_CARD, 'currency' => 'AED'],
                 'out_transaction_id' => $out->id,
                 'in_transaction_id' => $in->id,
                 'amount' => 2900,
@@ -101,21 +101,32 @@ class TransferControllerTest extends TestCase
             ->assertJsonPath('transactions.1.account.id', $this->card->id);
     }
 
-    public function test_a_transfer_without_a_time_sits_at_the_start_of_its_day_and_can_receive_another_amount(): void
+    public function test_a_transfer_without_a_time_sits_at_the_start_of_its_day_and_in_one_currency_receives_what_left(): void
     {
+        // In one currency, what arrived is what left
         $this->actingAs($this->user)->postJson('/api/v1/transfers', [
             'from_account_id' => $this->everyday->id,
             'to_account_id' => $this->savings->id,
             'amount' => 500,
             'received_amount' => 498.5,
             'created_at' => '2026-12-18',
+        ])->assertUnprocessable()
+            ->assertJsonValidationErrors(['received_amount' => 'Everyday and Rainy day are both in AED, so what arrived is what left.']);
+        $this->assertSame(0, Transfer::count());
+
+        $this->actingAs($this->user)->postJson('/api/v1/transfers', [
+            'from_account_id' => $this->everyday->id,
+            'to_account_id' => $this->savings->id,
+            'amount' => 500,
+            'received_amount' => 500,
+            'created_at' => '2026-12-18',
         ])->assertCreated()
             ->assertJsonPath('transactions.0.transfer.label', 'Transfer')
             ->assertJsonPath('transactions.0.transfer.amount', 500)
-            ->assertJsonPath('transactions.0.transfer.received_amount', 498.5);
+            ->assertJsonPath('transactions.0.transfer.received_amount', 500);
 
         $in = Transfer::sole()->inTransaction;
-        $this->assertSame(498.5, $in->amount);
+        $this->assertSame(500.0, $in->amount);
         $this->assertSame('2026-12-18 00:00:00', $in->created_at->format('Y-m-d H:i:s'));
     }
 

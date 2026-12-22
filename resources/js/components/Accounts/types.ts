@@ -9,6 +9,8 @@ export interface AccountSummary {
     id: number;
     name: string;
     kind: AccountKind;
+    // Missing where the server doesn't send it, which means the app's
+    currency?: string;
 }
 
 export interface Account {
@@ -25,8 +27,13 @@ export interface Account {
     valued_by_hand: boolean;
     // What it adds to net worth (debts negative)
     balance: number;
-    // What the screen shows: held for assets, owed (positive) for debts
+    // What the screen shows: held for assets, owed (positive) for debts, in the account's own currency
     shown: number;
+    // shown in the app's currency at today's rate (the same as shown for an account in it); null with no rate at all.
+    // Both missing from older servers.
+    balance_main?: number | null;
+    // Today's rate: one unit of its currency in the app's (1 for the app's own); null with none
+    rate?: number | null;
     credit_limit: number | null;
     available: number | null;
     statement_day: number | null;
@@ -53,6 +60,21 @@ export interface AccountGroup {
     // In shown units: cards and loans are what's owed
     total: number;
     accounts: Account[];
+}
+
+// A rate typed by hand in Settings: one unit of the currency in the app's, on that day
+export interface TypedRate {
+    currency: string;
+    rate: number;
+    day: string;
+}
+
+// GET /api/v1/currencies
+export interface Currencies {
+    main: string;
+    // What an account can be in: the app's own first
+    options: string[];
+    typed: TypedRate[];
 }
 
 export interface AccountsIndex {
@@ -147,6 +169,8 @@ export type SeriesPeriod = '1m' | '6m' | '1y' | 'all';
 export interface AccountInput {
     name: string;
     kind: AccountKind;
+    // Refused (422 on currency) once the account has transactions
+    currency?: string;
     numbers?: string[];
     credit_limit?: number | null;
     statement_day?: number | null;

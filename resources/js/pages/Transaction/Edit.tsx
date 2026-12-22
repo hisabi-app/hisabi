@@ -14,7 +14,7 @@ import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { LongPressButton } from '@/components/ui/long-press-button';
-import { getAppCurrency } from '@/Utils';
+import { mainCurrency } from '@/components/Wallet/format';
 
 export interface EditableTransaction {
     id: number;
@@ -115,7 +115,7 @@ export default function Edit({ transaction, brands, onUpdate, onDelete, onClose 
                         <Segmented label="Type" options={DIRECTION_OPTIONS} value={direction} onChange={setDirection} />
 
                         <div>
-                            <Label htmlFor="edit-amount">{`Amount (${getAppCurrency()})`}</Label>
+                            <Label htmlFor="edit-amount">{`Amount (${choices.find((account) => account.id === accountId)?.currency ?? mainCurrency()})`}</Label>
                             <Input
                                 id="edit-amount"
                                 type="number"

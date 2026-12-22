@@ -33,16 +33,20 @@ class TransactionResource extends JsonResource
     {
         return [
             'id' => $this->id,
+            // In its account's currency (the main one on no account)
             'amount' => $this->amount,
+            // The same in the main currency, which totals add up; null while its account's currency has no rate at all
+            'base_amount' => $this->base_amount,
             'note' => $this->note,
             'created_at' => $this->created_at?->format('Y-m-d'),
             // Which way the money moved on its account: out or in
             'direction' => $this->direction,
-            // Sent when loaded, like brand; null for a transaction on no account
+            // Sent when loaded, like brand; null for a transaction on no account. The amount is in its currency
             'account' => $this->when($this->relationLoaded('account'), fn () => $this->account ? [
                 'id' => $this->account->id,
                 'name' => $this->account->name,
                 'kind' => $this->account->kind,
+                'currency' => $this->account->currency,
             ] : null),
             // when() rather than whenLoaded(), which sends null for a loaded relation that's empty
             'brand' => $this->when($this->relationLoaded('brand'), function () {

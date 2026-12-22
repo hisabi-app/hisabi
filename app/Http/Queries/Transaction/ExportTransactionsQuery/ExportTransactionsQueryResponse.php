@@ -30,7 +30,8 @@ readonly class ExportTransactionsQueryResponse
             // A byte order mark, so Excel reads Arabic and other non-Latin names as UTF-8
             fwrite($output, "\u{FEFF}");
             // New columns go last, so the ones before keep their places in a spreadsheet built on an older export
-            fputcsv($output, ['Date', "Amount ({$this->currency})", 'Brand', 'Category', 'Type', 'Note', 'Account', 'Direction', 'Transfer'], escape: '');
+            // The amount column is in the main currency, as totals add up; the last two say it in the account's own
+            fputcsv($output, ['Date', "Amount ({$this->currency})", 'Brand', 'Category', 'Type', 'Note', 'Account', 'Direction', 'Transfer', 'Currency', 'Amount in currency'], escape: '');
 
             foreach ($this->transactions as $transaction) {
                 fputcsv($output, $this->row($transaction), escape: '');
@@ -49,7 +50,8 @@ readonly class ExportTransactionsQueryResponse
 
         return [
             $transaction->created_at?->format('Y-m-d'),
-            $this->amount((float) $transaction->amount),
+            // Empty while its account's currency has no rate at all
+            $transaction->base_amount === null ? '' : $this->amount((float) $transaction->base_amount),
             $this->text($transaction->brand?->name),
             $this->text($category?->name),
             self::TYPES[$category?->type] ?? '',
@@ -58,6 +60,8 @@ readonly class ExportTransactionsQueryResponse
             // out or in: which way the money moved on its account
             $transaction->direction,
             $this->transfer($transaction),
+            $transaction->account?->currency ?? $this->currency,
+            $this->amount((float) $transaction->amount),
         ];
     }
 

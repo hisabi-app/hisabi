@@ -52,6 +52,8 @@ interface ActivityProps {
     // Bumped when something changed, so the list starts again from the newest
     version: number;
     isDebt: boolean;
+    // The account's currency when it isn't the app's: its rows are in it, and the panel says so once
+    currency?: string | null;
     index: number;
     // Opens the usual transaction edit; rows aren't buttons without it
     onOpenTransaction?: (transaction: ActivityTransaction) => void;
@@ -145,6 +147,8 @@ const SETTLED: Record<Settle, string> = { difference: 'Difference added', accept
 
 interface CheckRowProps {
     item: CheckItem;
+    // A foreign account's code, said with the bank's balance
+    currency?: string | null;
     onRemoved?: () => void;
     onSettled?: () => void;
     highlighted: boolean;
@@ -154,7 +158,7 @@ interface CheckRowProps {
 // A balance the bank gave: a quiet row between the transactions, saying whether the app agreed with it.
 // A typed one can be removed with no confirmation: it's as easy to type again.
 // One that's off offers two quiet ways out: add the difference as a transaction, or say the bank is right as it is.
-function CheckRow({ item, onRemoved, onSettled, highlighted, rowRef }: CheckRowProps) {
+function CheckRow({ item, currency, onRemoved, onSettled, highlighted, rowRef }: CheckRowProps) {
     const [removing, setRemoving] = useState(false);
     const [failed, setFailed] = useState(false);
     const [settling, setSettling] = useState<Settle | null>(null);
@@ -162,7 +166,7 @@ function CheckRow({ item, onRemoved, onSettled, highlighted, rowRef }: CheckRowP
     const [settleError, setSettleError] = useState<string | null>(null);
     const [shownItem, setShownItem] = useState(item);
     const removable = item.source === 'typed' && onRemoved;
-    const balance = signedAmount(item.balance, 2);
+    const balance = currency ? `${currency} ${signedAmount(item.balance, 2)}` : signedAmount(item.balance, 2);
     const state = checkStateText(item.state, item.difference);
     const off = item.state === 'off' && state !== null;
     const busy = removing || settling !== null;
@@ -297,6 +301,7 @@ export default function Activity({
     accountId,
     version,
     isDebt,
+    currency = null,
     index,
     onOpenTransaction,
     onOpenTransfer,
@@ -458,6 +463,7 @@ export default function Activity({
                         <CheckRow
                             key={item.key}
                             item={item}
+                            currency={currency}
                             onRemoved={onCheckRemoved}
                             onSettled={onCheckSettled}
                             highlighted={highlight?.id === item.id}
@@ -470,7 +476,11 @@ export default function Activity({
     }
 
     return (
-        <Panel title="Activity" index={index}>
+        <Panel
+            title="Activity"
+            index={index}
+            aside={currency ? <p className="text-right text-[12.5px] text-muted-foreground">In {currency}</p> : undefined}
+        >
             {body}
             {items !== null && next && <div ref={setSentinel} className="h-px" aria-hidden="true" />}
             {loadingMore && <RowsSkeleton rows={2} />}

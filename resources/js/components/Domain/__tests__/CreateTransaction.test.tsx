@@ -260,3 +260,100 @@ it('says why the server refused a transfer', async () => {
 
     expect(await screen.findByText('Travel card is closed.')).toBeVisible();
 });
+
+const wise = {
+    id: 12,
+    name: 'Wise',
+    kind: 'current' as const,
+    group: 'cash' as const,
+    shown: 18400,
+    is_debt: false,
+    attention: false,
+    currency: 'USD',
+    rate: 3.6725,
+};
+const kuwait = {
+    id: 14,
+    name: 'Kuwait',
+    kind: 'current' as const,
+    group: 'cash' as const,
+    shown: 1250,
+    is_debt: false,
+    attention: false,
+    currency: 'KWD',
+    rate: null,
+};
+const inAed = accounts.map((account) => ({ ...account, currency: 'AED', rate: 1 }));
+
+it('labels an expense’s amount in its account’s currency', () => {
+    mockNav = { accounts: [...inAed, wise], last_account_id: 12 };
+    open();
+
+    expect(screen.getByLabelText('Amount (USD)')).toBeInTheDocument();
+
+    pick('Account', 'Everyday');
+    expect(screen.getByLabelText('Amount (AED)')).toBeInTheDocument();
+});
+
+it('asks what arrived when the money changes currency, at today’s rate until it’s typed', async () => {
+    mockNav = { accounts: [...inAed, wise], last_account_id: 12 };
+    mockedTransfer.mockResolvedValue({ transactions: [{ id: 991 }, { id: 992 }] });
+    open();
+
+    fireEvent.click(screen.getByRole('radio', { name: 'Transfer' }));
+    expect(screen.getByLabelText('From')).toHaveTextContent('Wise');
+    pick('To', 'Everyday');
+    fireEvent.change(screen.getByLabelText('Amount (USD)'), { target: { value: '500' } });
+
+    expect(screen.getByLabelText('Received (AED)')).toHaveValue(1836.25);
+    expect(screen.getByText('At today’s rate. Change it to what arrived.')).toBeVisible();
+
+    // It follows the amount until it's typed, then keeps what was typed
+    fireEvent.change(screen.getByLabelText('Amount (USD)'), { target: { value: '1000' } });
+    expect(screen.getByLabelText('Received (AED)')).toHaveValue(3672.5);
+    fireEvent.change(screen.getByLabelText('Received (AED)'), { target: { value: '3660' } });
+    fireEvent.change(screen.getByLabelText('Amount (USD)'), { target: { value: '1001' } });
+    expect(screen.getByLabelText('Received (AED)')).toHaveValue(3660);
+    expect(screen.queryByText('At today’s rate. Change it to what arrived.')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+
+    await waitFor(() => expect(mockedTransfer).toHaveBeenCalled());
+    expect(mockedTransfer.mock.calls[0][0]).toEqual(
+        expect.objectContaining({ from_account_id: 12, to_account_id: 3, amount: 1001, received_amount: 3660 }),
+    );
+});
+
+it('starts over at the rate when To moves to another currency', () => {
+    mockNav = { accounts: [...inAed, wise, { ...kuwait, rate: 11.95 }], last_account_id: 12 };
+    open();
+
+    fireEvent.click(screen.getByRole('radio', { name: 'Transfer' }));
+    pick('To', 'Everyday');
+    fireEvent.change(screen.getByLabelText('Amount (USD)'), { target: { value: '100' } });
+    fireEvent.change(screen.getByLabelText('Received (AED)'), { target: { value: '360' } });
+
+    pick('To', 'Kuwait');
+    // 100 × 3.6725 ÷ 11.95
+    expect(screen.getByLabelText('Received (KWD)')).toHaveValue(30.73);
+
+    // Back between the same two currencies as what was typed: it's still there
+    pick('To', 'Travel card');
+    expect(screen.getByLabelText('Received (AED)')).toHaveValue(360);
+});
+
+it('leaves Received to be typed when a side has no rate, and waits for it', () => {
+    mockNav = { accounts: [...inAed, kuwait], last_account_id: 14 };
+    open();
+
+    fireEvent.click(screen.getByRole('radio', { name: 'Transfer' }));
+    pick('To', 'Everyday');
+    fireEvent.change(screen.getByLabelText('Amount (KWD)'), { target: { value: '100' } });
+
+    expect(screen.getByLabelText('Received (AED)')).toHaveValue(null);
+    expect(screen.queryByText('At today’s rate. Change it to what arrived.')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Add' })).toBeDisabled();
+
+    fireEvent.change(screen.getByLabelText('Received (AED)'), { target: { value: '1195' } });
+    expect(screen.getByRole('button', { name: 'Add' })).toBeEnabled();
+});

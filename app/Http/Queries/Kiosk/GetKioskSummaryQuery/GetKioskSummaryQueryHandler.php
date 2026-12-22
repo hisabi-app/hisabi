@@ -37,7 +37,8 @@ class GetKioskSummaryQueryHandler
                 ->all(),
             // The one added last, so the wall shows that a new SMS landed (SMS dates carry no time of day)
             // A transfer leg isn't spending or income: the footer shows the latest that is
-            latest: Transaction::query()->where('kind', Transaction::STANDARD)->with('brand.category')->orderByDesc('id')->first(),
+            // Its account too, so the footer can show the amount in its own currency rather than assuming the app's
+            latest: Transaction::query()->where('kind', Transaction::STANDARD)->with(['brand.category', 'account'])->orderByDesc('id')->first(),
             assistant: $this->assistant(),
             // Only running goals: the wall has few slots, and an ended goal would fill one forever
             goals: $this->goalService->getCurrent()

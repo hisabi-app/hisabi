@@ -13,6 +13,7 @@ import SelectionBar from './SelectionBar';
 import SelectTile from './SelectTile';
 import { useOpenAccounts } from '@/components/Accounts/useOpenAccounts';
 import DetailSheet from '@/components/Home/DetailSheet';
+import { CurrencyCode } from '@/components/Home/TransactionRow';
 import type { Detail, UncategorizedBrand } from '@/components/Home/types';
 import { legDirection, settleQuestion, transferAmount, transferTitle } from '@/components/Transfers/format';
 import TransferSheet from '@/components/Transfers/TransferSheet';
@@ -30,7 +31,7 @@ import { getAllCategories } from '@/Api/categories';
 import { getHome } from '@/Api/home';
 import { useDataChanged } from '@/hooks/useDataChanged';
 import { cn } from '@/lib/utils';
-import { daySpent, isMoneyIn, rowAmount, rowLine } from '@/Utils/transactions';
+import { daySpent, isMoneyIn, rowAmount, rowCurrency, rowLine } from '@/Utils/transactions';
 
 const dayLabel = (date: string) => {
     const day = parseISO(date);
@@ -74,6 +75,7 @@ function TransferListRow({ leg, selecting, onOpen }: { leg: TransferLeg; selecti
                 )}
             </p>
             <p className="col-start-3 row-span-2 row-start-1 text-right text-sm font-semibold text-muted-foreground font-rounded tabular">
+                <CurrencyCode code={rowCurrency(leg)} />
                 {transferAmount(leg)}
             </p>
         </div>
@@ -412,6 +414,7 @@ export default function Index({ auth }: { auth: any }) {
                                                 moneyIn && 'text-success',
                                             )}
                                         >
+                                            <CurrencyCode code={rowCurrency(transaction)} />
                                             {rowAmount(transaction)}
                                         </p>
                                     </div>

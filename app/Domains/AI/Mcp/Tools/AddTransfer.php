@@ -20,7 +20,9 @@ use Laravel\Mcp\Server\Tools\Annotations\IsDestructive;
     . 'one arriving on the to account, linked as one transfer. A transfer is never spending or income; a payment into a credit card '
     . 'or a loan is a transfer too (a card payment: the spending was counted when the card was used). Give both accounts by name or '
     . 'id (list_accounts; open ones only), a positive amount, the day it happened in the owner\'s local calendar (YYYY-MM-DD, not in '
-    . 'the future), optionally the time it happened today, and a note. received_amount is only for accounts in different currencies. '
+    . 'the future), optionally the time it happened today, and a note. Between accounts in different currencies (list_accounts gives '
+    . 'each one\'s), amount is what left in the from account\'s currency and received_amount, required then, what arrived in the to '
+    . 'account\'s; leave received_amount out when both are in one currency. '
     . 'Use link_transfer instead when both sides are already in Hisabi (find_transactions), and settle_transfer for one side waiting '
     . 'for the other. The change is logged and can be undone with undo_change.'
 )]
@@ -32,8 +34,8 @@ class AddTransfer extends TransferTool
         return [
             'from' => $schema->string()->description('The account the money left: its name or id, from list_accounts.')->required(),
             'to' => $schema->string()->description('The account the money arrived on: its name or id, from list_accounts.')->required(),
-            'amount' => $schema->number()->description('How much left the from account, a positive number.')->required(),
-            'received_amount' => $schema->number()->description('How much arrived, only when the two accounts are in different currencies. Leave out otherwise.'),
+            'amount' => $schema->number()->description('How much left the from account, a positive number in its currency.')->required(),
+            'received_amount' => $schema->number()->description('How much arrived, in the to account\'s currency: required when the two accounts are in different currencies. Leave out otherwise.'),
             'date' => $schema->string()->description('The day it happened, YYYY-MM-DD, in the owner\'s local calendar. Not in the future.')->required(),
             'time' => $schema->string()->description('The owner\'s local time it happened, HH:MM, when it was today: a balance checked earlier the same day still counts after it. Leave out for a day that isn\'t today.'),
             'note' => $schema->string()->description('A note, if any.'),
@@ -77,6 +79,11 @@ class AddTransfer extends TransferTool
         // One currency, one amount: what left is what arrived
         if ($received !== null && $from->currency === $to->currency && abs($received - $amount) >= 0.0005) {
             throw ValidationException::withMessages(['received_amount' => "{$from->name} and {$to->name} are both in {$from->currency}, so what arrived is what left. Leave received_amount out."]);
+        }
+
+        // Two currencies: amount is what left in the from account's, received_amount what arrived in the to account's
+        if ($received === null && $from->currency !== $to->currency) {
+            throw ValidationException::withMessages(['received_amount' => "{$from->name} is in {$from->currency} and {$to->name} in {$to->currency}: give received_amount, how much arrived in {$to->currency}."]);
         }
 
         $date = $this->day($request);

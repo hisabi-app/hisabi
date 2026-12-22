@@ -41,7 +41,7 @@ class AccountMatcher
         $owner = self::ownerOf($data, $this->numbers());
 
         if ($owner !== null) {
-            return $this->accounts()->find($owner);
+            return $this->mainCurrencyOnly($this->accounts()->find($owner));
         }
 
         if (self::hasNumber($data) || $sender === null || trim($sender) === '') {
@@ -54,7 +54,17 @@ class AccountMatcher
 
         $accountId = $this->senders[$sender];
 
-        return $accountId === null ? null : $this->accounts()->find($accountId);
+        return $accountId === null ? null : $this->mainCurrencyOnly($this->accounts()->find($accountId));
+    }
+
+    /**
+     * B5: an SMS is always written in the main currency, so a bank message can never really belong to an account
+     * in another one — matching it there would read its amount (and any balance it carries) 3.67x (or whatever the
+     * rate is) over. Kept off such an account whether found by number or by the sender fallback.
+     */
+    private function mainCurrencyOnly(?Account $account): ?Account
+    {
+        return $account !== null && $account->isInMainCurrency() ? $account : null;
     }
 
     /**

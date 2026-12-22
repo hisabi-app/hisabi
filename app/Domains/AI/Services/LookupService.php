@@ -191,9 +191,9 @@ class LookupService
     }
 
     /**
-     * One account's balance as the screen shows it (held, or owed for a card or a loan): now, at the end of last
-     * month, and at the end of each of the last twelve months, this one's being now. Read from the Ledger's
-     * series, two or three queries.
+     * One account's balance as the screen shows it (held, or owed for a card or a loan), in its own currency: now, at
+     * the end of last month, and at the end of each of the last twelve months, this one's being now. Read from the
+     * Ledger's series, two or three queries.
      *
      * @return array{total: float, month_start: float, points: array<int, array{label: string, value: float}>, from: string}
      */
@@ -301,20 +301,24 @@ class LookupService
 
         $rows = (clone $query)
             ->with(['brand.category', 'account'])
-            ->orderByDesc($sort === 'largest' ? 'amount' : 'created_at')
+            // The largest in the main currency, whatever each account's currency
+            ->orderByDesc($sort === 'largest' ? 'base_amount' : 'created_at')
             ->orderByDesc('id')
             ->limit($limit)
             ->get()
             ->map(fn (Transaction $transaction) => [
                 'id' => $transaction->id,
                 'brand' => $transaction->brand?->name,
-                'amount' => (float) $transaction->amount,
+                // In the main currency, like the total (an account's own currency only while it has no rate at all)
+                'amount' => (float) ($transaction->base_amount ?? $transaction->amount),
                 'date' => $transaction->created_at->format('Y-m-d'),
                 'color' => $transaction->brand?->category?->color,
                 'icon' => $transaction->brand?->category?->icon,
                 // The account's name only, never its numbers
                 'account' => $transaction->account?->name,
                 'direction' => $transaction->direction,
+                // Said only when amount above fell back to the account's own currency, with no rate to convert it
+                'currency' => $transaction->base_amount === null ? $transaction->account?->currency : null,
             ]);
 
         return [

@@ -9,6 +9,7 @@ use App\Domains\AI\AnswerCards;
 use App\Domains\AI\Tools\Balance;
 use App\Domains\Brand\Models\Brand;
 use App\Domains\Budget\Models\Budget;
+use App\Domains\Currency\Services\ExchangeRates;
 use App\Domains\Goal\Models\Goal;
 use App\Domains\Goal\Services\GoalService;
 use App\Domains\Home\Services\HomeService;
@@ -255,21 +256,28 @@ class AssistantService
             }
         }
 
-        // The open accounts once one counts toward net worth: names and what each holds or owes, never their numbers
+        // The open accounts once one counts toward net worth: names and what each holds or owes, never their numbers.
+        // The card draws them in the main currency at today's rate (one with no rate at all left off it); the line
+        // says an account in another currency in that one too
         if ($this->ledger->hasAccounts()) {
             $accounts = collect($this->accountService->navigation());
             $id = $cards->add(AnswerCards::BARS, [
                 'label' => 'Accounts',
                 // Biggest first, as the card draws its bars against the first
-                'rows' => $accounts->map(fn (array $account) => [
+                'rows' => $accounts->filter(fn (array $account) => $account['balance_main'] !== null)->map(fn (array $account) => [
                     'name' => $account['is_debt'] ? "{$account['name']} (owed)" : $account['name'],
-                    'total' => round($account['shown'], 2),
+                    'total' => round($account['balance_main'], 2),
                     'color' => 'gray',
                     'icon' => self::ACCOUNT_ICONS[$account['kind']] ?? 'wallet',
                 ])->sortByDesc('total')->values()->all(),
             ]);
+            $main = ExchangeRates::main();
             $lines[] = "{$id}: accounts now (what each holds, or what's owed on a card or loan): " . $accounts
-                ->map(fn (array $account) => "{$account['name']} {$this->number($account['shown'])}" . ($account['is_debt'] ? ' owed' : ''))
+                ->map(fn (array $account) => "{$account['name']} " . match (true) {
+                    strtoupper((string) $account['currency']) === $main => $this->number($account['shown']),
+                    $account['balance_main'] === null => "{$this->number($account['shown'])} {$account['currency']} (no rate yet)",
+                    default => "{$this->number($account['shown'])} {$account['currency']} ({$this->number($account['balance_main'])} in {$main})",
+                } . ($account['is_debt'] ? ' owed' : ''))
                 ->implode(', ');
         }
 

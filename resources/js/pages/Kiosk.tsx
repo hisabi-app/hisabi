@@ -18,7 +18,17 @@ import { askQuestion, getKioskSummary, getSpeech, transcribeQuestion } from '@/A
 import { setAudioSession, useVoiceRecorder } from '@/hooks/useVoiceRecorder';
 import { getAppCurrency } from '@/Utils';
 import { toNumber } from '@/Utils/budgets';
-import { compareWithLastMonth, isNight, KioskBudget, KioskCategory, KioskGoal, msUntilDailyReload, toKioskBudgets, toKioskGoals } from '@/Utils/kiosk';
+import {
+    compareWithLastMonth,
+    isNight,
+    KioskBudget,
+    KioskCategory,
+    KioskGoal,
+    latestMoney,
+    msUntilDailyReload,
+    toKioskBudgets,
+    toKioskGoals,
+} from '@/Utils/kiosk';
 import { cn } from '@/lib/utils';
 
 const REFRESH_INTERVAL = 60 * 60 * 1000;
@@ -527,6 +537,8 @@ function Latest({ transaction, at, now }: { transaction: Transaction; at: string
     const category = transaction.brand.category;
     const when = parseISO(at);
     const minutes = (now.getTime() - when.getTime()) / 60000;
+    // In its own account's currency: a dollar purchase never reads as dirhams
+    const money = latestMoney(transaction, getAppCurrency());
 
     return (
         <p
@@ -536,7 +548,7 @@ function Latest({ transaction, at, now }: { transaction: Transaction; at: string
             <Tile color={category?.color} icon={category?.icon} className="size-[2.2em] rounded-full" />
             <b className="font-semibold">{transaction.brand.name}</b>
             <span className="font-rounded tabular">
-                {getAppCurrency()} {amount(transaction.amount, 2)}
+                {money.currency} {amount(money.amount, 2)}
             </span>
             <span className="text-muted-foreground">{minutes < 2 ? 'Just now' : formatDistanceToNowStrict(when, { addSuffix: true })}</span>
         </p>

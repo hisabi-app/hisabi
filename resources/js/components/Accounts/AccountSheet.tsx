@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { format } from 'date-fns';
 import { CaretDownIcon, XIcon } from '@phosphor-icons/react';
 
@@ -6,15 +6,16 @@ import { Button } from '@/components/ui/button';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/components/ui/sheet';
-import { amount } from '@/components/Wallet/format';
+import { amount, currencyName, isForeign, mainCurrency } from '@/components/Wallet/format';
 import { AccountRequestError, assignPastTransactions, createAccount, updateAccount } from '@/Api/accounts';
+import { getCurrencies } from '@/Api/currencies';
 import { cn } from '@/lib/utils';
-import { getAppCurrency } from '@/Utils';
 import { countOf } from './format';
 import KindTile from './KindTile';
 import { balanceWord, hasDueDay, hasNumbers, KINDS, kindLook } from './kinds';
-import type { Account, AccountInput, AccountKind, PastTransactions, SavedAccount } from './types';
+import type { Account, AccountInput, AccountKind, Currencies, PastTransactions, SavedAccount } from './types';
 
 // The owner's own day, which the server's clock may not agree with
 const today = () => format(new Date(), 'yyyy-MM-dd');
@@ -44,6 +45,7 @@ interface Form {
     statementDay: string;
     dueDay: string;
     exclude: boolean;
+    currency: string;
 }
 
 const formFor = (account: Account | null, numbers: string[] = []): Form => ({
@@ -57,6 +59,8 @@ const formFor = (account: Account | null, numbers: string[] = []): Form => ({
     statementDay: account?.statement_day ? String(account.statement_day) : '',
     dueDay: account?.due_day ? String(account.due_day) : '',
     exclude: account?.exclude_from_totals ?? false,
+    // A new account starts in the app's currency
+    currency: account?.currency ?? mainCurrency(),
 });
 
 const isDay = (value: string) => value === '' || (Number.isInteger(Number(value)) && Number(value) >= 1 && Number(value) <= 31);
@@ -69,13 +73,15 @@ interface AccountSheetProps {
     account: Account | null;
     // A new account's numbers to start with, e.g. a new card from Needs you
     numbers?: string[];
+    // Its currency can't change once it has transactions (the server refuses too, with a 422 on currency)
+    hasTransactions?: boolean;
     onClose: () => void;
     // Called once the account is saved (and any earlier transactions are moved onto it, or not)
     onSaved: (account: Account) => void;
 }
 
 // Add an account (pick the kind, then only its fields) or edit one; afterwards, offer the earlier transactions its numbers name
-export default function AccountSheet({ open, account, numbers: startNumbers, onClose, onSaved }: AccountSheetProps) {
+export default function AccountSheet({ open, account, numbers: startNumbers, hasTransactions = false, onClose, onSaved }: AccountSheetProps) {
     const [wasOpen, setWasOpen] = useState(false);
     const [step, setStep] = useState<Step>('kind');
     const [form, setForm] = useState<Form>(() => formFor(account, startNumbers));
@@ -86,6 +92,8 @@ export default function AccountSheet({ open, account, numbers: startNumbers, onC
     const [saving, setSaving] = useState(false);
     const [saved, setSaved] = useState<Account | null>(null);
     const [past, setPast] = useState<PastTransactions | null>(null);
+    // The currencies an account can be in, asked for once More is opened
+    const [currencies, setCurrencies] = useState<string[] | null>(null);
     const numbersInput = useRef<HTMLInputElement>(null);
 
     // Start fresh each time it opens; while it slides out it keeps what it showed
@@ -94,7 +102,8 @@ export default function AccountSheet({ open, account, numbers: startNumbers, onC
         if (open) {
             setStep(account ? 'fields' : 'kind');
             setForm(formFor(account, startNumbers));
-            setMore(account?.exclude_from_totals ?? false);
+            // Open when there's something set in it: left out of net worth, or another currency than the app's
+            setMore(Boolean(account?.exclude_from_totals) || isForeign(account?.currency));
             setNumberHint(null);
             setErrors({});
             setError(null);
@@ -104,6 +113,20 @@ export default function AccountSheet({ open, account, numbers: startNumbers, onC
     }
 
     const set = <K extends keyof Form>(key: K, value: Form[K]) => setForm((current) => ({ ...current, [key]: value }));
+
+    useEffect(() => {
+        if (!open || !more || currencies !== null) return;
+
+        let cancelled = false;
+        getCurrencies()
+            .then((loaded: Currencies) => !cancelled && setCurrencies(loaded.options ?? []))
+            // Without the list, the account's own currency is still the one choice
+            .catch(() => !cancelled && setCurrencies([]));
+
+        return () => {
+            cancelled = true;
+        };
+    }, [open, more, currencies]);
 
     // Saved already (the offer of earlier transactions is up): closing keeps the account
     const close = () => (saved ? onSaved(saved) : onClose());
@@ -170,7 +193,9 @@ export default function AccountSheet({ open, account, numbers: startNumbers, onC
 
     const kind = form.kind ?? 'current';
     const word = balanceWord(kind);
-    const currency = account?.currency ?? getAppCurrency() ?? '';
+    const currency = form.currency;
+    const currencyChoices = [form.currency, ...(currencies ?? [])].filter((code, index, all) => code && all.indexOf(code) === index);
+    const currencyLocked = account !== null && hasTransactions;
     const balanceOk = form.balance.trim() === '' || Number.isFinite(Number(form.balance));
     const limitOk = form.creditLimit.trim() === '' || Number(form.creditLimit) >= 0;
     const valid =
@@ -193,6 +218,8 @@ export default function AccountSheet({ open, account, numbers: startNumbers, onC
             due_day: hasDueDay(kind) && form.dueDay !== '' ? Number(form.dueDay) : null,
             exclude_from_totals: form.exclude,
         };
+        // Sent for a new account, and for an edit only when it changed
+        if (form.currency && (!account || form.currency !== account.currency)) input.currency = form.currency;
         if (!account && form.balance.trim() !== '') {
             input.balance = Number(form.balance);
             input.on = form.on;
@@ -216,6 +243,8 @@ export default function AccountSheet({ open, account, numbers: startNumbers, onC
             .catch((reason: unknown) => {
                 if (reason instanceof AccountRequestError && reason.status === 422) {
                     setErrors(reason.errors as Record<string, string[]>);
+                    // The currency's own words sit under it, in More
+                    if ((reason.errors as Record<string, string[]>).currency) setMore(true);
                     // The fields below say most; anything else goes in the line above the buttons
                     const other = Object.entries(reason.errors as Record<string, string[]>).find(
                         ([key]) => !SHOWN_BY_FIELDS.some((field) => key === field || key.startsWith(`${field}.`)),
@@ -454,7 +483,45 @@ export default function AccountSheet({ open, account, numbers: startNumbers, onC
                                     )}
                                 />
                             </CollapsibleTrigger>
-                            <CollapsibleContent className="pt-3">
+                            <CollapsibleContent className="grid gap-4 pt-3">
+                                <div className="grid gap-2">
+                                    <Label htmlFor="account-currency">Currency</Label>
+                                    <Select
+                                        value={form.currency}
+                                        disabled={currencyLocked}
+                                        onValueChange={(value) => {
+                                            set('currency', value);
+                                            setErrors((current) => Object.fromEntries(Object.entries(current).filter(([key]) => key !== 'currency')));
+                                        }}
+                                    >
+                                        <SelectTrigger
+                                            id="account-currency"
+                                            className="h-10 w-full"
+                                            aria-invalid={Boolean(errors.currency)}
+                                            aria-describedby={currencyLocked ? 'account-currency-hint' : undefined}
+                                        >
+                                            <SelectValue />
+                                        </SelectTrigger>
+                                        <SelectContent>
+                                            {currencyChoices.map((code) => (
+                                                <SelectItem key={code} value={code}>
+                                                    <span className="flex min-w-0 items-center gap-2">
+                                                        <span className="font-semibold">{code}</span>
+                                                        {currencyName(code) && (
+                                                            <span className="truncate text-muted-foreground">{currencyName(code)}</span>
+                                                        )}
+                                                    </span>
+                                                </SelectItem>
+                                            ))}
+                                        </SelectContent>
+                                    </Select>
+                                    {fieldError('currency') ??
+                                        (currencyLocked && (
+                                            <p id="account-currency-hint" className="text-[12.5px] text-muted-foreground">
+                                                Can’t change once it has transactions
+                                            </p>
+                                        ))}
+                                </div>
                                 <div className="flex items-center justify-between gap-4">
                                     <div className="grid gap-0.5">
                                         <span id="account-exclude" className="text-sm font-medium">
@@ -527,7 +594,7 @@ export default function AccountSheet({ open, account, numbers: startNumbers, onC
 }
 
 // Fields that say their own server errors under them
-const SHOWN_BY_FIELDS = ['name', 'numbers', 'balance', 'on', 'credit_limit', 'statement_day', 'due_day'];
+const SHOWN_BY_FIELDS = ['name', 'numbers', 'balance', 'on', 'credit_limit', 'statement_day', 'due_day', 'currency'];
 
 const withoutNumbers = (errors: Record<string, string[]>) =>
     Object.fromEntries(Object.entries(errors).filter(([key]) => key !== 'numbers' && !key.startsWith('numbers.')));

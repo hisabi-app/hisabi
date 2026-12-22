@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\Api\V1;
 
+use App\Domains\Account\Models\Account;
 use App\Domains\Brand\Models\Brand;
 use App\Domains\Budget\Models\Budget;
 use App\Domains\Category\Models\Category;
@@ -122,6 +123,19 @@ class KioskControllerTest extends TestCase
         $this->assertEquals(150, $response->json('data.daily.12'));
         // When it was added, not its date
         $this->assertStringStartsWith('2026-11-13T16:00:00', $response->json('data.latest_at'));
+    }
+
+    public function test_the_latest_transaction_carries_its_accounts_currency(): void
+    {
+        $brand = Brand::factory()->create(['name' => 'Coffee Shop', 'category_id' => Category::factory()->create()->id]);
+        $dollars = Account::factory()->create(['name' => 'Dollar account', 'kind' => Account::CURRENT, 'currency' => 'USD']);
+        Transaction::factory()->create(['brand_id' => $brand->id, 'account_id' => $dollars->id, 'amount' => 20, 'created_at' => '2026-11-13 10:00:00']);
+
+        $this->actingAs($this->user)
+            ->getJson('/api/v1/kiosk')
+            ->assertStatus(200)
+            ->assertJsonPath('data.latest.account.currency', 'USD')
+            ->assertJsonPath('data.latest.amount', 20);
     }
 
     public function test_the_ask_button_stays_hidden_without_an_anthropic_key(): void

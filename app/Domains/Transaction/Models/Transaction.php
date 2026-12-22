@@ -6,6 +6,7 @@ use App\Domains\Account\Models\Account;
 use App\Domains\Account\Services\AccountMatcher;
 use App\Domains\Brand\Models\Brand;
 use App\Domains\Brand\Services\BrandMatcher;
+use App\Domains\Currency\Services\ExchangeRates;
 use App\Domains\Sms\Models\Sms;
 use App\Domains\Transfer\Models\Transfer;
 use App\Domains\Transfer\Services\TransferService;
@@ -48,6 +49,20 @@ class Transaction extends Model
     ];
 
     /**
+     * base_amount (the amount in the main currency, which every total adds up) is written on every save that makes
+     * a transaction or changes its amount, account or day: the amount itself on no account or one in the main
+     * currency, else at the day's rate (ExchangeRates). Writes that skip model events call ExchangeRates::refresh().
+     */
+    protected static function booted(): void
+    {
+        static::saving(function (Transaction $transaction) {
+            if (! $transaction->exists || $transaction->base_amount === null || $transaction->isDirty(['amount', 'account_id', 'created_at'])) {
+                $transaction->base_amount = app(ExchangeRates::class)->baseAmountOf($transaction);
+            }
+        });
+    }
+
+    /**
      * Create a new factory instance for the model.
      */
     protected static function newFactory(): Factory
@@ -58,6 +73,8 @@ class Transaction extends Model
     protected $casts = [
         // A decimal column comes back from MySQL as a string; JSON and arithmetic want a number
         'amount' => 'float',
+        // The amount in the main currency; null only while its account's currency has no rate at all
+        'base_amount' => 'float',
         'meta' => 'array',
     ];
 

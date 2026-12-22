@@ -71,12 +71,12 @@ class AccountToolsTest extends TestCase
             ->assertStructuredContentPaths([
                 'accounts.0' => [
                     'id' => $this->everyday->id, 'name' => 'Everyday', 'kind' => 'current', 'group' => 'Cash and bank', 'currency' => 'AED',
-                    'balance' => 4955, 'is_debt' => false, 'numbers' => ['4821'], 'credit_limit' => null, 'statement_day' => null, 'due_day' => null,
+                    'balance' => 4955, 'balance_main' => 4955, 'is_debt' => false, 'numbers' => ['4821'], 'credit_limit' => null, 'statement_day' => null, 'due_day' => null,
                     'exclude_from_totals' => false, 'closed_on' => null, 'off_by' => null, 'due' => null,
                 ],
                 'accounts.1' => [
                     'id' => $this->visa->id, 'name' => 'Visa', 'kind' => 'credit_card', 'group' => 'Cards', 'currency' => 'AED',
-                    'balance' => 120, 'is_debt' => true, 'numbers' => ['7070'], 'credit_limit' => 20000, 'statement_day' => 24, 'due_day' => 5,
+                    'balance' => 120, 'balance_main' => 120, 'is_debt' => true, 'numbers' => ['7070'], 'credit_limit' => 20000, 'statement_day' => 24, 'due_day' => 5,
                     'exclude_from_totals' => false, 'closed_on' => null, 'off_by' => null, 'due' => null,
                 ],
                 'accounts.2.name' => 'Old savings',

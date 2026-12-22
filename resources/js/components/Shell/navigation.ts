@@ -18,13 +18,16 @@ export interface NavAccount {
     name: string;
     kind: AccountKind;
     group: AccountGroupKey;
-    // Held for assets, owed (positive) for debts
+    // Held for assets, owed (positive) for debts, in its own currency
     shown: number;
     is_debt: boolean;
     // Something to look at on its page (a gap, a card due soon)
     attention: boolean;
-    // Its currency, once accounts can have their own (PR 6); missing until then, which means the app's
+    // Its currency; missing from older servers, which means the app's
     currency?: string;
+    // Today's rate (one unit in the app's currency) and shown at it; null with no rate at all, missing from older servers
+    rate?: number | null;
+    balance_main?: number | null;
 }
 
 export interface Navigation {

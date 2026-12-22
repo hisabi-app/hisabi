@@ -24,6 +24,7 @@ class CreateAccountCommandHandler
             balance: isset($command->data['balance']) ? (float) $command->data['balance'] : null,
             on: $command->data['on'] ?? null,
             time: $command->data['time'] ?? null,
+            currency: $command->data['currency'] ?? null,
         ));
 
         // Read after the write, outside its transaction: every stored SMS that names a number

@@ -38,7 +38,8 @@ class TransferSummary
             'to' => self::account($to),
             'out_transaction_id' => $out?->id,
             'in_transaction_id' => $in?->id,
-            // The out leg's amount, or the only leg's; the in leg's, equal to it in one currency
+            // The out leg's amount (in the from account's currency), or the only leg's; the in leg's (in the to
+            // account's), equal to it in one currency
             'amount' => (float) ($out ?? $leg)->amount,
             'received_amount' => (float) ($in ?? $leg)->amount,
             'waiting' => $transfer === null,
@@ -58,6 +59,6 @@ class TransferSummary
 
     private static function account(?Account $account): ?array
     {
-        return $account ? ['id' => $account->id, 'name' => $account->name, 'kind' => $account->kind] : null;
+        return $account ? ['id' => $account->id, 'name' => $account->name, 'kind' => $account->kind, 'currency' => $account->currency] : null;
     }
 }

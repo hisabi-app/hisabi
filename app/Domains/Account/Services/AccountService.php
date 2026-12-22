@@ -6,6 +6,7 @@ use App\BusinessLogic\SmsTemplates;
 use App\Domains\Account\Models\Account;
 use App\Domains\Account\Models\BalanceCheck;
 use App\Domains\Brand\Services\BrandMatcher;
+use App\Domains\Currency\Services\ExchangeRates;
 use App\Domains\Transaction\Models\Transaction;
 use App\Domains\Transaction\Services\Ledger;
 use App\Domains\Transaction\Services\TransactionService;
@@ -43,11 +44,14 @@ class AccountService
         private readonly BalanceReader $balanceReader,
         private readonly TransactionService $transactions,
         private readonly BrandMatcher $brands,
+        private readonly ExchangeRates $rates,
     ) {}
 
     /**
      * Every account with its balance, open ones by group, closed ones apart, and net worth: what the
-     * Accounts page shows, with what attention() says about the open ones. Six queries, however many accounts.
+     * Accounts page shows, with what attention() says about the open ones. Six queries, however many accounts (one
+     * more for today's rates when an account's currency floats against the main one). Group totals and net worth are
+     * in the main currency, each account at today's rate; one with no rate at all is left out (its rate is null).
      *
      * @return array{net_worth: float, groups: array<int, array{key: string, label: string, total: float, accounts: Collection<int, Account>}>, closed: Collection<int, Account>, attention: array{off_by: array<int, array<string, mixed>>, due: array<int, array{amount: float, on: string}>}}
      */
@@ -68,14 +72,14 @@ class AccountService
             $groups[] = [
                 'key' => $key,
                 'label' => Account::GROUP_LABELS[$key],
-                // In shown units: what cards and loans owe, as a positive amount
-                'total' => round($members->filter($counted)->sum(fn (Account $account) => $account->shown()), 3) + 0.0,
+                // In shown units: what cards and loans owe, as a positive amount; in the main currency
+                'total' => round($members->filter($counted)->sum(fn (Account $account) => $account->shownMain() ?? 0.0), 3) + 0.0,
                 'accounts' => $members,
             ];
         }
 
         return [
-            'net_worth' => round($open->filter($counted)->sum(fn (Account $account) => $account->balance()), 3) + 0.0,
+            'net_worth' => round($open->filter($counted)->sum(fn (Account $account) => $account->balanceMain() ?? 0.0), 3) + 0.0,
             'groups' => $groups,
             'closed' => $accounts->filter(fn (Account $account) => $account->isClosed())->values(),
             // The open accounts' latest gaps and cards due soon, by account id
@@ -86,8 +90,10 @@ class AccountService
     /**
      * The open accounts for the sidebar, in the Accounts page's order, with their balances (three queries), and
      * whether each needs a look: a gap with its bank or a card due soon (three more, bounded to the last 60 days).
+     * Each in its own currency (shown), and in the main one at today's rate (balance_main, shown units; null with no
+     * rate at all), so the list adds up; one more query for the rates when a currency floats against the main one.
      *
-     * @return array<int, array{id: int, name: string, kind: string, group: string, shown: float, is_debt: bool, attention: bool}>
+     * @return array<int, array{id: int, name: string, kind: string, group: string, shown: float, is_debt: bool, attention: bool, currency: string, rate: ?float, balance_main: ?float}>
      */
     public function navigation(): array
     {
@@ -104,6 +110,9 @@ class AccountService
                 'is_debt' => $account->isDebt(),
                 // In Needs you's off_by or due_soon
                 'attention' => isset($attention['off_by'][$account->id]) || isset($attention['due'][$account->id]),
+                'currency' => $account->currency,
+                'rate' => $account->rate(),
+                'balance_main' => $account->shownMain(),
             ])
             ->values()
             ->all();
@@ -307,13 +316,15 @@ class AccountService
         ?string $on = null,
         ?string $time = null,
         string $source = BalanceCheck::TYPED,
+        ?string $currency = null,
     ): Account {
         $numbers = $this->checkedNumbers($numbers);
 
         $account = Account::create([
             'name' => $name,
             'kind' => $kind,
-            'currency' => config('hisabi.currency'),
+            // Its balance, checks and transactions are in it; the main currency without one
+            'currency' => strtoupper($currency ?? ExchangeRates::main()),
             'numbers' => $numbers,
             'credit_limit' => $creditLimit,
             'statement_day' => $statementDay,
@@ -331,15 +342,24 @@ class AccountService
     }
 
     /**
-     * Changes the fields given (name, kind, numbers, credit_limit, statement_day, due_day, exclude_from_totals);
-     * a field given as null is cleared. B6: a card's SMS checks are read against its credit_limit, and a kind
-     * decides whether its checks hold a balance at all, so changing either re-reads every SMS check already
-     * stored on the account (BalanceReader::reread()), keeping them in step with it.
+     * Changes the fields given (name, kind, currency, numbers, credit_limit, statement_day, due_day,
+     * exclude_from_totals); a field given as null is cleared. The currency changes only while the account has no
+     * transactions (422 on currency otherwise): their amounts, and its checks, are in the one it has. A card's SMS
+     * checks are read against its credit_limit, and a kind decides whether its checks hold a balance at all, so
+     * changing either re-reads every SMS check already stored on the account (BalanceReader::reread()).
      */
     public function update(int $id, array $changes): Account
     {
         $account = Account::query()->lockForUpdate()->findOrFail($id);
-        $fields = array_intersect_key($changes, array_flip(['name', 'kind', 'numbers', 'credit_limit', 'statement_day', 'due_day', 'exclude_from_totals']));
+        $fields = array_intersect_key($changes, array_flip(['name', 'kind', 'currency', 'numbers', 'credit_limit', 'statement_day', 'due_day', 'exclude_from_totals']));
+
+        if (array_key_exists('currency', $fields)) {
+            $fields['currency'] = strtoupper((string) ($fields['currency'] ?? ExchangeRates::main()));
+
+            if ($fields['currency'] !== strtoupper((string) $account->currency) && Transaction::query()->where('account_id', $account->id)->exists()) {
+                throw ValidationException::withMessages(['currency' => "{$account->name} has transactions in {$account->currency}, so its currency stays. Add a new account for {$fields['currency']}."]);
+            }
+        }
 
         if (array_key_exists('numbers', $fields)) {
             $fields['numbers'] = $this->checkedNumbers($fields['numbers'] ?? [], $account->id);
@@ -387,6 +407,7 @@ class AccountService
         $account = Account::query()->lockForUpdate()->findOrFail($id);
 
         $transactionIds = Transaction::query()->where('account_id', $id)->orderBy('id')->pluck('id')->all();
+        // Their base_amount stays: the money was in the account's currency, so the totals don't jump when it goes
         Transaction::query()->where('account_id', $id)->update(['account_id' => null]);
 
         $checks = DB::table('balance_checks')->where('account_id', $id)->orderBy('id')->get()->map(fn ($row) => (array) $row)->all();
@@ -576,6 +597,12 @@ class AccountService
             foreach (array_chunk($group->keys()->all(), 1000) as $ids) {
                 $moved += Transaction::query()->whereIn('id', $ids)->whereNull('account_id')->update(['account_id' => $account->id, 'direction' => $direction]);
             }
+        }
+
+        // B4: refresh whatever the account's currency is — an isInMainCurrency() guard here skipped refreshing
+        // rows moved by number onto the last main-currency account standing, leaving their base_amount stale
+        if ($moved > 0) {
+            $this->rates->refresh(array_keys($unassigned));
         }
 
         // The balances their SMS carry come with them (only those now on an account are read)
@@ -881,6 +908,16 @@ class AccountService
 
         if ($numbers === []) {
             return [[], 0];
+        }
+
+        // B5: an SMS's amount is always written in the main currency; matching one onto an account in another
+        // currency would read it in that currency instead and count 3.67x (or whatever the rate is) over
+        if ($accountId !== null) {
+            $target = Account::query()->find($accountId, ['id', 'currency']);
+
+            if ($target !== null && ! $target->isInMainCurrency()) {
+                return [[], 0];
+            }
         }
 
         $owners = [];

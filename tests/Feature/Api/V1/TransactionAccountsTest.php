@@ -64,7 +64,7 @@ class TransactionAccountsTest extends TestCase
             ->assertOk()
             ->assertJsonPath('data.0.id', $on->id)
             ->assertJsonPath('data.0.direction', 'out')
-            ->assertJsonPath('data.0.account', ['id' => $this->card->id, 'name' => 'Travel card', 'kind' => 'credit_card'])
+            ->assertJsonPath('data.0.account', ['id' => $this->card->id, 'name' => 'Travel card', 'kind' => 'credit_card', 'currency' => 'AED'])
             ->assertJsonPath('data.1.id', $none->id)
             ->assertJsonPath('data.1.direction', 'in')
             ->assertJsonPath('data.1.account', null);
@@ -107,7 +107,7 @@ class TransactionAccountsTest extends TestCase
             // The list's own shape
             ->assertJsonPath('transaction.created_at', '2026-12-19')
             ->assertJsonPath('transaction.direction', 'out')
-            ->assertJsonPath('transaction.account', ['id' => $this->card->id, 'name' => 'Travel card', 'kind' => 'credit_card'])
+            ->assertJsonPath('transaction.account', ['id' => $this->card->id, 'name' => 'Travel card', 'kind' => 'credit_card', 'currency' => 'AED'])
             ->assertJsonPath('transaction.brand.category.name', 'Groceries');
 
         $transaction = Transaction::sole();
@@ -208,7 +208,7 @@ class TransactionAccountsTest extends TestCase
             ->putJson('/api/v1/transactions/account', ['ids' => $chosen->pluck('id')->all(), 'account_id' => $this->card->id])
             ->assertOk()
             ->assertJsonCount(3, 'transactions')
-            ->assertJsonPath('transactions.0.account', ['id' => $this->card->id, 'name' => 'Travel card', 'kind' => 'credit_card'])
+            ->assertJsonPath('transactions.0.account', ['id' => $this->card->id, 'name' => 'Travel card', 'kind' => 'credit_card', 'currency' => 'AED'])
             ->assertJsonPath('transactions.0.brand.name', 'Corner Shop');
 
         $this->assertSame([$this->card->id], Transaction::query()->whereIn('id', $chosen->pluck('id'))->pluck('account_id')->unique()->values()->all());

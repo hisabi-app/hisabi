@@ -2,6 +2,7 @@
 
 namespace App\Domains\Account\Models;
 
+use App\Domains\Currency\Services\ExchangeRates;
 use App\Domains\Transaction\Models\Transaction;
 use Carbon\Carbon;
 use Database\Factories\AccountFactory;
@@ -82,6 +83,9 @@ class Account extends Model
     // Set by the Ledger, which works out every account's balance at once (Ledger::withBalances())
     private ?float $balance = null;
     private bool $hasChecks = false;
+    // ...and its currency's rate on that day, one unit in the main currency (null with no rate at all)
+    private ?float $rate = null;
+    private bool $priced = false;
 
     protected static function newFactory(): AccountFactory
     {
@@ -195,6 +199,51 @@ class Account extends Model
     {
         $this->balance = $balance;
         $this->hasChecks = $hasChecks;
+    }
+
+    public function setRate(?float $rate): void
+    {
+        $this->rate = $rate;
+        $this->priced = true;
+    }
+
+    public function isInMainCurrency(): bool
+    {
+        return strtoupper((string) $this->currency) === ExchangeRates::main();
+    }
+
+    /**
+     * One unit of its currency in the main currency, on the day its balance was read: 1 in the main currency, null
+     * while its currency has no rate at all.
+     */
+    public function rate(): ?float
+    {
+        if ($this->isInMainCurrency()) {
+            return 1.0;
+        }
+
+        return $this->priced ? $this->rate : throw new LogicException('Load accounts through Ledger::withBalances(), which reads their rates.');
+    }
+
+    /**
+     * balance() in the main currency, at its rate: what it adds to net worth there. Null with no rate at all, so it's
+     * left out rather than counted one for one.
+     */
+    public function balanceMain(): ?float
+    {
+        $rate = $this->rate();
+
+        return $rate === null ? null : round($this->balance() * $rate, 3) + 0.0;
+    }
+
+    /**
+     * shown() in the main currency: held, or owed for a debt. Null with no rate at all.
+     */
+    public function shownMain(): ?float
+    {
+        $main = $this->balanceMain();
+
+        return $main === null ? null : $this->toShown($main);
     }
 
     /**

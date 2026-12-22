@@ -4,8 +4,10 @@ import { useState } from 'react';
 
 import { updateUserProfile } from '@/Api/user';
 import Authenticated from '@/Layouts/Authenticated';
+import { accountsChanged } from '@/components/Accounts/refresh';
 import AiApps from '@/components/Settings/AiApps';
 import AiChanges from '@/components/Settings/AiChanges';
+import ExchangeRates from '@/components/Settings/ExchangeRates';
 import { Feedback, useMessage } from '@/components/Settings/Feedback';
 import type { Navigation } from '@/components/Shell/navigation';
 import PageHeader from '@/components/Wallet/PageHeader';
@@ -146,7 +148,10 @@ export default function Index({ auth, mcpUrl }: { auth: { user: User }; mcpUrl: 
                     </form>
                 </Panel>
 
-                <Panel title="Kiosk" index={3}>
+                {/* Only with a currency to type a rate for, or one typed already; a rate changes balances and net worth */}
+                <ExchangeRates accounts={nav?.accounts ?? []} index={3} onSaved={accountsChanged} />
+
+                <Panel title="Kiosk" index={4}>
                     <div className="flex flex-wrap items-center justify-between gap-3 py-1">
                         <p className="max-w-md text-muted-foreground">
                             A full-screen view of this month and your budgets for a tablet on the wall. It goes dark at night.
@@ -160,12 +165,12 @@ export default function Index({ auth, mcpUrl }: { auth: { user: User }; mcpUrl: 
                     </div>
                 </Panel>
 
-                <AiApps mcpUrl={mcpUrl} index={4} />
+                <AiApps mcpUrl={mcpUrl} index={5} />
 
-                <AiChanges index={5} />
+                <AiChanges index={6} />
 
                 {nav?.stage !== 'new' && (
-                    <Panel title="Export" index={6}>
+                    <Panel title="Export" index={7}>
                         <div className="flex flex-wrap items-center justify-between gap-3 py-1">
                             <p className="max-w-md text-muted-foreground">
                                 Every transaction in a CSV file, with its date, amount, brand, category and note. It opens in Numbers, Excel or Google
@@ -181,7 +186,7 @@ export default function Index({ auth, mcpUrl }: { auth: { user: User }; mcpUrl: 
                     </Panel>
                 )}
 
-                <Panel index={7}>
+                <Panel index={8}>
                     <div className="flex flex-wrap items-center justify-between gap-3">
                         <p className="text-muted-foreground">
                             Signed in as <b className="font-semibold text-foreground">{auth.user.email}</b>

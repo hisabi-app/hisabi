@@ -92,6 +92,11 @@ export interface DueSoon {
     on: string;
 }
 
+// A currency an account is in that has no rate at all, so its accounts aren't in net worth until one is typed
+export interface NoRate {
+    currency: string;
+}
+
 export type Insight =
     | { kind: 'top_brand'; brand: { id: number; name: string }; category: CategorySummary | null; total: number; count: number }
     | { kind: 'category_up'; category: CategorySummary | null; difference: number; total: number }
@@ -113,6 +118,8 @@ export interface HomeData {
         // Cards due within 5 days, and accounts the bank disagrees with; missing from older servers
         due_soon?: { count: number; items: DueSoon[] };
         off_by?: { count: number; items: OffBy[] };
+        // Currencies accounts are in with no rate at all, left out of net worth; missing from older servers
+        no_rate?: { count: number; items: NoRate[] };
     };
     month: {
         spent: number;

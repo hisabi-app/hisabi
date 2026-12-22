@@ -16,13 +16,17 @@ import {
     dueIn,
     dueLabel,
     dueLine,
+    lacksRate,
     lastDigits,
     limitLine,
     limitPercentage,
     nextDue,
     offBy,
+    mainValueLine,
     ordinal,
+    shownInMain,
     sidebarAmount,
+    sidebarFigure,
     signedAmount,
     statusText,
 } from '../format';
@@ -195,5 +199,46 @@ describe('account words and figures', () => {
         expect(accountHref({ id: 3, off_by: { difference: -23.4, day: '2026-12-03', check_id: 12 } })).toBe('/accounts/3?check=12');
         expect(accountHref({ id: 3, off_by: null })).toBe('/accounts/3');
         expect(accountHref({ id: 3 })).toBe('/accounts/3');
+    });
+
+    describe('an account in another currency', () => {
+        const usd = { shown: 18400, currency: 'USD', rate: 3.6725, balance_main: 67574 };
+        const kwd = { shown: 1250, currency: 'KWD', rate: null, balance_main: null };
+
+        it('is worth its balance in the app’s currency: the server’s figure, else at today’s rate', () => {
+            expect(shownInMain(usd, 'AED')).toBe(67574);
+            expect(shownInMain({ ...usd, balance_main: undefined }, 'AED')).toBeCloseTo(67574, 2);
+            // One in the app's currency (or without one) is itself
+            expect(shownInMain({ shown: 12410, currency: 'AED' }, 'AED')).toBe(12410);
+            expect(shownInMain({ shown: 12410 }, 'AED')).toBe(12410);
+            // With no rate at all it isn't worth a guess
+            expect(shownInMain(kwd, 'AED')).toBeNull();
+        });
+
+        it('lacks a rate only when the server says there’s none', () => {
+            expect(lacksRate(kwd, 'AED')).toBe(true);
+            expect(lacksRate(usd, 'AED')).toBe(false);
+            expect(lacksRate({ shown: 10, currency: 'AED', rate: null }, 'AED')).toBe(false);
+            // An older server that says nothing about rates
+            expect(lacksRate({ shown: 10, currency: 'USD' }, 'AED')).toBe(false);
+        });
+
+        it('shows the sidebar’s whole number in the app’s currency, so the list adds up', () => {
+            expect(sidebarFigure({ ...usd, is_debt: false }, 'AED')).toEqual({ text: '67,574', currency: null });
+            expect(sidebarFigure({ shown: 3240, currency: 'USD', rate: 3.6725, balance_main: 11898.9, is_debt: true }, 'AED')).toEqual({
+                text: '−11,899',
+                currency: null,
+            });
+            // With no rate yet, its own amount, with its code so it isn't read as the app's
+            expect(sidebarFigure({ ...kwd, is_debt: false }, 'AED')).toEqual({ text: '1,250', currency: 'KWD' });
+            expect(sidebarFigure({ shown: 12410.4, currency: 'AED', is_debt: false }, 'AED')).toEqual({ text: '12,410', currency: null });
+        });
+
+        it('says what it comes to in the app’s currency under its own amount', () => {
+            expect(mainValueLine(usd, 'AED')).toBe('AED 67,574.00');
+            expect(mainValueLine({ ...usd, balance_main: -120.5 }, 'AED')).toBe('AED −120.50');
+            expect(mainValueLine(kwd, 'AED')).toBe('No rate yet');
+            expect(mainValueLine({ shown: 12410, currency: 'AED' }, 'AED')).toBeNull();
+        });
     });
 });

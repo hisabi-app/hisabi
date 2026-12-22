@@ -105,7 +105,8 @@ class BalanceReader
 
         $accounts = Account::query()
             ->whereKey($checks->map(fn (BalanceCheck $check) => $accountOf[$check->transaction_id])->filter()->unique()->values()->all())
-            ->get(['id', 'kind', 'credit_limit'])
+            // B5: balanceOf() needs the currency too, to keep a check off an account not in the main one
+            ->get(['id', 'kind', 'credit_limit', 'currency'])
             ->keyBy('id');
 
         $removed = [];
@@ -163,7 +164,8 @@ class BalanceReader
      */
     private function read(callable $scope): int
     {
-        $accounts = Account::query()->get(['id', 'kind', 'credit_limit'])->keyBy('id');
+        // B5: balanceOf() needs the currency too, to keep a check off an account not in the main one
+        $accounts = Account::query()->get(['id', 'kind', 'credit_limit', 'currency'])->keyBy('id');
         $added = 0;
 
         $scope(DB::table('sms')
@@ -356,6 +358,12 @@ class BalanceReader
      */
     private static function balanceOf(Account $account, array $reading): ?float
     {
+        // B5: a bank writes this balance in the main currency, so it can't be what an account in another currency
+        // holds (it would read 3.67x, or whatever the rate is, over) — insert() then skips it, move() removes it
+        if (! $account->isInMainCurrency()) {
+            return null;
+        }
+
         if ($reading['kind'] === SmsBalances::BALANCE) {
             return in_array($account->kind, self::HOLDING, true) ? round($reading['amount'], 3) + 0.0 : null;
         }

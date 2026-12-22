@@ -11,14 +11,13 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { createTransaction } from '@/Api';
 import { createTransfer, transferError } from '@/Api/transfers';
-import { getAppCurrency } from '@/Utils';
+import { mainCurrency } from '@/components/Wallet/format';
 import {
     addTypeOptions,
     brandsFirst,
     canTransfer,
     defaultAccountId,
     naturalDirection,
-    needsReceived,
     toChoices,
     transferPayload,
     transferReady,
@@ -26,6 +25,7 @@ import {
     type PickerBrand,
 } from './addByHand';
 import Segmented from './Segmented';
+import { useReceived } from './useReceived';
 
 interface CreateProps {
     brands: PickerBrand[];
@@ -56,7 +56,6 @@ export default function Create({ brands, showCreate, onClose, onCreate }: Create
     // A transfer's sides; undefined until picked
     const [fromId, setFromId] = useState<number | undefined>(undefined);
     const [toId, setToId] = useState<number | undefined>(undefined);
-    const [received, setReceived] = useState('');
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState<string | null>(null);
 
@@ -66,6 +65,8 @@ export default function Create({ brands, showCreate, onClose, onCreate }: Create
     const shownType: AddType = type === 'transfer' && !canTransfer(accounts) ? 'out' : type;
     const isTransfer = shownType === 'transfer';
     const direction: Direction = shownType === 'transfer' ? 'out' : shownType;
+    // Between two currencies, what arrived: today's rate until typed
+    const received = useReceived(accounts, fromId, toId, amount);
 
     // Opening a fresh form starts on Expense and the account last used; a draft closed by accident keeps what it had
     if (showCreate !== wasOpen) {
@@ -77,16 +78,17 @@ export default function Create({ brands, showCreate, onClose, onCreate }: Create
             setAccountId(lastUsed);
             setFromId(lastUsed ?? undefined);
             setToId(undefined);
-            setReceived('');
+            received.reset();
             setError(null);
         }
     }
 
     const sortedBrands = useMemo(() => brandsFirst(brands, direction), [brands, direction]);
-    const askReceived = isTransfer && needsReceived(accounts, fromId, toId, getAppCurrency());
-    const draft = { fromId, toId, amount, received, createdAt, note };
+    const askReceived = isTransfer && received.ask;
+    const draft = { fromId, toId, amount, received: received.value, createdAt, note };
     const isReady = isTransfer ? transferReady(draft, askReceived) : Number(amount) > 0 && brand !== null && createdAt !== '';
-    const currencyOf = (id: number | undefined) => accounts.find((account) => account.id === id)?.currency ?? getAppCurrency();
+    // Amounts are in their account's currency
+    const currencyOf = (id: number | null | undefined) => accounts.find((account) => account.id === id)?.currency ?? mainCurrency();
 
     const chooseType = (next: AddType) => {
         setType(next);
@@ -114,7 +116,7 @@ export default function Create({ brands, showCreate, onClose, onCreate }: Create
         setType('out');
         setDirectionChosen(false);
         setToId(undefined);
-        setReceived('');
+        received.reset();
     };
 
     const finish = (transaction: unknown) => {
@@ -163,7 +165,7 @@ export default function Create({ brands, showCreate, onClose, onCreate }: Create
                     <Segmented label="Type" options={options} value={shownType} onChange={chooseType} />
 
                     <div>
-                        <Label htmlFor="add-amount">{`Amount (${isTransfer ? currencyOf(fromId) : getAppCurrency()})`}</Label>
+                        <Label htmlFor="add-amount">{`Amount (${currencyOf(isTransfer ? fromId : hasAccounts ? accountId : null)})`}</Label>
                         <Input
                             id="add-amount"
                             type="number"
@@ -227,10 +229,13 @@ export default function Create({ brands, showCreate, onClose, onCreate }: Create
                                         min={0}
                                         step="any"
                                         placeholder="0.00"
-                                        value={received}
+                                        value={received.value}
                                         className="mt-1 font-rounded tabular"
-                                        onChange={(event) => setReceived(event.target.value)}
+                                        onChange={(event) => received.set(event.target.value)}
                                     />
+                                    {received.atRate && (
+                                        <p className="mt-1 text-[12.5px] text-muted-foreground">At today’s rate. Change it to what arrived.</p>
+                                    )}
                                 </div>
                             )}
                         </>

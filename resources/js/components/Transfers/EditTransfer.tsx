@@ -4,14 +4,14 @@ import { format } from 'date-fns';
 import AccountPicker from '@/components/Accounts/AccountPicker';
 import { useOpenAccounts } from '@/components/Accounts/useOpenAccounts';
 import { accountChoices, needsReceived, toChoices } from '@/components/Domain/addByHand';
+import { useReceived } from '@/components/Domain/useReceived';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { SheetDescription, SheetTitle } from '@/components/ui/sheet';
-import { toAmount } from '@/components/Wallet/format';
+import { mainCurrency, toAmount } from '@/components/Wallet/format';
 import { deleteTransfer, transferError, unlinkTransfer, updateTransfer } from '@/Api/transfers';
-import { getAppCurrency } from '@/Utils';
 import { deleteHint, hasBothSides, transferSummary, unlinkHint } from './format';
 import type { TransferLeg } from './types';
 
@@ -43,7 +43,6 @@ export default function EditTransfer({ leg, onDone }: { leg: TransferLeg; onDone
     const [fromId, setFromId] = useState<number | undefined>(transfer.from?.id);
     const [toId, setToId] = useState<number | undefined>(transfer.to?.id);
     const [amount, setAmount] = useState(String(Math.abs(toAmount(transfer.amount))));
-    const [received, setReceived] = useState(String(Math.abs(toAmount(transfer.received_amount ?? transfer.amount))));
     const [createdAt, setCreatedAt] = useState(startDay);
     const [note, setNote] = useState(leg.note ?? '');
     const [busy, setBusy] = useState<Busy>(null);
@@ -55,15 +54,27 @@ export default function EditTransfer({ leg, onDone }: { leg: TransferLeg; onDone
     // Its own accounts stay pickable after they're closed; To never offers From's
     const fromChoices = accountChoices(accounts, transfer.from);
     const toList = toChoices(accountChoices(accounts, transfer.to), fromId);
-    const askReceived = hasFrom && hasTo && needsReceived(accounts, fromId, toId, getAppCurrency());
-    const currencyOf = (id: number | undefined) => accounts.find((account) => account.id === id)?.currency ?? getAppCurrency();
+    // Every account either side can be on, closed ones included, for their currencies
+    const known = accountChoices(fromChoices, transfer.to);
+    // Between two currencies, what arrived: a saved one keeps its own figure, a new pair starts at today's rate
+    const received = useReceived(
+        known,
+        fromId,
+        toId,
+        amount,
+        transfer.received_amount != null && hasFrom && hasTo && needsReceived(known, transfer.from?.id, transfer.to?.id, mainCurrency())
+            ? String(Math.abs(toAmount(transfer.received_amount)))
+            : undefined,
+    );
+    const askReceived = hasFrom && hasTo && received.ask;
+    const currencyOf = (id: number | undefined) => known.find((account) => account.id === id)?.currency ?? mainCurrency();
     const ready =
         Number(amount) > 0 &&
         createdAt !== '' &&
         (!hasFrom || fromId !== undefined) &&
         (!hasTo || toId !== undefined) &&
         (!hasFrom || !hasTo || fromId !== toId) &&
-        (!askReceived || Number(received) > 0);
+        (!askReceived || Number(received.value) > 0);
 
     const chooseFrom = (value: number | null | undefined) => {
         setFromId(value ?? undefined);
@@ -81,7 +92,7 @@ export default function EditTransfer({ leg, onDone }: { leg: TransferLeg; onDone
             from_account_id: hasFrom ? (fromId ?? null) : null,
             to_account_id: hasTo ? (toId ?? null) : null,
             amount: Number(amount),
-            ...(askReceived ? { received_amount: Number(received) } : {}),
+            ...(askReceived ? { received_amount: Number(received.value) } : {}),
             created_at: createdAt,
             // A day left as it is keeps its time; changed to today it sits at this moment (B6)
             ...(createdAt !== startDay && createdAt === today() ? { time: now() } : {}),
@@ -186,10 +197,11 @@ export default function EditTransfer({ leg, onDone }: { leg: TransferLeg; onDone
                             inputMode="decimal"
                             min={0}
                             step="any"
-                            value={received}
+                            value={received.value}
                             className="mt-1 font-rounded tabular"
-                            onChange={(event) => setReceived(event.target.value)}
+                            onChange={(event) => received.set(event.target.value)}
                         />
+                        {received.atRate && <p className="mt-1 text-[12.5px] text-muted-foreground">At today’s rate. Change it to what arrived.</p>}
                     </div>
                 )}
 

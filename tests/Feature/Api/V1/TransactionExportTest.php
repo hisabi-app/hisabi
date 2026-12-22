@@ -56,9 +56,9 @@ class TransactionExportTest extends TestCase
             ->assertDownload('hisabi-transactions-2026-12-19.csv');
 
         $this->assertSame([
-            ['Date', 'Amount (AED)', 'Brand', 'Category', 'Type', 'Note', 'Account', 'Direction', 'Transfer'],
-            ['2026-11-28', '20000.00', 'Acme', 'Salary', 'Income', '', '', 'out', ''],
-            ['2026-12-03', '45.50', 'Carrefour', 'Groceries', 'Spending', 'Weekly shop, milk', '', 'out', ''],
+            ['Date', 'Amount (AED)', 'Brand', 'Category', 'Type', 'Note', 'Account', 'Direction', 'Transfer', 'Currency', 'Amount in currency'],
+            ['2026-11-28', '20000.00', 'Acme', 'Salary', 'Income', '', '', 'out', '', 'AED', '20000.00'],
+            ['2026-12-03', '45.50', 'Carrefour', 'Groceries', 'Spending', 'Weekly shop, milk', '', 'out', '', 'AED', '45.50'],
         ], $this->rows($response->streamedContent()));
     }
 
@@ -69,7 +69,7 @@ class TransactionExportTest extends TestCase
 
         $rows = $this->rows($this->actingAs($this->user)->get('/api/v1/transactions/export')->streamedContent());
 
-        $this->assertSame(['2026-12-01', '12.00', 'NEW MERCHANT', '', '', '', '', 'out', ''], $rows[1]);
+        $this->assertSame(['2026-12-01', '12.00', 'NEW MERCHANT', '', '', '', '', 'out', '', 'AED', '12.00'], $rows[1]);
     }
 
     public function test_a_transaction_without_a_brand_leaves_brand_category_and_type_empty(): void
@@ -78,7 +78,7 @@ class TransactionExportTest extends TestCase
 
         $rows = $this->rows($this->actingAs($this->user)->get('/api/v1/transactions/export')->streamedContent());
 
-        $this->assertSame(['2026-12-02', '9.00', '', '', '', '', '', 'out', ''], $rows[1]);
+        $this->assertSame(['2026-12-02', '9.00', '', '', '', '', '', 'out', '', 'AED', '9.00'], $rows[1]);
     }
 
     public function test_amounts_keep_a_third_decimal_when_there_is_one(): void
@@ -119,10 +119,10 @@ class TransactionExportTest extends TestCase
         $rows = $this->rows($this->actingAs($this->user)->get('/api/v1/transactions/export')->streamedContent());
 
         $this->assertSame([
-            ['Everyday', 'in', ''],
+            ['Everyday', 'in', '', 'AED', '900.00'],
             // An account name that looks like a formula stays text too
-            ["'@Odd account", 'out', ''],
-            ['', 'out', ''],
+            ["'@Odd account", 'out', '', 'AED', '12.00'],
+            ['', 'out', '', 'AED', '7.00'],
         ], array_map(fn (array $row) => array_slice($row, 6), array_slice($rows, 1)));
     }
 
@@ -147,6 +147,6 @@ class TransactionExportTest extends TestCase
     {
         $rows = $this->rows($this->actingAs($this->user)->get('/api/v1/transactions/export')->streamedContent());
 
-        $this->assertSame([['Date', 'Amount (AED)', 'Brand', 'Category', 'Type', 'Note', 'Account', 'Direction', 'Transfer']], $rows);
+        $this->assertSame([['Date', 'Amount (AED)', 'Brand', 'Category', 'Type', 'Note', 'Account', 'Direction', 'Transfer', 'Currency', 'Amount in currency']], $rows);
     }
 }

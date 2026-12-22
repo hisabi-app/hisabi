@@ -1,5 +1,5 @@
 import { expect, it } from '@jest/globals';
-import { daySpent, isMoneyIn, rowAmount, rowLine } from '../transactions';
+import { daySpent, isMoneyIn, rowAmount, rowCurrency, rowLine } from '../transactions';
 
 const item = (amount: number, category: { type: string } | null, brandId: number | null = 1) => ({
     amount,
@@ -70,4 +70,22 @@ it('joins only the parts a row has', () => {
     expect(rowLine('Groceries', 'Everyday', '3 Dec')).toBe('Groceries · Everyday · 3 Dec');
     expect(rowLine('Groceries', null, '3 Dec')).toBe('Groceries · 3 Dec');
     expect(rowLine(undefined, false, '3 Dec')).toBe('3 Dec');
+});
+
+it('daySpent adds up in the app’s currency where the server sends it, as the Ledger does', () => {
+    (window as unknown as { AppCurrency: string }).AppCurrency = 'AED';
+    // 45 USD is 165.26 AED; one with no rate yet counts nothing, as in the totals
+    const inDollars = { ...item(45, { type: 'EXPENSES' }), base_amount: 165.26 };
+    const noRate = { ...item(10, { type: 'EXPENSES' }), base_amount: null };
+
+    expect(daySpent([item(100, { type: 'EXPENSES' }), inDollars, noRate])).toBeCloseTo(265.26, 2);
+});
+
+it('names a row’s currency only when its account is in another one than the app’s', () => {
+    (window as unknown as { AppCurrency: string }).AppCurrency = 'AED';
+
+    expect(rowCurrency({ account: { currency: 'USD' } })).toBe('USD');
+    expect(rowCurrency({ account: { currency: 'AED' } })).toBeNull();
+    expect(rowCurrency({ account: null })).toBeNull();
+    expect(rowCurrency({})).toBeNull();
 });

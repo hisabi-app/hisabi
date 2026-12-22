@@ -1,7 +1,8 @@
 import { Link, usePage } from '@inertiajs/react';
 import { CaretRightIcon } from '@phosphor-icons/react';
 
-import { sidebarAmount } from '@/components/Accounts/format';
+import { sidebarFigure } from '@/components/Accounts/format';
+import { isForeign, moneyIn } from '@/components/Wallet/format';
 import { kindLook } from '@/components/Accounts/kinds';
 import Logo from '@/components/Wallet/Logo';
 import { cn } from '@/lib/utils';
@@ -29,11 +30,19 @@ function SidebarLink({ item, nav }: { item: NavItem; nav: Navigation }) {
                 current ? 'bg-secondary font-semibold' : 'hover:bg-secondary/70',
             )}
         >
-            <Icon size={18} weight={current ? 'fill' : 'regular'} className={current ? 'text-foreground' : 'text-muted-foreground'} aria-hidden="true" />
+            <Icon
+                size={18}
+                weight={current ? 'fill' : 'regular'}
+                className={current ? 'text-foreground' : 'text-muted-foreground'}
+                aria-hidden="true"
+            />
             <span>{item.label}</span>
             {isNew && <span className="size-1.5 rounded-full bg-info" title="New" />}
             {count > 0 && (
-                <span className={cn('ml-auto rounded-full px-1.5 text-[11.5px] font-bold tabular', current ? 'bg-card' : 'bg-secondary')} aria-label={`${count} waiting`}>
+                <span
+                    className={cn('ml-auto rounded-full px-1.5 text-[11.5px] font-bold tabular', current ? 'bg-card' : 'bg-secondary')}
+                    aria-label={`${count} waiting`}
+                >
                     {count}
                 </span>
             )}
@@ -43,6 +52,9 @@ function SidebarLink({ item, nav }: { item: NavItem; nav: Navigation }) {
 
 function AccountLink({ account, current }: { account: NavAccount; current: boolean }) {
     const Icon = kindLook(account.kind).icon;
+    // In the app's currency, so the list adds up; one in another currency says its own amount on hover
+    const figure = sidebarFigure(account);
+    const own = isForeign(account.currency) ? moneyIn(account.shown, account.currency, 2) : undefined;
 
     return (
         <Link
@@ -53,11 +65,20 @@ function AccountLink({ account, current }: { account: NavAccount; current: boole
                 current ? 'bg-secondary font-semibold' : 'hover:bg-secondary/70',
             )}
         >
-            <Icon size={18} weight={current ? 'fill' : 'regular'} className={cn('shrink-0', current ? 'text-foreground' : 'text-muted-foreground')} aria-hidden="true" />
+            <Icon
+                size={18}
+                weight={current ? 'fill' : 'regular'}
+                className={cn('shrink-0', current ? 'text-foreground' : 'text-muted-foreground')}
+                aria-hidden="true"
+            />
             <span className="min-w-0 truncate">{account.name}</span>
             {/* The words are on its page and in Needs you; here it's only a nudge */}
             {account.attention && <span className="size-1.5 shrink-0 rounded-full bg-info" role="img" aria-label="Needs a look" />}
-            <span className="ml-auto shrink-0 pl-1 text-[12.5px] font-semibold font-rounded tabular">{sidebarAmount(account.shown, account.is_debt)}</span>
+            <span className="ml-auto shrink-0 pl-1 text-[12.5px] font-semibold font-rounded tabular" title={own}>
+                {/* No rate yet: its own amount, with its code so it isn't read as the app's */}
+                {figure.currency && <small className="mr-1 text-[10.5px] font-semibold text-muted-foreground">{figure.currency}</small>}
+                {figure.text}
+            </span>
         </Link>
     );
 }
@@ -100,7 +121,10 @@ export default function Sidebar({ nav, user }: SidebarProps) {
     const accounts = nav.accounts;
 
     return (
-        <aside className="fixed inset-y-3 left-3 z-30 hidden w-[224px] flex-col rounded-2xl bg-card px-2.5 pt-3.5 pb-2 shadow-float md:flex" aria-label="Main">
+        <aside
+            className="fixed inset-y-3 left-3 z-30 hidden w-[224px] flex-col rounded-2xl bg-card px-2.5 pt-3.5 pb-2 shadow-float md:flex"
+            aria-label="Main"
+        >
             <Link href="/" className="mb-3 self-start rounded-lg px-1" aria-label="Home">
                 <Logo className="-my-0.5 h-10" />
             </Link>

@@ -98,6 +98,29 @@ it('shows a card’s payment due soon in place of its due day', () => {
     expect(screen.getByRole('link')).toHaveAttribute('href', '/accounts/3');
 });
 
+it('shows an account in another currency in its own, with what that is in the app’s muted under it', () => {
+    (window as unknown as { AppCurrency: string }).AppCurrency = 'AED';
+    render(
+        <AccountRow
+            account={account({ name: 'Wise', currency: 'USD', numbers: [], shown: 18400, balance: 18400, rate: 3.6725, balance_main: 67574 })}
+        />,
+    );
+
+    const own = screen.getByText('18,400.00');
+    expect(own).toHaveTextContent(/^USD\s?18,400.00$/);
+    expect(screen.getByText('AED 67,574.00')).toHaveClass('text-muted-foreground');
+});
+
+it('says a foreign account has no rate yet under its own amount', () => {
+    (window as unknown as { AppCurrency: string }).AppCurrency = 'AED';
+    render(<AccountRow account={account({ name: 'Kuwait', currency: 'KWD', shown: 1250, balance: 1250, rate: null, balance_main: null })} />);
+
+    expect(screen.getByText('1,250.00')).toHaveTextContent(/^KWD\s?1,250.00$/);
+    expect(screen.getByText('No rate yet')).toBeVisible();
+    // Its line still says what it says
+    expect(screen.getByText('••5678')).toBeVisible();
+});
+
 it('draws the kind on ink, never a category color', () => {
     render(<KindTile kind="loan" />);
 

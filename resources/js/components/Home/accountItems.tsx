@@ -1,11 +1,11 @@
-import { BankIcon, CreditCardIcon } from '@phosphor-icons/react';
+import { BankIcon, CoinsIcon, CreditCardIcon } from '@phosphor-icons/react';
 
 import { dayLabel, dueBy, dueIn, signedAmount } from '@/components/Accounts/format';
 import KindTile from '@/components/Accounts/KindTile';
 import type { AccountKind } from '@/components/Accounts/types';
 import { amount } from '@/components/Wallet/format';
 import type { NeedsYouItem } from './NeedsYou';
-import type { DueSoon, NewNumber, OffBy } from './types';
+import type { DueSoon, NewNumber, NoRate, OffBy } from './types';
 
 // More new numbers than this fold into one item, as new brands do
 const SHOWN_NUMBERS = 3;
@@ -34,6 +34,12 @@ export const offByTitle = (item: OffBy) => `${item.account.name} is off by ${amo
 
 // "The bank said 12,410.00 on 3 Dec"
 export const offByDetail = (item: OffBy, today = new Date()) => `The bank said ${signedAmount(item.bank, 2)} on ${dayLabel(item.day, today)}`;
+
+// "No rate for KWD"
+export const noRateTitle = (item: NoRate) => `No rate for ${item.currency}`;
+
+// Where Needs you's Set goes: Settings, at its exchange rates
+export const RATES_HREF = '/settings#rates';
 
 // The account's own tile; the title already names it
 function AccountTile({ kind }: { kind: AccountKind }) {
@@ -132,6 +138,32 @@ export function offByItems(
         detail: offByDetail(item, today),
         action: 'Review',
         onAction: () => onReview(item),
+    }));
+}
+
+// Quiet, like the other "fix this" rows
+function NoRateTile() {
+    return (
+        <span
+            className="grid size-9 place-items-center rounded-[10px] bg-secondary text-muted-foreground ring-1 ring-border ring-inset"
+            aria-hidden="true"
+        >
+            <CoinsIcon size={18} weight="bold" />
+        </span>
+    );
+}
+
+// A currency accounts are in with no rate at all: its accounts stay out of net worth until one is typed in Settings
+export function noRateItems(noRate: { count: number; items: NoRate[] } | undefined, onSet: (item: NoRate) => void): NeedsYouItem[] {
+    if (!noRate || noRate.count === 0) return [];
+
+    return noRate.items.map((item) => ({
+        key: `no-rate-${item.currency}`,
+        tile: <NoRateTile />,
+        title: noRateTitle(item),
+        detail: 'Type one so its accounts count in net worth',
+        action: 'Set',
+        onAction: () => onSet(item),
     }));
 }
 

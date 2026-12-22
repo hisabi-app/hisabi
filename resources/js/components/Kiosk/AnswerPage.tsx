@@ -78,6 +78,7 @@ function Card({ card, alone }: { card: AnswerCard; alone: boolean }) {
                     label={card.label}
                     total={card.total}
                     comparison={card.comparison}
+                    currency={card.currency}
                     // The line is what was asked for, so it takes the room it can
                     maxChartHeight={170}
                     chart={
@@ -130,7 +131,10 @@ function TransactionsCard({ label, rows }: { label: string; rows: TransactionRow
                                         {format(parseISO(row.date), 'EEE d MMM')}
                                     </span>
                                 </span>
-                                <span className="text-[1.3em] font-semibold font-rounded tabular">{amount(row.amount, 2)}</span>
+                                {/* Only set for a no-rate account's row, so it doesn't read as the main currency's amount */}
+                                <span className="text-[1.3em] font-semibold font-rounded tabular">
+                                    {row.currency ? `${row.currency} ${amount(row.amount, 2)}` : amount(row.amount, 2)}
+                                </span>
                             </li>
                         );
                     })}

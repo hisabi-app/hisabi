@@ -3,6 +3,7 @@ import {
     compareWithLastMonth,
     hasHeardSpeech,
     isNight,
+    latestMoney,
     listenStep,
     msUntilDailyReload,
     startListening,
@@ -22,7 +23,13 @@ const budget = (id, amount, spent, elapsed = 43) => ({
 });
 
 it('toKioskBudgets puts budgets that need attention first', () => {
-    const budgets = toKioskBudgets([budget(1, 3000, 1180), budget(2, 1100, 1100), budget(3, 2000, '2,240.00'), budget(4, 1500, 920), budget(5, 600, 210)]);
+    const budgets = toKioskBudgets([
+        budget(1, 3000, 1180),
+        budget(2, 1100, 1100),
+        budget(3, 2000, '2,240.00'),
+        budget(4, 1500, 920),
+        budget(5, 600, 210),
+    ]);
 
     expect(budgets.map(({ id, status }) => [id, status])).toEqual([
         [3, 'over'],
@@ -47,6 +54,13 @@ it('compareWithLastMonth rounds the difference', () => {
 
 it('compareWithLastMonth skips the comparison without spending last month', () => {
     expect(compareWithLastMonth(1200, 0)).toBeNull();
+});
+
+it('latestMoney reads the amount in its own account’s currency, the app’s without one', () => {
+    expect(latestMoney({ amount: '20.000', account: { currency: 'USD' } }, 'AED')).toEqual({ currency: 'USD', amount: 20 });
+    expect(latestMoney({ amount: 73.45, account: null }, 'AED')).toEqual({ currency: 'AED', amount: 73.45 });
+    // An older server that doesn't send the account yet
+    expect(latestMoney({ amount: 73.45 }, 'AED')).toEqual({ currency: 'AED', amount: 73.45 });
 });
 
 it('msUntilDailyReload waits until the next 4am', () => {
@@ -172,8 +186,28 @@ it('trendDomain starts totals at zero and keeps a balance close around its value
 
 it('toKioskGoals reads amounts that arrive as strings and keeps the status', () => {
     const [goal] = toKioskGoals([
-        { id: 7, name: 'Rainy day', amount: '10000.000', progress: '6,500.50', status: 'behind', behind_by: 900, short_by: 0, color: 'green', icon: null },
+        {
+            id: 7,
+            name: 'Rainy day',
+            amount: '10000.000',
+            progress: '6,500.50',
+            status: 'behind',
+            behind_by: 900,
+            short_by: 0,
+            color: 'green',
+            icon: null,
+        },
     ]);
 
-    expect(goal).toEqual({ id: 7, name: 'Rainy day', amount: 10000, progress: 6500.5, status: 'behind', behindBy: 900, shortBy: 0, color: 'green', icon: null });
+    expect(goal).toEqual({
+        id: 7,
+        name: 'Rainy day',
+        amount: 10000,
+        progress: 6500.5,
+        status: 'behind',
+        behindBy: 900,
+        shortBy: 0,
+        color: 'green',
+        icon: null,
+    });
 });

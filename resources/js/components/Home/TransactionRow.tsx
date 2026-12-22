@@ -5,7 +5,7 @@ import TransferTile from '@/components/Transfers/TransferTile';
 import type { TransferLeg } from '@/components/Transfers/types';
 import Tile from '@/components/Wallet/Tile';
 import { cn } from '@/lib/utils';
-import { isMoneyIn, rowAmount, rowLine } from '@/Utils/transactions';
+import { isMoneyIn, rowAmount, rowCurrency, rowLine } from '@/Utils/transactions';
 import { shortDate } from './dates';
 import type { Transaction } from './types';
 
@@ -19,6 +19,11 @@ interface TransactionRowProps {
 }
 
 const grid = 'grid grid-cols-[36px_minmax(0,1fr)_auto] items-center gap-x-3 py-2.5';
+
+// An amount in another currency than the app's says which, as a small muted prefix
+export function CurrencyCode({ code }: { code: string | null }) {
+    return code ? <small className="mr-1 text-[11px] font-semibold text-muted-foreground">{code}</small> : null;
+}
 
 // One row for the whole transfer: grey arrows, "Everyday → Travel card", "Card payment · 1 Dec", and the amount muted with
 // no sign (money moved, nothing spent). A leg still waiting for its other side asks where it went.
@@ -35,6 +40,7 @@ function TransferRow({ leg, onOpen }: { leg: TransferLeg; onOpen?: (leg: Transfe
                 {question ? ` · ${rest}` : rest}
             </span>
             <span className="col-start-3 row-span-2 row-start-1 block text-right text-sm font-semibold text-muted-foreground font-rounded tabular">
+                <CurrencyCode code={rowCurrency(leg)} />
                 {transferAmount(leg)}
             </span>
         </>
@@ -94,6 +100,7 @@ export default function TransactionRow({ transaction, hideCategory, onChooseCate
                 {lead ? ` · ${rest}` : rest}
             </p>
             <p className={cn('col-start-3 row-span-2 row-start-1 text-right text-sm font-semibold font-rounded tabular', moneyIn && 'text-success')}>
+                <CurrencyCode code={rowCurrency(transaction)} />
                 {rowAmount(transaction)}
             </p>
         </div>

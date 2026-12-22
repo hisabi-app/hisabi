@@ -18,7 +18,9 @@ use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 #[Description(
     'Every account the owner keeps in Hisabi (current, savings, cash, credit card, investment, property or loan), open ones first: '
     . 'its id (for the account tools, and the account of a transaction), name, kind, group, currency, balance now as its bank shows it '
-    . '(what it holds, or for a card or a loan what\'s owed: is_debt says which), the card and account numbers its SMS carry, the card\'s '
+    . '(what it holds, or for a card or a loan what\'s owed: is_debt says which), in its own currency, and balance_main, the same in the '
+    . 'owner\'s main currency (the answer\'s currency) at today\'s rate (null while its currency has no rate, when it\'s left out of net '
+    . 'worth), the card and account numbers its SMS carry, the card\'s '
     . 'limit, statement and due days, whether it\'s left out of net worth, and the day it closed (null while open). An open account '
     . 'also says off_by when its bank said a different balance than Hisabi adds up to in the last 60 days (the latest: day, the '
     . 'bank\'s and Hisabi\'s balance, bank minus Hisabi) and due when a card\'s payment is due within 5 days (amount and day), '

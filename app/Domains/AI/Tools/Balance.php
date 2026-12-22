@@ -71,11 +71,14 @@ class Balance extends LookupTool
 
         $card = $balance['total'] != 0 || $balance['month_start'] != 0
             ? $cards->add(AnswerCards::TREND, [
-                'label' => $account->isDebt() ? "Owed on {$account->name}" : $account->name,
+                // An account in another currency says so: its line is in that currency
+                'label' => ($account->isDebt() ? "Owed on {$account->name}" : $account->name) . ($account->isInMainCurrency() ? '' : " ({$account->currency})"),
                 'total' => $balance['total'],
                 'comparison' => $comparison,
                 'points' => $balance['points'],
                 'running' => true,
+                // So AmountCard shows the account's own currency instead of assuming the app's
+                'currency' => $account->isInMainCurrency() ? null : $account->currency,
             ])
             : null;
 
@@ -83,6 +86,8 @@ class Balance extends LookupTool
             'card' => $card,
             'account' => $account->name,
             'owed' => $account->isDebt(),
+            // The balance, the change and the month ends are in the account's own currency
+            'currency' => $account->currency,
             'balance' => $balance['total'],
             'change_this_month' => $lookup->describe($comparison),
             'month_ends' => $balance['points'],
