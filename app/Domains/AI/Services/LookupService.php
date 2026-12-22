@@ -150,6 +150,13 @@ class LookupService
             Ledger::DAY
         );
 
+        // With no category or brand, money moved into a savings/investment account counts too, so the points add up to total()'s putAside figure
+        if ($category === null && $brand === null && ($kind = Ledger::PUT_ASIDE[self::TYPES[$type]] ?? null) !== null) {
+            foreach ($this->ledger->movedIntoByDay($kind, $from->copy()->startOfDay(), $to) as $day => $amount) {
+                $daily[$day] = ($daily[$day] ?? 0) + $amount;
+            }
+        }
+
         return array_map(fn (array $period) => [
             ...$period,
             'value' => round((float) $daily->filter(fn ($total, $day) => $day >= $period['start'] && $day <= $period['end'])->sum(), 2),

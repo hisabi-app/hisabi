@@ -6,6 +6,7 @@ use App\Domains\Account\Models\Account;
 use App\Domains\AI\Mcp\HisabiServer;
 use App\Domains\AI\Mcp\Tools\CreateCategory;
 use App\Domains\AI\Mcp\Tools\Spending;
+use App\Domains\AI\Mcp\Tools\Trend;
 use App\Domains\AI\Mcp\Tools\UpdateCategory;
 use App\Domains\AI\Services\LookupService;
 use App\Domains\Brand\Models\Brand;
@@ -15,6 +16,7 @@ use App\Domains\Transfer\Services\TransferService;
 use App\Models\User;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Tests\Feature\AI\Mcp\ActsAsAnAiApp;
 use Tests\TestCase;
 
@@ -140,6 +142,25 @@ class SavingsAsAccountsTest extends TestCase
         HisabiServer::tool(Spending::class, ['category' => 'Saving', 'from' => '2026-12-01', 'to' => '2026-12-20'])
             ->assertOk()
             ->assertStructuredContentPath('total', 250);
+    }
+
+    public function test_ask_trend_agrees_with_spending_after_a_brand_moves_to_an_account(): void
+    {
+        $this->connect('Claude');
+        $everyday = Account::factory()->create(['name' => 'Everyday', 'kind' => Account::CURRENT, 'currency' => 'AED']);
+        $rainy = Account::factory()->create(['name' => 'Rainy day', 'kind' => Account::SAVINGS, 'currency' => 'AED']);
+        $carFund = Brand::factory()->create(['name' => 'Car Fund', 'category_id' => Category::factory()->create(['name' => 'Saving', 'type' => Category::SAVINGS])->id]);
+        foreach (['2026-09-03', '2026-10-03', '2026-11-03'] as $day) {
+            Transaction::query()->create(['amount' => 1000, 'brand_id' => $carFund->id, 'created_at' => "$day 09:00:00", 'account_id' => $everyday->id, 'direction' => Transaction::OUT]);
+        }
+
+        // Once Car Fund's transactions become transfers into Rainy day, trend's category-only sum used to go quiet while spending still saw them
+        DB::transaction(fn () => app(TransferService::class)->moveBrand($carFund->id, $rainy->id, 'untracked'));
+
+        HisabiServer::tool(Spending::class, ['type' => 'savings', 'from' => '2026-09-01', 'to' => '2026-11-30'])
+            ->assertOk()->assertStructuredContentPath('total', 3000);
+        HisabiServer::tool(Trend::class, ['type' => 'savings', 'from' => '2026-09-01', 'to' => '2026-11-30', 'step' => 'month'])
+            ->assertOk()->assertStructuredContentPath('total', 3000);
     }
 
     public function test_no_new_savings_or_investment_category_once_an_open_account_exists(): void
