@@ -14,6 +14,8 @@ use App\Domains\Brand\Models\Brand;
 use App\Domains\Category\Models\Category;
 use App\Domains\Sms\Models\Sms;
 use App\Domains\Transaction\Models\Transaction;
+use App\Domains\Transfer\Models\Transfer;
+use App\Domains\Transfer\Services\TransferService;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Str;
@@ -436,6 +438,25 @@ class TransactionToolsTest extends TestCase
         HisabiServer::tool(DeleteTransaction::class, [])->assertHasErrors(['Give the transaction\'s id']);
     }
 
+    // B2: deleting one side of a transfer would leave the other leg behind, so a later settle could pay it again
+    public function test_delete_transaction_refuses_a_leg_at_preview_with_no_confirmation_id(): void
+    {
+        $transfer = app(TransferService::class)->create(
+            Account::factory()->create(['name' => 'Everyday'])->id,
+            Account::factory()->create(['name' => 'Savings'])->id,
+            100,
+            null,
+            '2026-12-03'
+        );
+
+        HisabiServer::tool(DeleteTransaction::class, ['id' => $transfer->out_transaction_id])
+            ->assertHasErrors(['This is one side of a transfer between your accounts; change or delete the transfer in Hisabi.']);
+
+        // Refused before PendingDeletes::hold(), so no confirmation id was ever handed out for this leg
+        $this->assertNotNull(Transaction::find($transfer->out_transaction_id));
+        $this->assertNull($this->lastChange());
+    }
+
     public function test_confirm_delete_deletes_it_once(): void
     {
         $transaction = $this->transaction($this->cornerShop, 45, ['created_at' => '2026-12-03 18:42:05']);
@@ -499,6 +520,34 @@ class TransactionToolsTest extends TestCase
         HisabiServer::tool(ConfirmDelete::class, ['confirmation_id' => $confirmation])
             ->assertHasErrors(["That transaction has changed since: it's now 54.00 at Corner Shop on 2026-12-20."]);
         $this->assertNotNull($transaction->fresh());
+        $this->assertNull($this->lastChange());
+    }
+
+    // B2: it may have become a leg after the preview (linked into a transfer in Hisabi in the meantime); confirm
+    // must refuse too, or a later settle could pay the same card twice
+    public function test_confirm_delete_refuses_once_the_transaction_became_a_leg_since_the_preview(): void
+    {
+        $transaction = $this->transaction($this->cornerShop, 45, ['created_at' => '2026-12-03 18:42:05']);
+        $confirmation = $this->askToDelete($transaction);
+
+        $account = Account::factory()->create(['name' => 'Everyday']);
+        $other = Account::factory()->create(['name' => 'Savings']);
+        $counterpart = Transaction::factory()->create([
+            'account_id' => $other->id,
+            'direction' => Transaction::IN,
+            'amount' => 45,
+            'brand_id' => null,
+            'created_at' => $transaction->created_at,
+        ]);
+        $transaction->update(['account_id' => $account->id]);
+        app(TransferService::class)->link($transaction->id, $counterpart->id);
+
+        HisabiServer::tool(ConfirmDelete::class, ['confirmation_id' => $confirmation])
+            ->assertHasErrors(['This is one side of a transfer between your accounts; change or delete the transfer in Hisabi.']);
+
+        $this->assertNotNull($transaction->fresh());
+        $this->assertTrue($transaction->fresh()->isLeg());
+        $this->assertNotNull(Transfer::sole());
         $this->assertNull($this->lastChange());
     }
 

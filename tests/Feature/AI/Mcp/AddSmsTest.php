@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\AI\Mcp;
 
+use App\Domains\Account\Models\Account;
 use App\Domains\AI\Mcp\HisabiServer;
 use App\Domains\AI\Mcp\Tools\AddSms;
 use App\Domains\AI\Mcp\Tools\UndoChange;
@@ -11,6 +12,7 @@ use App\Domains\Category\Models\Category;
 use App\Domains\Sms\Models\Sms;
 use App\Domains\Sms\Services\SmsService;
 use App\Domains\Transaction\Models\Transaction;
+use App\Domains\Transfer\Models\Transfer;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Str;
@@ -252,5 +254,84 @@ class AddSmsTest extends TestCase
         HisabiServer::tool(UndoChange::class, ['group' => $group])->assertOk();
 
         $this->assertEquals($before, $this->snapshot());
+    }
+
+    // B1: a card payment reads only its own (out) leg from the SMS, but also makes the card's own (in) leg and
+    // the transfer linking them; undo must refuse rather than delete the out leg and leave the card paid down
+    public function test_undoing_a_card_payment_that_also_made_the_cards_own_leg_is_refused(): void
+    {
+        Account::factory()->create(['name' => 'Travel card', 'kind' => Account::CREDIT_CARD, 'numbers' => ['3390']]);
+
+        $group = $this->value(HisabiServer::tool(AddSms::class, [
+            'messages' => ['CREDIT CARD PAYMENT for 5xxxxxxxxxxx3390 via MOBAPP of AED 640.00 was debited from 11/03/2026 08:30.'],
+            'date' => '2026-12-20',
+        ])->assertOk(), 'change.group');
+
+        $this->assertSame(1, Sms::count());
+        $this->assertSame(2, Transaction::count());
+        $transfer = Transfer::sole();
+
+        HisabiServer::tool(UndoChange::class, ['group' => $group])->assertHasErrors(['is used by other transfers now.']);
+
+        $this->assertSame(1, Sms::count());
+        $this->assertSame(2, Transaction::count());
+        $this->assertSame($transfer->id, Transfer::sole()->id);
+        $this->assertSame($transfer->out_transaction_id, Transfer::sole()->out_transaction_id);
+        $this->assertSame($transfer->in_transaction_id, Transfer::sole()->in_transaction_id);
+    }
+
+    // B1: a FAB credit links to an earlier waiting leg from another account; undo must refuse rather than
+    // remove the FAB leg it logged and leave that earlier leg one-sided again
+    public function test_undoing_a_fab_credit_that_linked_an_earlier_waiting_leg_is_refused(): void
+    {
+        $dib = Account::factory()->create(['name' => 'DIB Current', 'numbers' => ['7315']]);
+        Account::factory()->create(['name' => 'FAB Savings', 'kind' => Account::SAVINGS, 'numbers' => ['6612']]);
+
+        $waiting = Transaction::factory()->create([
+            'kind' => Transaction::TRANSFER,
+            'direction' => Transaction::OUT,
+            'account_id' => $dib->id,
+            'brand_id' => null,
+            'amount' => 2000,
+            'note' => null,
+            'created_at' => '2026-12-18 10:00:00',
+        ]);
+
+        $group = $this->value(HisabiServer::tool(AddSms::class, [
+            'messages' => ['An amount of AED 2,000.00 has been credited to your FAB account XXXX6612 on 19/12/2026 .Your balance is AED 12,000.00'],
+            'date' => '2026-12-19',
+        ])->assertOk(), 'change.group');
+
+        $this->assertSame(2, Transaction::count());
+        $transfer = Transfer::sole();
+        $this->assertSame($waiting->id, $transfer->out_transaction_id);
+
+        HisabiServer::tool(UndoChange::class, ['group' => $group])->assertHasErrors(['is used by other transfers now.']);
+
+        $this->assertSame(2, Transaction::count());
+        $this->assertSame(1, Transfer::count());
+        $this->assertSame($waiting->id, Transfer::sole()->out_transaction_id);
+        $this->assertSame($transfer->in_transaction_id, Transfer::sole()->in_transaction_id);
+        $this->assertNotNull($waiting->fresh());
+    }
+
+    // B1 control: a leg with no other side (no transfer row at all) still undoes cleanly, as before
+    public function test_undoing_a_leg_that_never_found_its_other_side_still_undoes_cleanly(): void
+    {
+        Account::factory()->create(['name' => 'DIB Current', 'numbers' => ['7315']]);
+        $before = $this->snapshot();
+
+        $group = $this->value(HisabiServer::tool(AddSms::class, [
+            'messages' => ['AED 500.00 has been drawn from A/C No. 002-100-731XXXX-02 as OWN ACCOUNT TRNSFER. Available balance is  9,000.00'],
+            'date' => '2026-12-20',
+        ])->assertOk(), 'change.group');
+
+        $this->assertSame(1, Transaction::count());
+        $this->assertSame(0, Transfer::count());
+
+        HisabiServer::tool(UndoChange::class, ['group' => $group])->assertOk();
+
+        $this->assertEquals($before, $this->snapshot());
+        $this->assertSame(0, Transaction::count());
     }
 }
