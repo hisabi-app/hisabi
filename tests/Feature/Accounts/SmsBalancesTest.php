@@ -55,6 +55,12 @@ class SmsBalancesTest extends TestCase
             'FAB credit' => ['An amount of AED 6.40 has been credited to your FAB account XXXX1234 on 30/04/2026 .Your balance is AED 10,006.40', 'balance', 10006.40],
             'FAB remittance' => ["Inward Remittance \nAccount XXXX1234 \nDate 30/04/2026 \nCredit  \nAED 430.00\nBalance AED 10,430.00", 'balance', 10430],
             'another bank, lower case' => ['Dear Customer, AED 1,850.00 has been credited to your account 012XXX34XXX56 towards instant transfer. The available balance is AED 4,760.00.', 'balance', 4760],
+            'NBD account credit' => ['AED 9,876.54 has been credited to account 101XXX12XXX01. Current balance is AED 12,345.67. Credits post cut-offs will be available next day.', 'balance', 12345.67],
+            'NBD transfer in' => ['AED 500.00 has been transferred to your account 101XXX12XXX01. The available balance is AED 2,345.67.', 'balance', 2345.67],
+            'NBD telegraphic transfer' => ['AED 700.00 has been deducted from your account  101XXX12XXX01 for issuance of Telegraphic Transfer. The available balance is AED 3,456.78.', 'balance', 3456.78],
+            'NBD direct debit' => ['AED 2,310.00 has been debited from your account no. 101XXX12XXX01 DDR-1234XXX56XXX-78. The available balance is AED 4,567.89.', 'balance', 4567.89],
+            'Emirates Islamic refund' => ['Dear Customer, Amount of AED 63.40 from Amazon Retail has been credited to your card ending 1234. Available Limit is AED 9,412.35.', 'available', 9412.35],
+            'DIB inward transfer' => ['AED 1,250.00 has been credited to your a/c 002-100-4567XXX-02 as INWARD UAE FUNDS TRANSFER IPI. Available balance is  21,904.18', 'balance', 21904.18],
         ];
 
         foreach ($messages as $bank => [$message, $kind, $amount]) {

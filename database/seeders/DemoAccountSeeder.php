@@ -2,6 +2,7 @@
 
 namespace Database\Seeders;
 
+use App\Contracts\SmsTransactionProcessor;
 use App\Domains\Account\Models\Account;
 use App\Domains\Account\Models\BalanceCheck;
 use App\Domains\Account\Services\BalanceReader;
@@ -22,7 +23,8 @@ class DemoAccountSeeder extends Seeder
      * The demo's accounts, all invented (names, numbers, limits and balances): the repo is public.
      */
     private const ACCOUNTS = [
-        'everyday' => ['name' => 'Everyday', 'kind' => Account::CURRENT, 'numbers' => ['4821', '1290'], 'start' => 12000],
+        // 101 is what its bank's SMS show of the account number ("101XXX48XXX21"); 4821 is its debit card
+        'everyday' => ['name' => 'Everyday', 'kind' => Account::CURRENT, 'numbers' => ['4821', '1290', '101'], 'start' => 12000],
         'rainy' => ['name' => 'Rainy day', 'kind' => Account::SAVINGS, 'numbers' => ['7730'], 'start' => 20000],
         'travel' => ['name' => 'Travel card', 'kind' => Account::CREDIT_CARD, 'numbers' => ['9048'], 'credit_limit' => 30000, 'statement_day' => 24, 'due_day' => 15, 'start' => 0],
         'cashback' => ['name' => 'Cashback card', 'kind' => Account::CREDIT_CARD, 'numbers' => ['3307'], 'credit_limit' => 15000, 'statement_day' => 5, 'due_day' => 28, 'start' => 0],
@@ -37,6 +39,10 @@ class DemoAccountSeeder extends Seeder
 
     // What the bank's SMS on one day says the current account holds, against what Hisabi adds up to (invented)
     private const OFF_BY = -23.40;
+
+    // Money in from another bank, read from its SMS, that waits for its other side; and cash taken out at an ATM (invented)
+    private const CREDITED = 1850;
+    private const WITHDRAWN = 300;
 
     // The index fund's dollars in the main currency (the dirham's peg); the demo never asks a rates service
     private const USD_RATE = 3.6725;
@@ -375,7 +381,10 @@ class DemoAccountSeeder extends Seeder
      * Bank SMS for the latest purchases on the current account and the travel card, each with the balance the bank
      * would write after it, read into balance checks the way a synced SMS is: they match, except the current
      * account's on one day a few days back, which says 23.40 less than Hisabi adds up to (Needs you: "off by").
-     * Oldest first, so each balance is worked out with the checks before it.
+     * Two more come through the SMS pipeline itself, as a synced message does: money credited from another bank,
+     * a leg waiting for its other side (Needs you: "Where did it come from?"), and a cash withdrawal, which lands at
+     * the Cash brand by its "Cash Withdrawal" alias. Oldest first, so each balance is worked out with the checks
+     * before it.
      */
     private function readBalancesFromSms(): void
     {
@@ -403,7 +412,28 @@ class DemoAccountSeeder extends Seeder
         // The current account's last purchase at least four days ago is where the bank says otherwise
         $off = $purchases->where('account_id', $everyday->id)->filter(fn (Transaction $transaction) => $transaction->created_at->lte(now()->subDays(4)))->last();
 
-        foreach ($purchases as $transaction) {
+        // The messages read through the pipeline, each given the balance the bank would write after it
+        $synced = collect([
+            [now()->subDays(5)->setTime(13, 42, 10), self::CREDITED, fn (string $balance) => 'Dear Customer, AED ' . number_format(self::CREDITED, 2) . " has been credited to your account 101XXX48XXX21 towards instant transfer. The available balance is AED {$balance}."],
+            [now()->subDays(3)->setTime(18, 7, 45), -self::WITHDRAWN, fn (string $balance) => 'Cash Withdrawal of AED ' . number_format(self::WITHDRAWN, 2) . " with Debit Card ending 4821 at EXAMPLE BANK ATM, DUBAI. Avl Bal is AED {$balance}."],
+        ]);
+
+        $timeline = $purchases
+            ->map(fn (Transaction $transaction) => [$transaction->created_at, $transaction])
+            ->concat($synced->map(fn (array $message) => [$message[0], $message]))
+            ->sortBy(fn (array $item) => $item[0]->format('Y-m-d H:i:s'))
+            ->values();
+
+        foreach ($timeline as [$at, $transaction]) {
+            if (is_array($transaction)) {
+                [, $flow, $body] = $transaction;
+                $balance = number_format($ledger->balanceAt($everyday, $at) + $flow, 2);
+
+                app(SmsTransactionProcessor::class)->processMessage($body($balance), $at->format('Y-m-d H:i:s'), ['sender' => 'EmiratesNBD', 'received_at' => $at]);
+
+                continue;
+            }
+
             $card = $transaction->account_id === $travel->id;
             $account = $card ? $travel : $everyday;
             $shown = $account->toShown($ledger->balanceAt($account, $transaction->created_at, $transaction->id)) + ($transaction->is($off) ? self::OFF_BY : 0);
@@ -486,6 +516,8 @@ class DemoAccountSeeder extends Seeder
             ['name' => 'West Zone'],
             ['name' => 'Choithrams'],
             ['name' => 'Waitrose'],
+            // Cash from the ATM, mostly spent at the market; the alias catches the bank's cash withdrawal SMS
+            ['name' => 'Cash', 'aliases' => ['Cash Withdrawal']],
         ]);
 
         return $category;
