@@ -132,6 +132,68 @@ class TransactionAccountToolsTest extends TestCase
         $this->assertSame('out', $transaction->fresh()->direction);
     }
 
+    public function test_an_sms_backed_direction_is_the_banks_own_fact_and_never_follows_the_brand(): void
+    {
+        $transaction = Transaction::factory()->create([
+            'brand_id' => $this->employer->id,
+            'account_id' => $this->everyday->id,
+            'direction' => Transaction::IN,
+            'amount' => 9000,
+            'note' => null,
+            'created_at' => '2026-12-01 10:00:00',
+        ]);
+        Sms::create([
+            'body' => 'Salary of AED 9,000.00 has been credited into your account',
+            'meta' => ['body' => '{brand} of AED {amount} has been credited into ', 'data' => ['brand' => 'Salary', 'amount' => '9,000.00']],
+            'transaction_id' => $transaction->id,
+        ]);
+
+        // Moved to a spending brand, the SMS's own "in" stays: a brand, with or without a category, says nothing about an SMS's direction
+        HisabiServer::tool(UpdateTransaction::class, ['id' => $transaction->id, 'brand' => 'Corner Shop'])
+            ->assertOk()
+            ->assertStructuredContentPaths(['transaction.brand' => 'Corner Shop', 'transaction.direction' => 'in']);
+
+        $this->assertSame('in', $transaction->fresh()->direction);
+    }
+
+    public function test_a_hand_made_transaction_moved_to_a_new_uncategorized_brand_keeps_its_direction(): void
+    {
+        $transaction = Transaction::factory()->create([
+            'brand_id' => $this->employer->id,
+            'account_id' => $this->everyday->id,
+            'direction' => Transaction::IN,
+            'amount' => 500,
+            'note' => null,
+            'created_at' => '2026-12-01 10:00:00',
+        ]);
+
+        // "Acme Salary" doesn't exist yet: brandNamed() makes it without a category, which can't say which way the money moved
+        HisabiServer::tool(UpdateTransaction::class, ['id' => $transaction->id, 'brand' => 'Acme Salary'])
+            ->assertOk()
+            ->assertStructuredContentPaths(['transaction.brand' => 'Acme Salary', 'new_brand' => true, 'transaction.direction' => 'in']);
+
+        $this->assertSame('in', $transaction->fresh()->direction);
+        $this->assertNull(Brand::where('name', 'Acme Salary')->sole()->category_id);
+    }
+
+    public function test_moving_an_unmatched_transaction_onto_an_account_recovers_its_credited_direction_from_its_sms(): void
+    {
+        $transaction = $this->spend(null, 25, '2026-12-03 10:00:00');
+        Sms::create([
+            'body' => 'Cashback of AED 25.00 has been credited into your account',
+            'meta' => ['body' => '{brand} of AED {amount} has been credited into ', 'data' => ['brand' => 'Cashback', 'amount' => '25.00']],
+            'transaction_id' => $transaction->id,
+        ]);
+
+        // An "out" row with no account, read from the SMS's own credit template: putting it on an account should recover
+        // "in" (TransactionService::update() re-reading the stored template, as AccountService::assignPast() already does)
+        HisabiServer::tool(UpdateTransaction::class, ['id' => $transaction->id, 'account' => 'Everyday'])
+            ->assertOk()
+            ->assertStructuredContentPaths(['transaction.account' => 'Everyday', 'transaction.direction' => 'in']);
+
+        $this->assertSame('in', $transaction->fresh()->direction);
+    }
+
     public function test_changing_the_account_refuses_a_closed_one_unless_it_is_on_it_already(): void
     {
         $this->visa->update(['closed_on' => '2026-11-30']);

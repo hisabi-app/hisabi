@@ -5,6 +5,7 @@ namespace App\Domains\AI\Mcp\Tools;
 use App\Domains\AI\Services\ChangeLog;
 use App\Domains\AI\Services\ChangeRecorder;
 use App\Domains\Brand\Models\Brand;
+use App\Domains\Sms\Models\Sms;
 use App\Domains\Transaction\Models\Transaction;
 use App\Domains\Transaction\Services\TransactionService;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
@@ -21,8 +22,10 @@ use Laravel\Mcp\Server\Tools\Annotations\IsDestructive;
 #[Title('Change a transaction')]
 #[Description(
     'Changes a transaction\'s amount, brand, day, category, note, account or direction, by its id (find_transactions gives ids); what '
-    . 'isn\'t given stays as it is, an empty note clears it, and the account "none" takes it off its account. A new brand of the other '
-    . 'kind (income, or the rest) turns its direction too, unless direction is given. The brand is matched like an SMS merchant, or made new without a category, as in '
+    . 'isn\'t given stays as it is, an empty note clears it, and the account "none" takes it off its account. For a hand-made transaction '
+    . '(none made from a bank SMS), moving it to a brand of the other kind (income, or the rest) that has a category turns its direction '
+    . 'too, unless direction is given; an SMS\'s direction is the bank\'s own fact and never follows the brand, and a brand without a '
+    . 'category (new, or not yet assigned) can\'t say which way the money moved. The brand is matched like an SMS merchant, or made new without a category, as in '
     . 'add_transaction: a new name too short, wildcard-shaped, or close enough to an existing brand to later catch unrelated SMS '
     . 'merchants is refused instead. Give category with brand when its name (like "Others") exists in more than one category, so '
     . 'Hisabi knows which one; category alone, with no brand, is refused. The change is logged and can be undone with undo_change.'
@@ -110,10 +113,15 @@ class UpdateTransaction extends WriteTool
                 $change->created($brand);
             }
 
-            // Moved to a brand of the other kind (income, or the rest), it takes that kind's direction too, unless it
-            // was given or the transaction's own was set otherwise
-            if ($brand && $direction === null && $transaction->direction === Transaction::directionFor($transaction->brand?->category?->type)) {
-                $direction = Transaction::directionFor($brand->loadMissing('category')->category?->type);
+            // Only a hand-made transaction (no stored SMS: the bank's own direction never follows the brand) moved to a
+            // categorized brand of the other kind (income, or the rest) takes that kind's direction, unless given or set otherwise
+            $newCategoryType = $brand?->loadMissing('category')->category?->type;
+            if (
+                $brand && $direction === null && $newCategoryType !== null
+                && ! Sms::query()->where('transaction_id', $id)->exists()
+                && $transaction->direction === Transaction::directionFor($transaction->brand?->category?->type)
+            ) {
+                $direction = Transaction::directionFor($newCategoryType);
             }
 
             $updated = $this->transactions->update(
