@@ -16,7 +16,8 @@ use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 #[Description(
     'The latest or largest transactions in a period, each with its date, brand, amount, account, direction (out or in on its account) '
     . 'and note: spending by default, or income, savings or investment, optionally for one category or brand, and one account ("none" '
-    . 'for those on no account). With how many there were in all and their total.'
+    . 'for those on no account). With how many there were in all and their total. Transfers between the owner\'s accounts are never '
+    . 'spending or income, so they aren\'t listed here: find_transactions with kind transfer lists them.'
 )]
 #[IsReadOnly]
 class Transactions extends AskTool

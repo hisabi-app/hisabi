@@ -102,6 +102,12 @@ class UpdateTransaction extends WriteTool
                 ?? throw ValidationException::withMessages(['id' => "No transaction has id {$id}. find_transactions gives the ids."]);
             $before = $transaction->getAttributes();
 
+            // Its other side moves with it, and it has no brand of its own
+            if ($transaction->isLeg()) {
+                throw ValidationException::withMessages(['id' => 'This is one side of a transfer between your accounts, which has no brand '
+                    . 'and is changed as a whole: unlink_transfer gives both sides back as ordinary transactions, and delete_transfer deletes it.']);
+            }
+
             if ($account) {
                 // The account it's on already stays allowed after it closes
                 $this->refuseClosed($account, 'account', $transaction->account_id === null ? null : (int) $transaction->account_id);

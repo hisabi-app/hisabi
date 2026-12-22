@@ -139,15 +139,17 @@ abstract class WriteTool extends Tool
 
     /**
      * The account given by its name or id (closed ones too), refused under $key with the closest names when it
-     * isn't clear.
+     * isn't clear. $accounts, when given, are every account, read once by a caller that names many.
+     *
+     * @param  ?Collection<int, Account>  $accounts
      */
-    protected function accountNamed(mixed $value, string $key = 'account'): Account
+    protected function accountNamed(mixed $value, string $key = 'account', ?Collection $accounts = null): Account
     {
         if ((! is_string($value) && ! is_int($value)) || trim((string) $value) === '') {
             throw ValidationException::withMessages([$key => 'Give the account\'s name or id, from list_accounts.']);
         }
 
-        [$account, $closest] = app(LookupService::class)->findAccount((string) $value);
+        [$account, $closest] = app(LookupService::class)->findAccount((string) $value, $accounts);
 
         return $account ?? $this->notFound('account', trim((string) $value), $closest, $key);
     }

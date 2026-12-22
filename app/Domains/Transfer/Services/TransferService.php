@@ -41,6 +41,20 @@ class TransferService
     }
 
     /**
+     * One leg on $accountId, money $direction (out or in), waiting for its other side: settle() then says where it
+     * went (another account, which links or makes that side, or an account the owner doesn't track). A statement
+     * line naming a transfer is added this way.
+     */
+    public function addLeg(int $accountId, string $direction, float $amount, string $at, ?string $note = null): Transaction
+    {
+        if (! in_array($direction, [Transaction::OUT, Transaction::IN], true)) {
+            throw ValidationException::withMessages(['direction' => 'The direction is out or in.']);
+        }
+
+        return $this->makeLeg($accountId, $direction, $amount, $at, $note);
+    }
+
+    /**
      * Changes a transfer as one thing. Each leg moves to its side's account ($fromAccountId for the out,
      * $toAccountId for the in) and takes the amount ($receivedAmount for the in, $amount without it), the day
      * ($time when given, else the time it had when the day stays the same) and, when $changeNote, the note. Null

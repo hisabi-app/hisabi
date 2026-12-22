@@ -11,9 +11,12 @@ use DateTimeZone;
  * Matches a statement's lines against the transactions Hisabi already has, mostly ones read from SMS, so a
  * statement never counts the same money twice. It only reads: what to do with each line is the caller's.
  *
- * - matched: a transaction of the same amount (to 0.01), dated within a day, at a brand the line names, or read
- *   from an SMS when the line names no brand of its own (its merchant may be written differently from the
- *   statement's; a line that names a brand is never matched to an SMS at another one).
+ * - matched: a transaction of the same amount (to 0.01), dated within a day, at a brand the line names, a side of a
+ *   transfer for a line that is one, or read from an SMS when the line names no brand of its own (its merchant may
+ *   be written differently from the statement's; a line that names a brand is never matched to an SMS at another
+ *   one). A line that says which way the money moved (out, or in for a credit) is matched only by money that moved
+ *   that way (movesIn(): a refund stored negative moved in); one that moved the other way may still be it (an older
+ *   transaction's direction was guessed from its brand), so it's at most a candidate, never a clean match.
  * - unclear: transactions that may be the line, but not one clean match: the same amount within three days (an
  *   SMS'd one up to a week before, since a statement never dates a purchase before its SMS), several equally
  *   good, or one that's only free once another line gives up the transaction it took for one of its own.
@@ -26,6 +29,9 @@ use DateTimeZone;
  * Before a line with no transaction left is called new, it's worth checking whether a chain of other lines
  * giving up what they took would reach one nobody took; if so, the line is unclear with that transaction as its
  * candidate (the chain is never actually applied, so the displayed matches don't change).
+ *
+ * A statement of one account is matched against that account's transactions and those on no account (which the
+ * import then puts on it), never another account's.
  *
  * Cost: one query for the transactions over the lines' days (a week before the first day, for an SMS that may
  * lead a line; three days after the last, with their brand and SMS eager-loaded: three in all), however many
@@ -50,17 +56,20 @@ class StatementMatcher
     public const SMS_NEAR_DAYS = 7;
 
     /**
-     * @param  array<int, array{day: string, amount: float, brand_ids: array<int, int>}>  $lines  by index; day is YYYY-MM-DD
+     * $accountId is the statement's account: only its transactions and those on no account are read. Without one,
+     * every transaction is.
+     *
+     * @param  array<int, array{day: string, amount: float, brand_ids: array<int, int>, direction?: ?string, transfer?: bool}>  $lines  by index; day is YYYY-MM-DD; direction out or in when the statement says, transfer for a line moving money to or from another of the owner's accounts
      * @return array<int, array{status: string, transaction: ?Transaction, candidates: array<int, Transaction>}> by the same index
      */
-    public function match(array $lines): array
+    public function match(array $lines, ?int $accountId = null): array
     {
         if ($lines === []) {
             return [];
         }
 
         $lineDays = array_map(fn (array $line) => self::dayNumber($line['day']), $lines);
-        $transactions = $this->transactionsAround(min($lineDays), max($lineDays));
+        $transactions = $this->transactionsAround(min($lineDays), max($lineDays), $accountId);
 
         // By amount in cents, so each line looks only at the transactions of about its amount
         $byCents = [];
@@ -80,6 +89,8 @@ class StatementMatcher
         foreach ($lines as $index => $line) {
             $brandIds = array_flip(array_map('intval', $line['brand_ids']));
             $cents = self::cents($line['amount']);
+            $direction = $line['direction'] ?? null;
+            $isTransfer = (bool) ($line['transfer'] ?? false);
 
             for ($bucket = $cents - 2; $bucket <= $cents + 2; $bucket++) {
                 foreach ($byCents[$bucket] ?? [] as $transaction) {
@@ -104,11 +115,15 @@ class StatementMatcher
                         continue;
                     }
 
-                    $sameBrand = $transaction->brand_id !== null && isset($brandIds[(int) $transaction->brand_id]);
+                    // Money the other way from what the line says may still be it, but never for sure
+                    $sameWay = $direction === null || ($direction === Transaction::IN) === $transaction->movesIn();
+                    // A side of a transfer is to a transfer line what the same brand is to a purchase
+                    $sameBrand = ($transaction->brand_id !== null && isset($brandIds[(int) $transaction->brand_id]))
+                        || ($isTransfer && $transaction->isLeg());
                     // An SMS at another brand is a clean match only when the line itself names no brand
                     $smsMatch = $transaction->sms !== null && $brandIds === [];
 
-                    if ($days <= self::MATCH_DAYS && ($sameBrand || $smsMatch)) {
+                    if ($days <= self::MATCH_DAYS && $sameWay && ($sameBrand || $smsMatch)) {
                         $tiers[$index][$transaction->id] = $days * 2 + ($sameBrand ? 0 : 1);
                     }
                 }
@@ -299,14 +314,15 @@ class StatementMatcher
 
     /**
      * Every transaction from a week before the first day (far enough back for an SMS'd one that leads a line) to
-     * three days after the last, oldest first.
+     * three days after the last, oldest first: on $accountId or on none, when it's given.
      *
      * @return \Illuminate\Database\Eloquent\Collection<int, Transaction>
      */
-    private function transactionsAround(int $firstDay, int $lastDay)
+    private function transactionsAround(int $firstDay, int $lastDay, ?int $accountId)
     {
         return Transaction::query()
             ->with(['brand', 'sms:id,transaction_id'])
+            ->when($accountId !== null, fn ($query) => $query->where(fn ($query) => $query->whereNull('account_id')->orWhere('account_id', $accountId)))
             ->where('created_at', '>=', self::day($firstDay - self::SMS_NEAR_DAYS)->startOfDay())
             ->where('created_at', '<=', self::day($lastDay + self::NEAR_DAYS)->endOfDay())
             ->orderBy('created_at')

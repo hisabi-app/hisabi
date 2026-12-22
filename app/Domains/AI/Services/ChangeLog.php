@@ -22,7 +22,8 @@ class ChangeLog
     public const LOG = 'mcp';
 
     // What points at each table: undo never leaves a row pointing at nothing
-    // (a leg's transfer too: deleting it would null the FK and leave the other leg one-sided or paid down for nothing)
+    // (a leg's transfer too: removing a leg another change linked since would null the FK and leave the other leg
+    // one-sided or paid down for nothing; a transfer the same change made is removed first, by REMOVAL_ORDER)
     private const REFERENCES = [
         'transactions' => [['sms', 'transaction_id'], ['balance_checks', 'transaction_id'], ['transfers', 'out_transaction_id'], ['transfers', 'in_transaction_id']],
         'brands' => [['transactions', 'brand_id']],
@@ -32,7 +33,7 @@ class ChangeLog
     ];
 
     // Rows a change created are removed children first, so their parents are free to go
-    private const REMOVAL_ORDER = ['sms', 'balance_checks', 'budget_category', 'goal_category', 'transactions', 'budgets', 'brands', 'categories', 'accounts'];
+    private const REMOVAL_ORDER = ['sms', 'balance_checks', 'transfers', 'transfer_dismissals', 'budget_category', 'goal_category', 'transactions', 'budgets', 'brands', 'categories', 'accounts'];
 
     // What each table's rows point at: undo refuses rather than bring a row back, or leave one,
     // pointing at a parent that's gone (no foreign key enforces this at the database level)
@@ -43,6 +44,8 @@ class ChangeLog
         'budget_category' => ['budget_id' => 'budgets', 'category_id' => 'categories'],
         'goal_category' => ['goal_id' => 'goals', 'category_id' => 'categories'],
         'balance_checks' => ['account_id' => 'accounts', 'transaction_id' => 'transactions', 'sms_id' => 'sms'],
+        'transfers' => ['out_transaction_id' => 'transactions', 'in_transaction_id' => 'transactions'],
+        'transfer_dismissals' => ['out_transaction_id' => 'transactions', 'in_transaction_id' => 'transactions'],
     ];
 
     // Parents a real foreign key enforces: checked before a row is written back as well, or the write itself
@@ -50,6 +53,14 @@ class ChangeLog
     private const FOREIGN_KEYS = [
         'transactions' => ['account_id'],
         'balance_checks' => ['account_id', 'transaction_id', 'sms_id'],
+        'transfers' => ['out_transaction_id', 'in_transaction_id'],
+        'transfer_dismissals' => ['out_transaction_id', 'in_transaction_id'],
+    ];
+
+    // Columns a unique index keeps to one row each: a leg is on one transfer at most. Checked before a row is
+    // written back, so undo says why rather than failing on the index
+    private const UNIQUE = [
+        'transfers' => ['out_transaction_id', 'in_transaction_id'],
     ];
 
     // A table whose rows aren't a model each: two rows with the same values in these columns count the
@@ -212,6 +223,7 @@ class ChangeLog
 
         $old = $row->attribute_changes->get('old');
         $this->assertHaveParents($model->getTable(), [$old], self::FOREIGN_KEYS[$model->getTable()] ?? []);
+        $this->assertStillUnique($model->getTable(), [$old]);
         // Its own numbers may have moved to another account since (SMS land on it silently otherwise)
         $this->assertNumbersFree($model->getTable(), $old, $old['name'] ?? null, $row->subject_id);
 
@@ -239,6 +251,7 @@ class ChangeLog
         // Also before the insert: restoring a row that repeats a pair already in the table would count
         // that pair twice over, with no unique index to catch it
         $this->assertRowIsUnique($table, $rows);
+        $this->assertStillUnique($table, $rows);
 
         DB::table($table)->insert($rows);
 
@@ -435,6 +448,29 @@ class ChangeLog
                     $this->tableName(self::PARENTS[$table][$first]).' '.$row[$first].' counts '
                     .$this->tableName(self::PARENTS[$table][$second]).' '.$row[$second].' again since.'
                 );
+            }
+        }
+    }
+
+    /**
+     * Refuses when a value one of $rows holds in a UNIQUE column is another row's now: a leg linked into another
+     * transfer since can't be this transfer's again.
+     *
+     * @param  array<int, array<string, mixed>>  $rows
+     */
+    private function assertStillUnique(string $table, array $rows): void
+    {
+        foreach (self::UNIQUE[$table] ?? [] as $column) {
+            foreach ($rows as $row) {
+                $value = $row[$column] ?? null;
+
+                if ($value !== null && DB::table($table)->where($column, $value)->where('id', '!=', $row['id'])->exists()) {
+                    $parent = self::PARENTS[$table][$column] ?? null;
+
+                    throw new CannotUndoChange(
+                        ($parent ? $this->tableName($parent).' ' : '').$value.' is on another '.Str::lower($this->tableName($table)).' now.'
+                    );
+                }
             }
         }
     }
