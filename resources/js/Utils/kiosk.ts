@@ -113,6 +113,16 @@ export const toKioskGoals = (goals: any[]): KioskGoal[] =>
         icon: goal.icon ?? null,
     }));
 
+// The latest transaction's amount, in the currency of the account it's on (the app's own without one, or on an
+// older server that doesn't send it yet): the footer never shows a dollar amount as if it were dirhams
+export const latestMoney = (
+    transaction: { amount: number | string; account?: { currency?: string | null } | null },
+    main: string,
+): { currency: string; amount: number } => ({
+    currency: transaction.account?.currency ?? main,
+    amount: toNumber(transaction.amount),
+});
+
 export const compareWithLastMonth = (spent: number, spentLastMonth: number): Comparison | null => {
     // Nothing to compare with, e.g. the first month of using the app
     if (spentLastMonth <= 0) return null;

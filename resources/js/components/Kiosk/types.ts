@@ -18,6 +18,8 @@ export interface TransactionRow {
     date: string;
     color: string | null;
     icon: string | null;
+    // Only while the account's currency has no rate at all, so amount above is its own rather than the main currency
+    currency?: string | null;
 }
 
 // A point on a trend's line: a total for a period, or (running) where a balance stood at its end
@@ -33,7 +35,16 @@ export type AnswerCard =
     | { type: 'budgets'; budgets: any[] }
     | { type: 'goals'; goals: any[] }
     | { type: 'transactions'; label: string; rows: TransactionRow[] }
-    | { type: 'trend'; label: string; total: number; comparison: LabelledComparison | null; points: TrendPoint[]; running: boolean }
+    | {
+          type: 'trend';
+          label: string;
+          total: number;
+          comparison: LabelledComparison | null;
+          points: TrendPoint[];
+          running: boolean;
+          // An account's own currency, for one not in the app's; null or missing for every other trend
+          currency?: string | null;
+      }
     | { type: 'sentence'; text: string };
 
 export interface Answer {

@@ -77,6 +77,8 @@ class Balance extends LookupTool
                 'comparison' => $comparison,
                 'points' => $balance['points'],
                 'running' => true,
+                // So AmountCard shows the account's own currency instead of assuming the app's
+                'currency' => $account->isInMainCurrency() ? null : $account->currency,
             ])
             : null;
 

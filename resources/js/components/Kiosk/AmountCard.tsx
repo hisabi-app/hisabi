@@ -11,6 +11,8 @@ interface AmountCardProps {
     label: string;
     total: number;
     comparison: LabelledComparison | null;
+    // The currency the total is in; the app's own when it's not given (a foreign account's own trend sends its own)
+    currency?: string | null;
     // The chart under the numbers, drawn at the height given (in a 340-wide drawing); none when there's no room
     chart?: (height: number) => ReactNode;
     // How tall the chart may grow: the month chart keeps its usual 86, a trend's line can take more
@@ -18,7 +20,7 @@ interface AmountCardProps {
 }
 
 // A big amount, how it compares, and a chart in the room left under them
-export default function AmountCard({ label, total, comparison, chart, maxChartHeight = 86 }: AmountCardProps) {
+export default function AmountCard({ label, total, comparison, currency, chart, maxChartHeight = 86 }: AmountCardProps) {
     const [chartRef, chartBox] = useSize<HTMLDivElement>();
     // The chart takes the room left under the numbers, less a line's gap: its usual shape when there's space,
     // flatter on wide, short screens, and none when it would be too flat to read
@@ -28,7 +30,7 @@ export default function AmountCard({ label, total, comparison, chart, maxChartHe
         <section className="flex min-h-0 flex-col rounded-[1.6em] bg-card px-[1.6em] py-[1.4em] shadow-card">
             <p className="text-[1.1em] font-medium text-muted-foreground">{label}</p>
             <p className="mt-[0.1em] text-[5em] leading-[1.05] font-bold tracking-[-0.035em] font-rounded">
-                <small className="mr-[0.3em] text-[0.3em] font-semibold tracking-normal text-muted-foreground">{getAppCurrency()}</small>
+                <small className="mr-[0.3em] text-[0.3em] font-semibold tracking-normal text-muted-foreground">{currency ?? getAppCurrency()}</small>
                 <CountUp value={total} format={(value) => amount(value)} duration={1200} />
             </p>
             {comparison && (

@@ -317,6 +317,8 @@ class LookupService
                 // The account's name only, never its numbers
                 'account' => $transaction->account?->name,
                 'direction' => $transaction->direction,
+                // Said only when amount above fell back to the account's own currency, with no rate to convert it
+                'currency' => $transaction->base_amount === null ? $transaction->account?->currency : null,
             ]);
 
         return [

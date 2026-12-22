@@ -4,6 +4,7 @@ namespace Tests\Feature\Currencies;
 
 use App\Domains\Account\Models\Account;
 use App\Domains\Account\Models\BalanceCheck;
+use App\Domains\AI\AnswerCards;
 use App\Domains\AI\Mcp\HisabiServer;
 use App\Domains\AI\Mcp\Tools\AddTransaction;
 use App\Domains\AI\Mcp\Tools\AddTransfer;
@@ -15,6 +16,8 @@ use App\Domains\AI\Mcp\Tools\PreviewImport;
 use App\Domains\AI\Mcp\Tools\Spending;
 use App\Domains\AI\Mcp\Tools\UndoChange;
 use App\Domains\AI\Mcp\Tools\UpdateTransaction;
+use App\Domains\AI\Services\LookupService;
+use App\Domains\AI\Tools\Balance as AskBalance;
 use App\Domains\Brand\Models\Brand;
 use App\Domains\Category\Models\Category;
 use App\Domains\Currency\Jobs\FetchExchangeRates;
@@ -98,6 +101,31 @@ class CurrencyToolsTest extends TestCase
         HisabiServer::tool(Overview::class, [])->assertOk()->assertStructuredContentPath('needs_you', fn (array $items) => collect($items)->contains(
             fn (array $item) => $item === ['kind' => 'currencies_without_rate', 'count' => 1, 'currencies' => ['KWD']]
         ));
+    }
+
+    public function test_the_kiosks_ask_claude_stages_a_dollar_accounts_balance_card_in_its_own_currency(): void
+    {
+        $cards = new AnswerCards;
+
+        AskBalance::stageAccount(app(LookupService::class), $cards, $this->dollars);
+
+        $this->assertSame('USD', $cards->pick(['c1'])[0]['currency']);
+    }
+
+    public function test_transaction_rows_say_the_currency_only_when_their_account_has_no_rate_at_all(): void
+    {
+        $kuwait = Account::factory()->create(['name' => 'Kuwait cash', 'kind' => Account::CASH, 'currency' => 'KWD']);
+        // No rate at all for KWD: base_amount stays null, so the row must say its own currency
+        Transaction::factory()->create(['brand_id' => $this->shop->id, 'account_id' => $kuwait->id, 'amount' => 10, 'created_at' => '2026-12-19 09:00:00']);
+        // USD is pegged, so it always has a rate: the row is already in the main currency
+        Transaction::factory()->create(['brand_id' => $this->shop->id, 'account_id' => $this->dollars->id, 'amount' => 20, 'created_at' => '2026-12-19 10:00:00']);
+
+        $rows = app(LookupService::class)
+            ->transactionList(Carbon::parse('2026-12-01')->startOfDay(), Carbon::parse('2026-12-20')->endOfDay(), 'expenses', null, null, 'latest', 5)['rows']
+            ->values();
+
+        $this->assertSame(['amount' => 73.45, 'currency' => null], collect($rows[0])->only(['amount', 'currency'])->all());
+        $this->assertSame(['amount' => 10.0, 'currency' => 'KWD'], collect($rows[1])->only(['amount', 'currency'])->all());
     }
 
     public function test_add_transfer_between_two_currencies_takes_what_arrived_and_undo_takes_it_away(): void
