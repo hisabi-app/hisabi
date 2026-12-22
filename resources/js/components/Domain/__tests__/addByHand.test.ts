@@ -4,10 +4,13 @@ import {
     accountChoices,
     addTypeOptions,
     brandsFirst,
+    currencyPair,
     defaultAccountId,
     directionOf,
     naturalDirection,
     needsReceived,
+    receivedAt,
+    shownReceived,
     toChoices,
     transferPayload,
     transferReady,
@@ -111,6 +114,47 @@ it('asks what was received only when the money changes currency', () => {
     expect(needsReceived([{ id: 3 }, { id: 7, currency: 'AED' }], 3, 7, 'AED')).toBe(false);
     expect(needsReceived([{ id: 3 }, { id: 7, currency: 'USD' }], 3, 7, 'AED')).toBe(true);
     expect(needsReceived(open, 3, undefined, 'AED')).toBe(false);
+});
+
+const rated = [
+    { id: 3, currency: 'AED', rate: 1 },
+    { id: 7, currency: 'USD', rate: 3.6725 },
+    { id: 8, currency: 'EUR', rate: 4.02 },
+    { id: 9, currency: 'KWD', rate: null },
+    // From an older server: no currency or rate, so the app's
+    { id: 11 },
+];
+
+it('starts Received at today’s rates, to the cent', () => {
+    // 500 USD into AED
+    expect(receivedAt('500', rated, 7, 3, 'AED')).toBe('1836.25');
+    // 1,000 AED into USD
+    expect(receivedAt('1000', rated, 3, 7, 'AED')).toBe('272.29');
+    // Between two foreign currencies, through the app's
+    expect(receivedAt('100', rated, 8, 7, 'AED')).toBe('109.46');
+    // An account without a rate in the app's currency counts as 1
+    expect(receivedAt('500', rated, 7, 11, 'AED')).toBe('1836.25');
+});
+
+it('leaves Received to be typed without an amount or a rate for either side', () => {
+    expect(receivedAt('', rated, 7, 3, 'AED')).toBe('');
+    expect(receivedAt('0', rated, 7, 3, 'AED')).toBe('');
+    expect(receivedAt('abc', rated, 7, 3, 'AED')).toBe('');
+    expect(receivedAt('500', rated, 9, 3, 'AED')).toBe('');
+    expect(receivedAt('500', rated, 3, 9, 'AED')).toBe('');
+    expect(receivedAt('500', rated, 7, undefined, 'AED')).toBe('');
+});
+
+it('keeps what was typed in Received while the money goes between the same two currencies', () => {
+    expect(currencyPair(rated, 7, 3, 'AED')).toBe('USD→AED');
+    expect(currencyPair(rated, 11, 8, 'AED')).toBe('AED→EUR');
+
+    expect(shownReceived(null, 'USD→AED', '1836.25')).toBe('1836.25');
+    expect(shownReceived({ pair: 'USD→AED', value: '1830' }, 'USD→AED', '1836.25')).toBe('1830');
+    // Cleared by hand stays cleared
+    expect(shownReceived({ pair: 'USD→AED', value: '' }, 'USD→AED', '1836.25')).toBe('');
+    // Another pair starts over at its rate
+    expect(shownReceived({ pair: 'USD→AED', value: '1830' }, 'EUR→AED', '402.00')).toBe('402.00');
 });
 
 it('is ready with two different accounts, an amount and a day', () => {

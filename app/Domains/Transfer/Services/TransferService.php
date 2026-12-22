@@ -2,9 +2,11 @@
 
 namespace App\Domains\Transfer\Services;
 
+use App\Domains\Account\Models\Account;
 use App\Domains\Account\Services\AccountMatcher;
 use App\Domains\Account\Services\BalanceReader;
 use App\Domains\Brand\Models\Brand;
+use App\Domains\Currency\Services\ExchangeRates;
 use App\Domains\Transaction\Models\Transaction;
 use App\Domains\Transfer\Models\Transfer;
 use App\Domains\Transfer\Models\TransferDismissal;
@@ -15,8 +17,9 @@ use Illuminate\Validation\ValidationException;
 /**
  * Transfers: money moving between two of the owner's accounts, as two legs (kind transfer, no brand, a positive
  * amount each, out on one account and in on the other) and the transfer that links them. Legs never go through
- * Transaction::shape(): they have no category to be a refund against. The callers (CQRS handlers, the SMS
- * pipeline) hold the database transaction.
+ * Transaction::shape(): they have no category to be a refund against. Each leg's amount is in its own account's
+ * currency: between two currencies the in leg takes what arrived (received_amount), required then; in one currency
+ * it's the amount. The callers (CQRS handlers, the SMS pipeline) hold the database transaction.
  */
 class TransferService
 {
@@ -24,17 +27,21 @@ class TransferService
         private readonly TransferMatcher $matcher,
         private readonly AccountMatcher $accounts,
         private readonly BalanceReader $balances,
+        private readonly ExchangeRates $rates,
     ) {}
 
     /**
-     * Money moved by hand: a leg leaving $fromAccountId, one arriving on $toAccountId ($receivedAmount there, the
-     * same amount without it), at $at, both with the note, and the transfer linking them.
+     * Money moved by hand: a leg leaving $fromAccountId, one arriving on $toAccountId ($receivedAmount there, in its
+     * currency: required when the two accounts' currencies differ, the same amount otherwise), at $at, both with the
+     * note, and the transfer linking them.
      */
     public function create(int $fromAccountId, int $toAccountId, float $amount, ?float $receivedAmount, string $at, ?string $note = null): Transfer
     {
         if ($fromAccountId === $toAccountId) {
             throw ValidationException::withMessages(['to_account_id' => 'A transfer moves money between two different accounts.']);
         }
+
+        $this->checkReceived($fromAccountId, $toAccountId, $amount, $receivedAmount);
 
         $out = $this->makeLeg($fromAccountId, Transaction::OUT, $amount, $at, $note);
         $in = $this->makeLeg($toAccountId, Transaction::IN, $receivedAmount ?? $amount, $at, $note);
@@ -87,6 +94,10 @@ class TransferService
 
         if ($fromAccountId !== null && $fromAccountId === $toAccountId) {
             throw ValidationException::withMessages(['to_account_id' => 'A transfer moves money between two different accounts.']);
+        }
+
+        if ($fromAccountId !== null && $toAccountId !== null) {
+            $this->checkReceived($fromAccountId, $toAccountId, $amount, $receivedAmount);
         }
 
         $note = $note === '' ? null : $note;
@@ -293,8 +304,10 @@ class TransferService
             throw ValidationException::withMessages(['account_id' => 'That\'s the account it\'s on. Choose the other side\'s account.']);
         }
 
+        // Waiting legs pair in one currency only; across two, the other side is made at the day's rate (edited as a
+        // transfer when the bank's figure differs)
         $other = $this->matcher->closestWaiting($leg, $accountId, false)
-            ?? $this->makeLeg($accountId, $leg->direction === Transaction::OUT ? Transaction::IN : Transaction::OUT, $leg->amount, $leg->created_at, $leg->note);
+            ?? $this->makeLeg($accountId, $leg->direction === Transaction::OUT ? Transaction::IN : Transaction::OUT, $this->otherSideAmount($leg, $accountId, 'account_id'), $leg->created_at, $leg->note);
 
         // Refused only when the leg waiting there was linked by something else in the meantime
         $transfer = $this->matcher->tryLink($leg, $other)
@@ -327,8 +340,17 @@ class TransferService
         $other = $number !== null ? $this->accounts->forNumber($number) : null;
 
         if ($other !== null && $other->id !== $account?->id) {
+            // In another currency, the other side is made at the day's rate; with none for it, the leg waits
+            $otherAmount = $this->rates->currencyOf($account?->id) === strtoupper((string) $other->currency)
+                ? $amount
+                : $this->rates->convert($amount, $this->rates->currencyOf($account?->id), (string) $other->currency, $leg->created_at);
+
+            if ($otherAmount === null) {
+                return $leg;
+            }
+
             $counterpart = $this->matcher->closestWaiting($leg, $other->id, true)
-                ?? $this->makeLeg($other->id, $direction === Transaction::OUT ? Transaction::IN : Transaction::OUT, $amount, $leg->created_at, null);
+                ?? $this->makeLeg($other->id, $direction === Transaction::OUT ? Transaction::IN : Transaction::OUT, $otherAmount, $leg->created_at, null);
 
             $this->matcher->tryLink($leg, $counterpart);
 
@@ -359,6 +381,49 @@ class TransferService
             'amount' => $amount,
             'direction' => $direction,
         ]);
+    }
+
+    /**
+     * Between two currencies, a transfer says what arrived: required then, and in one currency what arrived is what
+     * left (422 on received_amount otherwise).
+     */
+    private function checkReceived(int $fromAccountId, int $toAccountId, float $amount, ?float $receivedAmount): void
+    {
+        $accounts = Account::query()->whereKey([$fromAccountId, $toAccountId])->get(['id', 'name', 'currency'])->keyBy('id');
+        $from = $accounts->get($fromAccountId);
+        $to = $accounts->get($toAccountId);
+
+        if ($from === null || $to === null) {
+            return;
+        }
+
+        $fromCurrency = strtoupper((string) $from->currency);
+        $toCurrency = strtoupper((string) $to->currency);
+
+        if ($fromCurrency !== $toCurrency && $receivedAmount === null) {
+            throw ValidationException::withMessages(['received_amount' => "{$from->name} is in {$fromCurrency} and {$to->name} in {$toCurrency}: say how much arrived, in {$toCurrency}."]);
+        }
+
+        if ($fromCurrency === $toCurrency && $receivedAmount !== null && abs($receivedAmount - $amount) >= 0.0005) {
+            throw ValidationException::withMessages(['received_amount' => "{$from->name} and {$to->name} are both in {$fromCurrency}, so what arrived is what left."]);
+        }
+    }
+
+    /**
+     * What a waiting leg's other side comes to on $accountId: the same amount in one currency, else at the leg's day's
+     * rate (422 under $key when either currency has no rate).
+     */
+    private function otherSideAmount(Transaction $leg, int $accountId, string $key): float
+    {
+        $from = $this->rates->currencyOf($leg->account_id === null ? null : (int) $leg->account_id);
+        $to = $this->rates->currencyOf($accountId);
+
+        if ($from === $to) {
+            return (float) $leg->amount;
+        }
+
+        return $this->rates->convert((float) $leg->amount, $from, $to, $leg->created_at)
+            ?? throw ValidationException::withMessages([$key => "There's no rate between {$from} and {$to} yet. Type one in Settings, or add the transfer by hand with what arrived."]);
     }
 
     private function makeLeg(?int $accountId, string $direction, float $amount, mixed $at, ?string $note): Transaction

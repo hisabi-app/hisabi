@@ -85,6 +85,8 @@ Route::middleware(['auth'])->group(function () {
         Route::delete('/balance-checks/{id}', [\App\Http\Controllers\Api\V1\AccountController::class, 'destroyCheck'])->whereNumber('id');
         Route::post('/balance-checks/{id}/difference', [\App\Http\Controllers\Api\V1\AccountController::class, 'addCheckDifference'])->whereNumber('id');
         Route::post('/balance-checks/{id}/accept', [\App\Http\Controllers\Api\V1\AccountController::class, 'acceptCheck'])->whereNumber('id');
+        Route::get('/currencies', [\App\Http\Controllers\Api\V1\CurrencyController::class, 'index']);
+        Route::put('/exchange-rates/{currency}', [\App\Http\Controllers\Api\V1\CurrencyController::class, 'setRate'])->where('currency', '[A-Za-z]{3}');
         Route::put('/user/profile', [\App\Http\Controllers\Api\V1\UserController::class, 'updateProfile']);
         Route::get('/kiosk', [\App\Http\Controllers\Api\V1\KioskController::class, 'index']);
         Route::middleware('throttle:kiosk-ask')->group(function () {

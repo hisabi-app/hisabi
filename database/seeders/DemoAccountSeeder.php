@@ -7,6 +7,8 @@ use App\Domains\Account\Models\BalanceCheck;
 use App\Domains\Account\Services\BalanceReader;
 use App\Domains\Brand\Models\Brand;
 use App\Domains\Category\Models\Category;
+use App\Domains\Currency\Models\ExchangeRate;
+use App\Domains\Currency\Services\ExchangeRates;
 use App\Domains\Sms\Models\Sms;
 use App\Domains\Transaction\Models\Transaction;
 use App\Domains\Transaction\Services\Ledger;
@@ -24,7 +26,8 @@ class DemoAccountSeeder extends Seeder
         'rainy' => ['name' => 'Rainy day', 'kind' => Account::SAVINGS, 'numbers' => ['7730'], 'start' => 20000],
         'travel' => ['name' => 'Travel card', 'kind' => Account::CREDIT_CARD, 'numbers' => ['9048'], 'credit_limit' => 30000, 'statement_day' => 24, 'due_day' => 15, 'start' => 0],
         'cashback' => ['name' => 'Cashback card', 'kind' => Account::CREDIT_CARD, 'numbers' => ['3307'], 'credit_limit' => 15000, 'statement_day' => 5, 'due_day' => 28, 'start' => 0],
-        'fund' => ['name' => 'Index fund', 'kind' => Account::INVESTMENT, 'start' => 35000],
+        // In US dollars ('start' is what it held in the main currency)
+        'fund' => ['name' => 'Index fund', 'kind' => Account::INVESTMENT, 'currency' => 'USD', 'start' => 35000],
         'home' => ['name' => 'Home', 'kind' => Account::PROPERTY, 'start' => 1350000],
         'loan' => ['name' => 'Home loan', 'kind' => Account::LOAN, 'due_day' => 1, 'start' => 980000],
     ];
@@ -34,6 +37,13 @@ class DemoAccountSeeder extends Seeder
 
     // What the bank's SMS on one day says the current account holds, against what Hisabi adds up to (invented)
     private const OFF_BY = -23.40;
+
+    // The index fund's dollars in the main currency (the dirham's peg); the demo never asks a rates service
+    private const USD_RATE = 3.6725;
+
+    // Dividends paid into the index fund each quarter, and dollars bought for it from the current account (invented)
+    private const FUND_DIVIDENDS = [42.18, 47.65, 51.30, 55.02, 58.41, 61.77, 64.90, 68.25];
+    private const FUND_TOP_UP = 1000;
 
     // Which account each category's spending is on; income and bills on the current account, most spending on the cards
     private const CATEGORY_ACCOUNTS = [
@@ -79,6 +89,9 @@ class DemoAccountSeeder extends Seeder
     /** @var array<int, array{0: ?int, 1: string}> brand id => [account id, direction] */
     private array $placement = [];
 
+    /** @var array<string, float> 'Y-m-d' => dollars moved into the index fund that day */
+    private array $fundTopUps = [];
+
     /**
      * Run the database seeds.
      */
@@ -116,6 +129,7 @@ class DemoAccountSeeder extends Seeder
 
         $this->payCards($start);
         $this->moveToSavings($start);
+        $this->investInDollars($income, $start);
         $this->valueByHand($start);
         $this->leaveSomethingToCheck();
         $this->readBalancesFromSms();
@@ -135,7 +149,7 @@ class DemoAccountSeeder extends Seeder
             $this->accounts[$key] = Account::create([
                 'name' => $details['name'],
                 'kind' => $details['kind'],
-                'currency' => config('hisabi.currency'),
+                'currency' => $details['currency'] ?? config('hisabi.currency'),
                 'numbers' => $details['numbers'] ?? [],
                 'credit_limit' => $details['credit_limit'] ?? null,
                 'statement_day' => $details['statement_day'] ?? null,
@@ -143,8 +157,82 @@ class DemoAccountSeeder extends Seeder
                 'position' => $position[$group] = ($position[$group] ?? 0) + 1,
             ]);
 
-            $this->check($key, $details['start'], $startedOn);
+            $this->check($key, $this->inAccountCurrency($key, $details['start']), $startedOn);
         }
+    }
+
+    /**
+     * The index fund is in dollars: a dividend into it each quarter (income, counted in the main currency at the
+     * day's rate), and dollars bought for it from the current account twice (a transfer between two currencies,
+     * what left in dirhams and what arrived in dollars). The rates for those days are stored as a fetched day's would
+     * be; the dollar's is its peg, so nothing is ever asked of a rates service.
+     */
+    private function investInDollars(Category $income, Carbon $start): void
+    {
+        $fund = $this->accounts['fund'];
+        $dividends = Brand::create(['name' => 'Fund Dividends', 'category_id' => $income->id]);
+        $days = [];
+
+        foreach (self::FUND_DIVIDENDS as $quarter => $amount) {
+            $day = $start->copy()->addMonthsNoOverflow(3 * $quarter + 2)->endOfMonth()->setTime(12, 0);
+
+            if ($day->gt(now())) {
+                break;
+            }
+
+            Transaction::create([
+                'brand_id' => $dividends->id,
+                'amount' => $amount,
+                'note' => 'Quarterly dividend',
+                'created_at' => $day,
+                'updated_at' => $day,
+                'account_id' => $fund->id,
+                'direction' => Transaction::IN,
+            ]);
+            $days[] = $day->toDateString();
+        }
+
+        $transfers = app(TransferService::class);
+
+        foreach ([now()->subMonthsNoOverflow(7)->day(20)->setTime(10, 0), now()->subMonthsNoOverflow(2)->day(20)->setTime(10, 0)] as $day) {
+            $transfers->create(
+                $this->accounts['everyday']->id,
+                $fund->id,
+                round(self::FUND_TOP_UP * self::USD_RATE, 2),
+                self::FUND_TOP_UP,
+                $day->format('Y-m-d H:i:s'),
+                'Dollars for the index fund',
+            );
+            $this->fundTopUps[$day->toDateString()] = self::FUND_TOP_UP;
+            $days[] = $day->toDateString();
+        }
+
+        $this->storeDollarRates($days);
+    }
+
+    /**
+     * @param  array<int, string>  $days
+     */
+    private function storeDollarRates(array $days): void
+    {
+        $now = now()->format('Y-m-d H:i:s');
+
+        ExchangeRate::query()->insertOrIgnore(array_map(fn (string $day) => [
+            'day' => $day,
+            'currency' => 'USD',
+            'rate' => self::USD_RATE,
+            'source' => ExchangeRate::FETCHED,
+            'created_at' => $now,
+            'updated_at' => $now,
+        ], array_values(array_unique($days))));
+
+        app(ExchangeRates::class)->forgetRates();
+    }
+
+    // An amount in the main currency as the account holds it: the index fund's in dollars
+    private function inAccountCurrency(string $key, float $amount): float
+    {
+        return ($this->accounts[$key]->currency ?? null) === 'USD' ? round($amount / self::USD_RATE, 2) : $amount;
     }
 
     // Each brand's account and direction, worked out once
@@ -256,8 +344,11 @@ class DemoAccountSeeder extends Seeder
             $this->check('rainy', self::ACCOUNTS['rainy']['start'] + $saved($day), $day);
 
             if ($month % 3 === 2) {
+                // Valued in dollars: what went in, grown a little, and the dollars bought for it so far
                 $growth = 1 + 0.015 * ($month + 1) / 3;
-                $this->check('fund', round((self::ACCOUNTS['fund']['start'] + $invested($day)) * $growth, 2), $day);
+                $toppedUp = array_sum(array_filter($this->fundTopUps, fn (float $dollars, string $on) => $on <= $day->toDateString(), ARRAY_FILTER_USE_BOTH));
+                $this->check('fund', $this->inAccountCurrency('fund', (self::ACCOUNTS['fund']['start'] + $invested($day)) * $growth) + $toppedUp, $day);
+                $this->storeDollarRates([$day->toDateString()]);
             }
 
             if ($month % 6 === 5) {

@@ -9,6 +9,7 @@ use App\Domains\AI\Mcp\Registrar;
 use App\Http\Controllers\OAuth\ApproveAuthorizationController;
 use App\Domains\Brand\Models\Brand;
 use App\Domains\Brand\Services\BrandMatcher;
+use App\Domains\Currency\Services\ExchangeRates;
 use Carbon\CarbonInterval;
 use Illuminate\Database\Events\TransactionRolledBack;
 use Illuminate\Support\Facades\Event;
@@ -43,6 +44,8 @@ class AppServiceProvider extends ServiceProvider
         // One per request or queue job, so a sync of many messages reads the brands (and accounts) once
         $this->app->scoped(BrandMatcher::class);
         $this->app->scoped(AccountMatcher::class);
+        // Reads the accounts' currencies and each rate once per request or job
+        $this->app->scoped(ExchangeRates::class);
 
         // AI apps sign in with OAuth (Passport) and talk to the MCP server: Hisabi's scopes in discovery,
         // and an approval that can grant fewer of them than asked ("See only")
@@ -67,6 +70,9 @@ class AppServiceProvider extends ServiceProvider
         // An account added, given new numbers, or deleted is matched from the next SMS on
         Account::saved(fn () => $this->app->make(AccountMatcher::class)->forget());
         Account::deleted(fn () => $this->app->make(AccountMatcher::class)->forget());
+        // ...and its transactions' base amounts read its currency from the next one on
+        Account::saved(fn () => $this->app->make(ExchangeRates::class)->forgetAccounts());
+        Account::deleted(fn () => $this->app->make(ExchangeRates::class)->forgetAccounts());
 
         // A brand made inside a rolled-back savepoint (a sync message that lost a race) no longer exists
         Event::listen(TransactionRolledBack::class, fn () => $this->app->make(BrandMatcher::class)->forget());

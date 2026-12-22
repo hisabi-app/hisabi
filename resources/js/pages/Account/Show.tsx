@@ -9,7 +9,17 @@ import Activity, { type CheckFocus } from '@/components/Accounts/Activity';
 import BalanceChart from '@/components/Accounts/BalanceChart';
 import RangeControl from '@/components/Accounts/RangeControl';
 import UpdateBalance from '@/components/Accounts/UpdateBalance';
-import { checkFromSearch, cycleLine, dayLabel, dueLine, limitLine, limitPercentage, signedAmount, statusText } from '@/components/Accounts/format';
+import {
+    checkFromSearch,
+    cycleLine,
+    dayLabel,
+    dueLine,
+    limitLine,
+    limitPercentage,
+    shownInMain,
+    signedAmount,
+    statusText,
+} from '@/components/Accounts/format';
 import { kindLook } from '@/components/Accounts/kinds';
 import { accountsChanged } from '@/components/Accounts/refresh';
 import type { AccountDetail, AccountSummary, ActivityTransaction, BalancePoint, SeriesPeriod } from '@/components/Accounts/types';
@@ -20,6 +30,7 @@ import CountUp from '@/components/Wallet/CountUp';
 import EmptyState from '@/components/Wallet/EmptyState';
 import PageHeader from '@/components/Wallet/PageHeader';
 import Panel from '@/components/Wallet/Panel';
+import { isForeign, mainCurrency } from '@/components/Wallet/format';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -97,6 +108,10 @@ function BalanceCard({ detail, version, index, onReview }: BalanceCardProps) {
     // With less than two points there's no line; the control stays once the owner has picked another range
     const hasLine = points !== null && points.length > 1;
     const showControl = hasLine || (points !== null && shownPeriod !== DEFAULT_PERIOD) || period !== DEFAULT_PERIOD;
+    // In another currency: the big number is its own, and what it comes to in the app's sits muted under it
+    const main = mainCurrency();
+    const foreign = isForeign(account.currency, main);
+    const inMain = foreign ? shownInMain(account, main) : null;
 
     return (
         <Panel index={index}>
@@ -108,6 +123,20 @@ function BalanceCard({ detail, version, index, onReview }: BalanceCardProps) {
                         </small>
                         <CountUp value={account.shown} format={(value) => signedAmount(value, 2)} />
                     </p>
+                    {foreign &&
+                        (inMain !== null ? (
+                            <p className="mt-0.5 text-[15px] font-semibold text-muted-foreground font-rounded tabular">
+                                <small className="mr-1 text-[0.8em] font-semibold">{main}</small>
+                                {signedAmount(inMain, 2)}
+                            </p>
+                        ) : (
+                            <p className="mt-0.5 text-[13px] text-muted-foreground">
+                                No rate for {account.currency} yet ·{' '}
+                                <Link href="/settings#rates" className="font-semibold text-info hover:underline">
+                                    Set one
+                                </Link>
+                            </p>
+                        ))}
                     {(matching || status) && (
                         <p className="mt-1 text-[13px] text-muted-foreground">
                             {matching && <span className={cn(off && 'font-semibold text-warning tabular')}>{matching}</span>}
@@ -236,7 +265,9 @@ function AccountPage({ accountId }: { accountId: number }) {
         const forEdit = {
             ...picked,
             created_at: picked.created_at.slice(0, 10),
-            account: detail ? { id: detail.account.id, name: detail.account.name, kind: detail.account.kind } : null,
+            account: detail
+                ? { id: detail.account.id, name: detail.account.name, kind: detail.account.kind, currency: detail.account.currency }
+                : null,
         };
         if (brands) {
             setTransaction(forEdit);
@@ -255,7 +286,12 @@ function AccountPage({ accountId }: { accountId: number }) {
     const openTransfer = (picked: ActivityTransaction) => {
         if (!isLeg(picked)) return;
 
-        setLeg({ ...picked, account: detail ? { id: detail.account.id, name: detail.account.name, kind: detail.account.kind } : null });
+        setLeg({
+            ...picked,
+            account: detail
+                ? { id: detail.account.id, name: detail.account.name, kind: detail.account.kind, currency: detail.account.currency }
+                : null,
+        });
     };
 
     const reopen = () => {
@@ -344,6 +380,7 @@ function AccountPage({ accountId }: { accountId: number }) {
                     accountId={account.id}
                     version={version}
                     isDebt={account.is_debt}
+                    currency={isForeign(account.currency) ? account.currency : null}
                     index={2}
                     onOpenTransaction={openTransaction}
                     onOpenTransfer={openTransfer}
@@ -365,6 +402,8 @@ function AccountPage({ accountId }: { accountId: number }) {
             <AccountSheet
                 open={editing}
                 account={account}
+                // Its currency is set once it has transactions; without counts (an older server) the server says so
+                hasTransactions={(detail.counts?.transactions ?? 0) > 0}
                 onClose={() => setEditing(false)}
                 onSaved={() => {
                     setEditing(false);

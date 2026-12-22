@@ -274,7 +274,7 @@ class BalanceGapsTest extends TestCase
             ->getJson('/api/v1/home')
             ->assertOk()
             ->assertJsonPath('data.needs_you.off_by', ['count' => 1, 'items' => [[
-                'account' => ['id' => $this->everyday->id, 'name' => 'Everyday', 'kind' => 'current'],
+                'account' => ['id' => $this->everyday->id, 'name' => 'Everyday', 'kind' => 'current', 'currency' => 'AED'],
                 'check_id' => BalanceCheck::query()->latest('id')->value('id'),
                 'day' => '2026-12-03',
                 'bank' => 876.6,
@@ -282,7 +282,7 @@ class BalanceGapsTest extends TestCase
                 'difference' => -23.4,
             ]]])
             ->assertJsonPath('data.needs_you.due_soon', ['count' => 1, 'items' => [[
-                'account' => ['id' => $card->id, 'name' => 'Travel card', 'kind' => 'credit_card'],
+                'account' => ['id' => $card->id, 'name' => 'Travel card', 'kind' => 'credit_card', 'currency' => 'AED'],
                 'amount' => 2960,
                 'on' => '2026-12-23',
             ]]]);

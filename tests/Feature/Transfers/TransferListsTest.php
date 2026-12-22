@@ -155,8 +155,9 @@ class TransferListsTest extends TestCase
         $content = $this->actingAs($this->user)->get('/api/v1/transactions/export')->streamedContent();
         $rows = array_map(fn (string $line) => str_getcsv($line, escape: ''), array_values(array_filter(explode("\n", ltrim($content, "\u{FEFF}")))));
 
-        $this->assertSame('Transfer', end($rows[0]));
-        $this->assertSame(['to Rainy day', 'from Everyday', "to an account you don't track", 'from an account not chosen yet', ''], array_map(fn (array $row) => end($row), array_slice($rows, 1)));
+        // The Transfer column, before the currency columns that came after it
+        $this->assertSame('Transfer', $rows[0][8]);
+        $this->assertSame(['to Rainy day', 'from Everyday', "to an account you don't track", 'from an account not chosen yet', ''], array_map(fn (array $row) => $row[8], array_slice($rows, 1)));
     }
 
     public function test_lists_and_the_home_take_the_same_queries_however_many_transfers(): void

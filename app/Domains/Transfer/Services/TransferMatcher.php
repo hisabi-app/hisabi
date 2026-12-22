@@ -2,6 +2,7 @@
 
 namespace App\Domains\Transfer\Services;
 
+use App\Domains\Currency\Services\ExchangeRates;
 use App\Domains\Transaction\Models\Transaction;
 use App\Domains\Transfer\Models\Transfer;
 use Carbon\Carbon;
@@ -21,6 +22,9 @@ use Illuminate\Support\Facades\DB;
  *   amount, within 4 days, from the last 60 days, never a pair dismissed before, at most one of them already a
  *   leg and neither on a transfer; taken one to one, the closest days first.
  * - waitingLegs(): legs still waiting more than 4 days after their day, for "Where did it go?".
+ *
+ * Both pair accounts in one currency only: across two the amounts differ, so such a transfer is linked by hand (or
+ * by an SMS that names the other account).
  */
 class TransferMatcher
 {
@@ -35,6 +39,10 @@ class TransferMatcher
 
     // Legs are stored positive; an amount this close is the same amount
     private const SAME_AMOUNT = 0.0005;
+
+    public function __construct(
+        private readonly ExchangeRates $rates
+    ) {}
 
     /**
      * Links $leg to the one waiting leg that fits it, if exactly one does. Returns the transfer made, if any.
@@ -97,6 +105,11 @@ class TransferMatcher
             ->join('transactions as i', function (JoinClause $join) {
                 $join->on(DB::raw('ABS(i.amount)'), '=', DB::raw('ABS(o.amount)'))
                     ->on('i.account_id', '<>', 'o.account_id');
+            })
+            // One currency: the same figure in two currencies isn't the same money
+            ->join('accounts as oa', 'oa.id', '=', 'o.account_id')
+            ->join('accounts as ia', function (JoinClause $join) {
+                $join->on('ia.id', '=', 'i.account_id')->on('ia.currency', '=', 'oa.currency');
             })
             ->whereNotNull('o.account_id')
             ->whereNotNull('i.account_id')
@@ -231,6 +244,8 @@ class TransferMatcher
             ->where('direction', $isOut ? Transaction::IN : Transaction::OUT)
             ->whereBetween('amount', [abs($leg->amount) - self::SAME_AMOUNT, abs($leg->amount) + self::SAME_AMOUNT])
             ->whereNotNull('account_id')
+            // On an account in the leg's own currency
+            ->whereIn('account_id', DB::table('accounts')->select('id')->where('currency', $this->rates->currencyOf($leg->account_id === null ? null : (int) $leg->account_id)))
             ->when($leg->account_id !== null, fn (Builder $query) => $query->where('account_id', '<>', $leg->account_id))
             ->when($accountId !== null, fn (Builder $query) => $query->where('account_id', $accountId))
             ->whereBetween('created_at', [$from->format('Y-m-d H:i:s'), $to->format('Y-m-d H:i:s')])

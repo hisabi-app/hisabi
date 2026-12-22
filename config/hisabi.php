@@ -1,7 +1,21 @@
 <?php
 
 return [
+    // The main currency: every total, budget and chart is in it. An account can be in another (its balance and its
+    // transactions stay in that one), converted at the day's rate (App\Domains\Currency\Services\ExchangeRates).
     'currency' => 'AED',
+    'exchange_rates' => [
+        // Free and keyless; asked for a day's rates per US dollar, after a response, never while a page waits
+        'url' => env('HISABI_EXCHANGE_RATES_URL', 'https://api.frankfurter.app'),
+        // What Frankfurter has (the European Central Bank's list). A currency pegged to the dollar (ExchangeRates::PEGS)
+        // needs no rate against a main currency that's pegged too; any other needs one typed in Settings.
+        'fetched' => [
+            'AUD', 'BGN', 'BRL', 'CAD', 'CHF', 'CNY', 'CZK', 'DKK', 'EUR', 'GBP', 'HKD', 'HUF', 'IDR', 'ILS', 'INR', 'ISK',
+            'JPY', 'KRW', 'MXN', 'MYR', 'NOK', 'NZD', 'PHP', 'PLN', 'RON', 'SEK', 'SGD', 'THB', 'TRY', 'USD', 'ZAR',
+        ],
+        // Offered for an account too, with a rate typed in Settings
+        'typed' => ['KWD', 'EGP', 'PKR', 'LKR', 'MAD'],
+    ],
     // "Ask Claude" on the kiosk. The API keys live in config/ai.php (ANTHROPIC_API_KEY, OPENAI_API_KEY).
     'assistant' => [
         'model' => env('HISABI_ASSISTANT_MODEL', 'claude-opus-5'),

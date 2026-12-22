@@ -3,6 +3,7 @@
 namespace App\Domains\AI\Mcp\Tools;
 
 use App\Domains\AI\Services\LookupService;
+use App\Domains\Currency\Services\ExchangeRates;
 use App\Domains\Category\Models\Category;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Illuminate\Validation\Rule;
@@ -20,7 +21,9 @@ use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
     'What there is in total right now, all time rather than for a period: net worth, cash, savings, investments, everything one category or brand adds up to, or one account\'s balance. '
     . 'Once the owner has an account that counts toward net worth, the four come from the accounts (net worth: what they hold less what is owed on cards and loans; cash: current and cash accounts; savings: savings accounts; investments: investment accounts), '
     . 'and until then from the categories (net worth: income less spending; cash: also less savings and investment; savings and investments: what went to those categories); `from` in the result says which. '
-    . 'An account\'s balance is as its bank shows it: what it holds, or for a card or a loan what\'s owed (is_debt says which). '
+    . 'An account\'s balance is as its bank shows it: what it holds, or for a card or a loan what\'s owed (is_debt says which), in the '
+    . 'account\'s own currency (account_currency), with balance_main, the same in the owner\'s main currency at today\'s rate (null when '
+    . 'that currency has no rate yet). Net worth and the other totals are in the main currency, each account at today\'s rate. '
     . 'With the change since the month started, and the balance at the end of each of the last 12 months (this month\'s is today\'s).'
 )]
 #[IsReadOnly]
@@ -50,11 +53,15 @@ class Balance extends AskTool
 
         if ($account !== null) {
             $balance = $this->lookup->accountBalanceOf($account);
+            $rate = app(ExchangeRates::class)->rate((string) $account->currency, now());
 
             return $this->answer([
                 'account' => $account->name,
                 'is_debt' => $account->isDebt(),
+                'account_currency' => $account->currency,
+                // Month ends and the change are in the account's own currency too
                 'balance' => $balance['total'],
+                'balance_main' => $rate === null ? null : round($balance['total'] * $rate, 2),
                 'change_this_month' => $this->lookup->describe($this->lookup->comparison($balance['total'], $balance['month_start'], 'than at the start of ' . now()->format('F'))),
                 'month_ends' => $this->monthEnds($balance['points']),
             ]);

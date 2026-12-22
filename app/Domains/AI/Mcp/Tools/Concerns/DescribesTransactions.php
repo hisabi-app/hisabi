@@ -5,6 +5,7 @@ namespace App\Domains\AI\Mcp\Tools\Concerns;
 use App\Domains\AI\Mcp\Tools\AskTool;
 use App\Domains\AI\Services\LookupService;
 use App\Domains\Brand\Models\Brand;
+use App\Domains\Currency\Services\ExchangeRates;
 use App\Domains\Transaction\Models\Transaction;
 use App\Http\Resources\TransferSummary;
 use Carbon\CarbonInterface;
@@ -20,7 +21,8 @@ trait DescribesTransactions
     /**
      * A transaction as the tools answer with it. Load brand.category and account first, for a list, and what a leg's
      * transfer is drawn from (Transaction::loadTransfers()). A transfer leg reads "Transfer" for its brand and comes
-     * with its transfer.
+     * with its transfer. One on an account in another currency says so: its amount is in that currency
+     * (account_currency), with amount_main, the same in the main currency (null while that currency has no rate).
      *
      * @return array{id: int, date: string, amount: float, brand: string, category: ?string, type: ?string, account: ?string, direction: string, note: ?string, transfer?: array<string, mixed>}
      */
@@ -39,6 +41,7 @@ trait DescribesTransactions
                 'direction' => $transaction->direction,
                 'note' => $transaction->note,
                 'transfer' => $this->transferOf($transaction),
+                ...$this->otherCurrency($transaction),
             ];
         }
 
@@ -57,7 +60,25 @@ trait DescribesTransactions
             // Which way the money moved on the account: out or in
             'direction' => $transaction->direction,
             'note' => $transaction->note,
+            ...$this->otherCurrency($transaction),
         ];
+    }
+
+    /**
+     * For a transaction on an account in another currency than the main one: that currency, and its amount in the
+     * main one. Nothing otherwise, so a row in the main currency reads as it always has.
+     *
+     * @return array{account_currency?: string, amount_main?: ?float}
+     */
+    private function otherCurrency(Transaction $transaction): array
+    {
+        $currency = $transaction->account_id === null ? null : $transaction->account?->currency;
+
+        if ($currency === null || strtoupper($currency) === ExchangeRates::main()) {
+            return [];
+        }
+
+        return ['account_currency' => $currency, 'amount_main' => $transaction->base_amount];
     }
 
     /**

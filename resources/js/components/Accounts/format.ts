@@ -1,6 +1,6 @@
 import { differenceInCalendarDays, format, getDaysInMonth, isSameYear, parseISO, startOfDay } from 'date-fns';
 
-import { amount } from '@/components/Wallet/format';
+import { amount, isForeign, mainCurrency } from '@/components/Wallet/format';
 import type { Account, AccountDue, AccountStatus, CheckSource, CheckState } from './types';
 
 // 1 → "1st", 22 → "22nd", 13 → "13th"
@@ -48,6 +48,46 @@ export const signedAmount = (value: number, decimals = 0): string => {
 
 // The sidebar's whole-number balance: what the account adds to net worth, so debts read "−3,240"
 export const sidebarAmount = (shown: number, isDebt: boolean): string => signedAmount(isDebt ? -shown : shown);
+
+// An account's balance with what it takes to say it in the app's currency
+interface Priced {
+    shown: number;
+    currency?: string | null;
+    balance_main?: number | null;
+    rate?: number | null;
+}
+
+// What an account's balance (shown units) comes to in the app's currency: shown itself for an account in it, else
+// the server's balance_main, else shown at today's rate; null while its currency has no rate at all
+export const shownInMain = (account: Priced, main = mainCurrency()): number | null => {
+    if (!isForeign(account.currency, main)) return account.shown;
+    if (account.balance_main != null) return account.balance_main;
+    if (account.rate != null) return account.shown * account.rate;
+
+    return null;
+};
+
+// A foreign account the server says has no rate at all: left out of net worth until one is typed in Settings
+export const lacksRate = (account: Priced, main = mainCurrency()): boolean =>
+    isForeign(account.currency, main) && shownInMain(account, main) === null && (account.rate === null || account.balance_main === null);
+
+// The sidebar's figure: the app's currency, so the list adds up; with no rate yet, its own amount with its code
+export const sidebarFigure = (account: Priced & { is_debt: boolean }, main = mainCurrency()): { text: string; currency: string | null } => {
+    const value = shownInMain(account, main);
+
+    return value !== null
+        ? { text: sidebarAmount(value, account.is_debt), currency: null }
+        : { text: sidebarAmount(account.shown, account.is_debt), currency: account.currency ?? null };
+};
+
+// Under a foreign account's own amount, muted: "AED 67,574.00", or "No rate yet"; nothing for one in the app's currency
+export const mainValueLine = (account: Priced, main = mainCurrency()): string | null => {
+    if (!isForeign(account.currency, main)) return null;
+
+    const value = shownInMain(account, main);
+
+    return value === null ? 'No rate yet' : `${main} ${signedAmount(value, 2)}`;
+};
 
 type LinedAccount = Pick<Account, 'kind' | 'numbers' | 'due_day' | 'closed_on' | 'exclude_from_totals' | 'off_by' | 'due'>;
 

@@ -20,7 +20,7 @@ class AccountControllerTest extends TestCase
     use RefreshDatabase;
 
     private const ACCOUNT_KEYS = [
-        'id', 'name', 'kind', 'group', 'currency', 'numbers', 'is_debt', 'valued_by_hand', 'balance', 'shown',
+        'id', 'name', 'kind', 'group', 'currency', 'numbers', 'is_debt', 'valued_by_hand', 'balance', 'shown', 'balance_main', 'rate',
         'credit_limit', 'available', 'statement_day', 'due_day', 'exclude_from_totals', 'closed_on', 'position', 'has_checks',
     ];
 

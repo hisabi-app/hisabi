@@ -3,6 +3,7 @@
 namespace App\Domains\AI\Services;
 
 use App\Domains\AI\Exceptions\CannotUndoChange;
+use App\Domains\Currency\Services\ExchangeRates;
 use Closure;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\Relation;
@@ -67,6 +68,10 @@ class ChangeLog
         'transfers' => ['out_transaction_id', 'in_transaction_id'],
         'balance_checks' => ['sms_id'],
     ];
+
+    // Columns the app works out from others, and fills on its own later (a transaction's base_amount, once its
+    // currency's rate arrives): never a reason to refuse an undo, and worked out again once undo has written
+    private const DERIVED = ['base_amount'];
 
     // A table whose rows aren't a model each: two rows with the same values in these columns count the
     // same thing twice (no unique index stops it), so undo refuses to restore a row that would make a pair
@@ -157,6 +162,15 @@ class ChangeLog
             // Checked once everything is written, not per step: a merge that restores a deleted brand
             // and moves transactions back to it must pass whichever of those two was recorded first
             $this->assertParentsExist($written);
+
+            // The transactions written back take their amount in the main currency from where they are now (an
+            // account written back with the query builder is read afresh)
+            $transactions = collect($written)->where('table', 'transactions')->pluck('id')->all();
+            if ($transactions !== []) {
+                $rates = app(ExchangeRates::class);
+                $rates->forgetAccounts();
+                $rates->refresh($transactions);
+            }
 
             $summary->properties = $summary->properties->put('undone_at', now()->toIso8601String());
             $summary->save();
@@ -490,7 +504,7 @@ class ChangeLog
     private function assertUnchanged(string $name, object $current, array $expected): void
     {
         foreach ($expected as $column => $value) {
-            if (! self::same($current->{$column} ?? null, $value)) {
+            if (! in_array($column, self::DERIVED, true) && ! self::same($current->{$column} ?? null, $value)) {
                 throw new CannotUndoChange($name.' has been changed since.');
             }
         }

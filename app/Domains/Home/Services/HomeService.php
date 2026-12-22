@@ -7,6 +7,7 @@ use App\Domains\Account\Services\AccountService;
 use App\Domains\Brand\Models\Brand;
 use App\Domains\Budget\Models\Budget;
 use App\Domains\Budget\Services\BudgetService;
+use App\Domains\Currency\Services\ExchangeRates;
 use App\Domains\Goal\Models\Goal;
 use App\Domains\Goal\Services\GoalService;
 use App\Domains\Sms\Models\Sms;
@@ -35,7 +36,8 @@ class HomeService
         private readonly Ledger $ledger,
         private readonly GoalService $goalService,
         private readonly AccountService $accountService,
-        private readonly TransferMatcher $transferMatcher
+        private readonly TransferMatcher $transferMatcher,
+        private readonly ExchangeRates $rates
     ) {}
 
     /**
@@ -127,7 +129,8 @@ class HomeService
      * exists, card and account numbers SMS name that no account has, transactions on no account (a linked
      * transfer leg included: a pasted card payment can leave its paying side on no account), pairs that look
      * like a transfer and transfer legs still waiting for their other side (TransferMatcher), cards due soon and
-     * accounts whose bank says otherwise (AccountService::attention()).
+     * accounts whose bank says otherwise (AccountService::attention()), and the currencies open accounts use that have
+     * no rate at all (left out of net worth until one is typed in Settings).
      * $budgets are the current ones (BudgetService::getCurrent()).
      */
     public function getNeedsYou(SupportCollection $budgets): array
@@ -143,7 +146,8 @@ class HomeService
                 // Enough to assign categories right from the home
                 'items' => $this->uncategorizedBrands()
                     ->withCount('transactions')
-                    ->withSum('transactions', 'amount')
+                    // In the main currency, as every total
+                    ->withSum('transactions', 'base_amount')
                     ->latest('id')
                     ->limit(20)
                     ->get(['id', 'name'])
@@ -151,7 +155,7 @@ class HomeService
                         'id' => $brand->id,
                         'name' => $brand->name,
                         'transactions' => $brand->transactions_count,
-                        'total' => (float) $brand->transactions_sum_amount,
+                        'total' => (float) $brand->transactions_sum_base_amount,
                     ]),
             ],
             'budgets' => $budgets
@@ -203,6 +207,9 @@ class HomeService
                     ...$gap,
                 ])
                 ->sortBy([['day', 'desc'], ['check_id', 'desc']])),
+            // "No rate for KWD": a currency open accounts use with no rate at all, so they're left out of net worth
+            // (no query while every one is in the main currency or pegged to it)
+            'no_rate' => self::listed(collect($this->rates->withoutRate($openAccounts->pluck('currency')))->sort()->map(fn (string $currency) => ['currency' => $currency])),
         ];
     }
 
@@ -216,11 +223,13 @@ class HomeService
     }
 
     /**
-     * @return array{id: int, name: string, kind: string}
+     * The account an item is about; its amounts are in its currency.
+     *
+     * @return array{id: int, name: string, kind: string, currency: string}
      */
     private static function accountSummary(Account $account): array
     {
-        return ['id' => $account->id, 'name' => $account->name, 'kind' => $account->kind];
+        return ['id' => $account->id, 'name' => $account->name, 'kind' => $account->kind, 'currency' => $account->currency];
     }
 
     /**

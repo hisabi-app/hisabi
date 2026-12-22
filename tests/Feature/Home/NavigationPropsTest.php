@@ -97,10 +97,10 @@ class NavigationPropsTest extends TestCase
 
         $this->assertNav(fn (AssertableInertia $page) => $page
             ->where('nav.accounts', [
-                ['id' => $everyday->id, 'name' => 'Everyday', 'kind' => 'current', 'group' => 'cash', 'shown' => 2500, 'is_debt' => false, 'attention' => false],
-                ['id' => $savings->id, 'name' => 'Rainy day', 'kind' => 'savings', 'group' => 'cash', 'shown' => 0, 'is_debt' => false, 'attention' => false],
-                ['id' => $card->id, 'name' => 'Travel card', 'kind' => 'credit_card', 'group' => 'cards', 'shown' => 120, 'is_debt' => true, 'attention' => false],
-                ['id' => $loan->id, 'name' => 'Home loan', 'kind' => 'loan', 'group' => 'loans', 'shown' => 0, 'is_debt' => true, 'attention' => false],
+                ['id' => $everyday->id, 'name' => 'Everyday', 'kind' => 'current', 'group' => 'cash', 'shown' => 2500, 'is_debt' => false, 'attention' => false, 'currency' => 'AED', 'rate' => 1, 'balance_main' => 2500],
+                ['id' => $savings->id, 'name' => 'Rainy day', 'kind' => 'savings', 'group' => 'cash', 'shown' => 0, 'is_debt' => false, 'attention' => false, 'currency' => 'AED', 'rate' => 1, 'balance_main' => 0],
+                ['id' => $card->id, 'name' => 'Travel card', 'kind' => 'credit_card', 'group' => 'cards', 'shown' => 120, 'is_debt' => true, 'attention' => false, 'currency' => 'AED', 'rate' => 1, 'balance_main' => 120],
+                ['id' => $loan->id, 'name' => 'Home loan', 'kind' => 'loan', 'group' => 'loans', 'shown' => 0, 'is_debt' => true, 'attention' => false, 'currency' => 'AED', 'rate' => 1, 'balance_main' => 0],
             ]));
     }
 

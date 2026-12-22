@@ -3,6 +3,7 @@
 namespace App\Http\Requests\Api\V1;
 
 use App\Domains\Account\Models\Account;
+use App\Domains\Currency\Services\ExchangeRates;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 
@@ -35,6 +36,8 @@ class CreateAccountRequest extends FormRequest
         return [
             'name' => "{$required}|string|max:60",
             'kind' => [...explode('|', $required), Rule::in(Account::KINDS)],
+            // The main currency without it; changed only while the account has no transactions (AccountService)
+            'currency' => ['sometimes', 'nullable', 'string', Rule::in(ExchangeRates::options())],
             'numbers' => 'sometimes|nullable|array|max:50',
             'numbers.*' => 'distinct|regex:/^\d{3,6}$/',
             // Fits accounts.credit_limit, decimal(15,3)
@@ -50,6 +53,7 @@ class CreateAccountRequest extends FormRequest
         return [
             'numbers.*.regex' => 'A card or account number is 3 to 6 digits, as the SMS shows them.',
             'numbers.*.distinct' => 'That number is in the list twice.',
+            'currency.in' => 'Choose one of the currencies listed.',
         ];
     }
 }

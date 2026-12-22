@@ -37,6 +37,17 @@ it('says the category, the account and the day under the brand', () => {
     expect(screen.getByText('120.00')).toBeVisible();
 });
 
+it('says the currency of an amount on an account in another one', () => {
+    (window as unknown as { AppCurrency: string }).AppCurrency = 'AED';
+    render(<TransactionRow transaction={transaction({ amount: 45, account: { id: 12, name: 'Wise', kind: 'current', currency: 'USD' } })} />);
+
+    expect(screen.getByText('45.00')).toHaveTextContent(/^USD\s?45.00$/);
+    cleanup();
+
+    render(<TransactionRow transaction={transaction({ account: { id: 3, name: 'Everyday', kind: 'current', currency: 'AED' } })} />);
+    expect(screen.getByText('120.00')).toHaveTextContent(/^120.00$/);
+});
+
 it('leaves the account out when the transaction has none', () => {
     render(<TransactionRow transaction={transaction({ account: null })} />);
 

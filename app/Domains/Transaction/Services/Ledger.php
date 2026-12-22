@@ -5,6 +5,7 @@ namespace App\Domains\Transaction\Services;
 use App\Domains\Account\Models\Account;
 use App\Domains\Account\Models\BalanceCheck;
 use App\Domains\Category\Models\Category;
+use App\Domains\Currency\Services\ExchangeRates;
 use App\Domains\Transaction\Models\Transaction;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Builder;
@@ -24,7 +25,10 @@ use Illuminate\Support\Facades\DB;
  * - Once an account counts (open, not left out of totals), net worth, cash, savings and investments are the
  *   accounts' balances instead (see ACCOUNT_BALANCES); with none counted, they stay the category formulas above.
  *
- * Everything is summed in SQL.
+ * Everything is summed in SQL. Totals across accounts or categories add up base_amount, each transaction's amount in
+ * the main currency (AMOUNT); an account's own balance, series, checks and gaps stay in its currency (FLOW, amount).
+ * Net worth and the other account totals convert each account's balance at the day's rate (ExchangeRates), leaving
+ * out an account whose currency has no rate at all.
  *
  * Balances: an account's balance at a moment is the latest balance check at or before it plus the money in and
  * less the money out since; with no check before it, the earliest check after it less what came in between; with
@@ -67,7 +71,10 @@ class Ledger
         'investment' => [Account::INVESTMENT],
     ];
 
-    // What a transaction adds to its account's balance: the amount in, or less the amount out
+    // What totals across accounts and categories add up: each transaction's amount in the main currency
+    public const AMOUNT = 'transactions.base_amount';
+
+    // What a transaction adds to its account's balance, in the account's currency: the amount in, or less the amount out
     public const FLOW = "CASE WHEN transactions.direction = 'in' THEN transactions.amount ELSE -transactions.amount END";
 
     // THE PLACEMENT RULE: `balance_checks.at` always holds the check's place already (BalanceReader writes it, and
@@ -86,6 +93,10 @@ class Ledger
         Category::SAVINGS => 'savings',
         Category::INVESTMENT => 'investment',
     ];
+
+    public function __construct(
+        private readonly ExchangeRates $rates
+    ) {}
 
     /**
      * Transactions of one category type (Category::EXPENSES, INCOME, SAVINGS or INVESTMENT).
@@ -174,11 +185,11 @@ class Ledger
     }
 
     /**
-     * The total of any set of transactions.
+     * The total of any set of transactions, in the main currency.
      */
     public function sum(Builder $transactions): float
     {
-        return (float) $transactions->sum('transactions.amount');
+        return (float) $transactions->sum(self::AMOUNT);
     }
 
     /**
@@ -191,7 +202,7 @@ class Ledger
         $key = $period === self::DAY ? 'DATE(transactions.created_at)' : self::dateFormat('%Y-%m', 'transactions.created_at');
 
         return $transactions
-            ->selectRaw("{$key} as period, SUM(transactions.amount) as total")
+            ->selectRaw("{$key} as period, SUM(" . self::AMOUNT . ') as total')
             ->groupBy('period')
             ->orderBy('period')
             ->pluck('total', 'period')
@@ -225,7 +236,7 @@ class Ledger
     public function byBrand(Builder $transactions): Builder
     {
         return $transactions
-            ->selectRaw('transactions.brand_id, SUM(transactions.amount) as total, COUNT(*) as count')
+            ->selectRaw('transactions.brand_id, SUM(' . self::AMOUNT . ') as total, COUNT(*) as count')
             ->groupBy('transactions.brand_id')
             ->orderByDesc('total');
     }
@@ -242,7 +253,7 @@ class Ledger
             ->join('categories', 'categories.id', '=', 'brands.category_id')
             ->where('categories.type', $type)
             ->groupBy('categories.id', 'categories.name', 'categories.color', 'categories.icon')
-            ->selectRaw('categories.id, categories.name, categories.color, categories.icon, SUM(transactions.amount) as total, COUNT(*) as count')
+            ->selectRaw('categories.id, categories.name, categories.color, categories.icon, SUM(' . self::AMOUNT . ') as total, COUNT(*) as count')
             ->orderByDesc('total');
 
         return $this->within($query, $range)
@@ -271,7 +282,7 @@ class Ledger
         return Transaction::query()
             ->join('brands', 'brands.id', '=', 'transactions.brand_id')
             ->whereIn('brands.category_id', $categoryIds)
-            ->selectRaw('brands.category_id, SUM(transactions.amount) as total')
+            ->selectRaw('brands.category_id, SUM(' . self::AMOUNT . ') as total')
             ->groupBy('brands.category_id')
             ->toBase()
             ->get()
@@ -290,7 +301,7 @@ class Ledger
             ->whereIn('brands.category_id', $categoryIds)
             ->where('transactions.created_at', '>=', $from)
             ->where('transactions.created_at', '<', $to)
-            ->selectRaw('brands.category_id, DATE(transactions.created_at) as day, SUM(transactions.amount) as total')
+            ->selectRaw('brands.category_id, DATE(transactions.created_at) as day, SUM(' . self::AMOUNT . ') as total')
             ->groupBy('brands.category_id', 'day')
             ->toBase()
             ->get()
@@ -326,13 +337,22 @@ class Ledger
     /**
      * The accounts $accounts selects (every account without it), each with its balance at $at set
      * (Account::balance(), shown()), in three queries however many accounts there are: the accounts with the
-     * check each one starts from, those checks, and the flows since.
+     * check each one starts from, those checks, and the flows since. Each also gets its currency's rate on that day
+     * (today without $at; Account::rate(), balanceMain()): no query when every account is in the main currency or
+     * pegged to it, one otherwise; reading now asks for today's missing rates after the response.
      *
      * @return EloquentCollection<int, Account>
      */
     public function withBalances(?Builder $accounts = null, ?Carbon $at = null): EloquentCollection
     {
-        return $this->balancesAt($accounts ?? Account::query(), $at === null ? null : [self::stamp($at), self::LAST]);
+        $accounts = $this->balancesAt($accounts ?? Account::query(), $at === null ? null : [self::stamp($at), self::LAST]);
+        $rates = $this->rates->ratesOn($accounts->pluck('currency'), $at ?? Carbon::today(), fetchMissing: $at === null);
+
+        foreach ($accounts as $account) {
+            $account->setRate($rates[strtoupper((string) $account->currency)] ?? null);
+        }
+
+        return $accounts;
     }
 
     /**
@@ -589,18 +609,21 @@ class Ledger
 
     /**
      * A balance (net_worth, cash, savings or investment) from the accounts at $at, now without it: the counted
-     * accounts of its kinds. A moment from the end of today on is now, with everything recorded, as on the accounts' pages.
+     * accounts of its kinds, each in the main currency at that day's rate (one with no rate at all left out). A
+     * moment from the end of today on is now, with everything recorded, as on the accounts' pages.
      */
     public function accountTotal(string $balance, ?Carbon $at = null): float
     {
         $at = $at === null || $at->gte(now()->endOfDay()) ? null : $at;
 
-        return self::money($this->withBalances($this->accountsFor($balance)->counted($at), $at)->sum(fn (Account $account) => $account->balance()));
+        return self::money($this->withBalances($this->accountsFor($balance)->counted($at), $at)->sum(fn (Account $account) => $account->balanceMain() ?? 0.0));
     }
 
     /**
      * The same balance at the end of each of $days (null for now, last), an account counting only while it's
-     * counted: not left out of totals, and not closed on or before the day.
+     * counted: not left out of totals, and not closed on or before the day. Each account's balance is converted at
+     * that day's rate (today's for now), and one whose currency has no rate at all is left out. One more query when
+     * an account's currency floats against the main one.
      *
      * @param  array<int, ?string>  $days
      * @return array<int, float> a total per day
@@ -609,15 +632,18 @@ class Ledger
     {
         $accounts = $this->accountsFor($balance)->where('exclude_from_totals', false)->get();
         $series = $this->series($accounts, $days);
+        $rate = $this->rates->lookup($accounts->pluck('currency'));
+        $today = Carbon::today()->toDateString();
 
-        return array_map(function (?string $day, int $i) use ($accounts, $series) {
+        return array_map(function (?string $day, int $i) use ($accounts, $series, $rate, $today) {
             $total = 0.0;
 
             foreach ($accounts as $account) {
                 $closedOn = $account->closed_on?->toDateString();
+                $dayRate = $rate((string) $account->currency, $day ?? $today);
 
-                if ($closedOn === null || ($day !== null && $closedOn > $day)) {
-                    $total += $series[$account->id][$i];
+                if ($dayRate !== null && ($closedOn === null || ($day !== null && $closedOn > $day))) {
+                    $total += $series[$account->id][$i] * $dayRate;
                 }
             }
 

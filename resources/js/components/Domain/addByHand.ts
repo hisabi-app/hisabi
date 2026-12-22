@@ -45,6 +45,72 @@ export const needsReceived = (
     return fromCurrency !== null && toCurrency !== null && fromCurrency !== toCurrency;
 };
 
+// An account as a transfer's sides see it: its currency and today's rate (one unit in the app's currency)
+interface Rated {
+    id: number;
+    currency?: string;
+    rate?: number | null;
+}
+
+const currencyOf = (account: Rated | undefined, appCurrency?: string | null): string => account?.currency ?? appCurrency ?? '';
+
+// What a unit of the account's currency is worth in the app's: today's rate, 1 for the app's own, else unknown
+const rateOf = (account: Rated | undefined, appCurrency?: string | null): number | null => {
+    if (!account) return null;
+    if (account.rate != null && account.rate > 0) return account.rate;
+
+    return currencyOf(account, appCurrency) === (appCurrency ?? '') ? 1 : null;
+};
+
+// The two currencies the money goes between, "USD→AED"; what was typed in Received stays while they do
+export const currencyPair = (
+    accounts: Rated[],
+    fromId: number | null | undefined,
+    toId: number | null | undefined,
+    appCurrency?: string | null,
+): string =>
+    `${currencyOf(
+        accounts.find((account) => account.id === fromId),
+        appCurrency,
+    )}→${currencyOf(
+        accounts.find((account) => account.id === toId),
+        appCurrency,
+    )}`;
+
+// What arrives in To's currency at today's rates, to the cent: 500 USD into AED at 3.6725 → "1836.25".
+// Empty without an amount above zero, or without a rate for either side (then it's typed).
+export const receivedAt = (
+    amount: string,
+    accounts: Rated[],
+    fromId: number | null | undefined,
+    toId: number | null | undefined,
+    appCurrency?: string | null,
+): string => {
+    const value = Number(amount);
+    const from = rateOf(
+        accounts.find((account) => account.id === fromId),
+        appCurrency,
+    );
+    const to = rateOf(
+        accounts.find((account) => account.id === toId),
+        appCurrency,
+    );
+
+    if (!(value > 0) || from === null || to === null) return '';
+
+    return (Math.round(((value * from) / to + Number.EPSILON) * 100) / 100).toFixed(2);
+};
+
+// What the owner typed in Received, and for which two currencies
+export interface ReceivedEdit {
+    pair: string;
+    value: string;
+}
+
+// Received follows the amount at today's rate until it's typed; another pair of currencies starts it over
+export const shownReceived = (edit: ReceivedEdit | null, pair: string, prefill: string): string =>
+    edit !== null && edit.pair === pair ? edit.value : prefill;
+
 export interface TransferDraft {
     fromId: number | null | undefined;
     toId: number | null | undefined;

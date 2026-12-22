@@ -35,7 +35,9 @@ use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
     . 'with their ids: link_transfer links a pair, dismiss_transfer says it isn\'t one), sides of transfers still waiting for their '
     . 'other side after 4 days (waiting_legs, the newest few: settle_transfer says where each went), transactions on no account '
     . '(find_transactions with the account "none" lists them; these four only once an account exists), transactions whose brand was '
-    . 'deleted ("No brand"), and SMS Hisabi couldn\'t read (list_sms shows them). stage: new (nothing recorded yet), early (less than a '
+    . 'deleted ("No brand"), SMS Hisabi couldn\'t read (list_sms shows them), and currencies accounts are in that have no exchange '
+    . 'rate at all (currencies_without_rate: those accounts are left out of net worth until the owner types a rate in Settings). '
+    . 'stage: new (nothing recorded yet), early (less than a '
     . 'month of it) or full.'
 )]
 #[IsReadOnly]
@@ -169,6 +171,11 @@ class Overview extends AskTool
             $needsYou['no_account'] > 0 ? ['kind' => 'transactions_without_account', 'count' => $needsYou['no_account']] : null,
             $needsYou['no_brand'] > 0 ? ['kind' => 'transactions_without_brand', 'count' => $needsYou['no_brand']] : null,
             $needsYou['unparsed_sms'] > 0 ? ['kind' => 'sms_not_read', 'count' => $needsYou['unparsed_sms']] : null,
+            $needsYou['no_rate']['count'] > 0 ? [
+                'kind' => 'currencies_without_rate',
+                'count' => $needsYou['no_rate']['count'],
+                'currencies' => array_column($needsYou['no_rate']['items'], 'currency'),
+            ] : null,
         ]));
     }
 

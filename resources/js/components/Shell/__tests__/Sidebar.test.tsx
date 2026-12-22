@@ -42,6 +42,59 @@ it('lists each open account with its whole balance, debts with a minus', () => {
     expect(screen.getByRole('link', { name: 'Accounts' })).toHaveAttribute('href', '/accounts');
 });
 
+it('shows an account in another currency in the app’s, so the list adds up; with no rate yet, in its own', () => {
+    (window as unknown as { AppCurrency: string }).AppCurrency = 'AED';
+    render(
+        <Sidebar
+            nav={nav([
+                {
+                    id: 3,
+                    name: 'Everyday',
+                    kind: 'current',
+                    group: 'cash',
+                    shown: 12410.4,
+                    is_debt: false,
+                    attention: false,
+                    currency: 'AED',
+                    rate: 1,
+                },
+                {
+                    id: 12,
+                    name: 'Wise',
+                    kind: 'current',
+                    group: 'cash',
+                    shown: 18400,
+                    is_debt: false,
+                    attention: false,
+                    currency: 'USD',
+                    rate: 3.6725,
+                    balance_main: 67574,
+                },
+                {
+                    id: 14,
+                    name: 'Kuwait',
+                    kind: 'current',
+                    group: 'cash',
+                    shown: 1250,
+                    is_debt: false,
+                    attention: false,
+                    currency: 'KWD',
+                    rate: null,
+                },
+            ])}
+        />,
+    );
+
+    const links = within(screen.getByRole('navigation', { name: 'Accounts' })).getAllByRole('link');
+
+    expect(within(links[0]).getByText('12,410')).toBeVisible();
+    // Its own amount on hover
+    expect(within(links[1]).getByText('67,574')).toHaveAttribute('title', 'USD 18,400.00');
+    expect(links[1]).not.toHaveTextContent('USD');
+    expect(within(links[2]).getByText('KWD')).toBeVisible();
+    expect(links[2]).toHaveTextContent('KWD1,250');
+});
+
 it('shows only the Accounts label with no accounts yet, so the first can be added', () => {
     render(<Sidebar nav={nav([])} />);
 

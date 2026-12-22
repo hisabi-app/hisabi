@@ -22,8 +22,10 @@ trait DescribesAccounts
             'kind' => $account->kind,
             'group' => Account::GROUP_LABELS[$account->group()],
             'currency' => $account->currency,
-            // What it holds, or for a card or a loan what's owed
+            // What it holds, or for a card or a loan what's owed, in its own currency
             'balance' => $account->shown(),
+            // The same in the main currency (the answer's currency) at today's rate; null while its currency has no rate
+            'balance_main' => $account->shownMain(),
             'is_debt' => $account->isDebt(),
             // The card and account numbers its SMS carry, as they show them
             'numbers' => array_values(array_map('strval', $account->numbers ?? [])),

@@ -5,6 +5,7 @@ namespace App\Domains\Transaction\Services;
 use App\Domains\Account\Services\AccountService;
 use App\Domains\Account\Services\BalanceReader;
 use App\Domains\Brand\Models\Brand;
+use App\Domains\Currency\Services\ExchangeRates;
 use App\Domains\Transaction\Models\Transaction;
 use App\Domains\Transfer\Models\Transfer;
 use DateTimeInterface;
@@ -274,6 +275,13 @@ class TransactionService
         }
 
         Transaction::query()->whereIn('id', $ids)->update(['account_id' => $accountId]);
+
+        // Their amounts are in the new account's currency now: base_amount follows, when one isn't the main currency
+        $rates = app(ExchangeRates::class);
+        if ($moving !== [] && $rates->hasForeignAccounts()) {
+            $rates->refresh($moving);
+        }
+
         app(BalanceReader::class)->follow($moving);
 
         $moved = Transaction::query()->with(['brand.category', 'account'])->whereIn('id', $ids)->get();

@@ -16,7 +16,7 @@ import Insights from '@/components/Home/Insights';
 import MonthCard from '@/components/Home/MonthCard';
 import NeedsYou, { type NeedsYouItem } from '@/components/Home/NeedsYou';
 import Recent from '@/components/Home/Recent';
-import { dueSoonItems, newNumberItems, noAccountItem, offByItems } from '@/components/Home/accountItems';
+import { dueSoonItems, newNumberItems, noAccountItem, noRateItems, offByItems, RATES_HREF } from '@/components/Home/accountItems';
 import { transferSuggestionItems, waitingLegItems } from '@/components/Home/transferItems';
 import { monthName } from '@/components/Home/dates';
 import type { Detail, HomeData, NewNumber } from '@/components/Home/types';
@@ -75,6 +75,7 @@ export default function Home({ auth }: { auth: any }) {
             waiting_legs: waitingLegs,
             due_soon: dueSoon,
             off_by: offBy,
+            no_rate: noRate,
         } = data.needs_you;
         const budgetLook = (id: number) => data.budgets.find((budget) => budget.id === id);
         const items: NeedsYouItem[] = [];
@@ -108,6 +109,9 @@ export default function Home({ auth }: { auth: any }) {
         // A card payment due soon, then an account the bank disagrees with (Review opens its page at that check)
         items.push(...dueSoonItems(dueSoon, (item) => router.visit(`/accounts/${item.account.id}`)));
         items.push(...offByItems(offBy, (item) => router.visit(checkHref(item.account.id, item.check_id))));
+
+        // A currency with no rate at all keeps its accounts out of net worth: type one in Settings
+        items.push(...noRateItems(noRate, () => router.visit(RATES_HREF)));
 
         // A card number SMS name that no account has: which account is it?
         items.push(...newNumberItems(newNumbers, setChoosing));

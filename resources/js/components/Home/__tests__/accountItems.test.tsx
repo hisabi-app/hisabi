@@ -1,7 +1,16 @@
 import { expect, it, jest } from '@jest/globals';
 import * as React from 'react';
 
-import { dueSoonItems, newNumberDetail, newNumberItems, noAccountItem, offByItems, withoutAccountTitle } from '../accountItems';
+import {
+    dueSoonItems,
+    newNumberDetail,
+    newNumberItems,
+    noAccountItem,
+    noRateItems,
+    offByItems,
+    RATES_HREF,
+    withoutAccountTitle,
+} from '../accountItems';
 import type { DueSoon, NewNumber, OffBy } from '../types';
 
 // The tiles are JSX built for Vite's automatic runtime; Jest's babel preset here uses the classic one
@@ -138,4 +147,24 @@ it('shows no due or off items without any, or from an older server', () => {
     expect(dueSoonItems(undefined, jest.fn())).toEqual([]);
     expect(offByItems({ count: 0, items: [] }, jest.fn())).toEqual([]);
     expect(offByItems(undefined, jest.fn())).toEqual([]);
+});
+
+it('asks for a rate for each currency that has none, so its accounts count in net worth', () => {
+    const onSet = jest.fn();
+    const items = noRateItems({ count: 2, items: [{ currency: 'KWD' }, { currency: 'EGP' }] }, onSet);
+
+    expect(items.map((item) => item.title)).toEqual(['No rate for KWD', 'No rate for EGP']);
+    expect(items[0].detail).toBe('Type one so its accounts count in net worth');
+    expect(items[0].action).toBe('Set');
+    expect(items[0].key).toBe('no-rate-KWD');
+
+    items[0].onAction();
+    expect(onSet).toHaveBeenCalledWith({ currency: 'KWD' });
+    // Set opens Settings at its exchange rates
+    expect(RATES_HREF).toBe('/settings#rates');
+});
+
+it('asks for no rate when every currency has one, or from an older server', () => {
+    expect(noRateItems({ count: 0, items: [] }, jest.fn())).toEqual([]);
+    expect(noRateItems(undefined, jest.fn())).toEqual([]);
 });

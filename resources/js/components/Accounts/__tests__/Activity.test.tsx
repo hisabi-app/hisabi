@@ -55,6 +55,50 @@ it('removes a typed balance without asking, then says so to the page', async () 
     expect(mockedDelete).toHaveBeenCalledWith(12);
 });
 
+it('says once that a foreign account’s activity is in its currency, and names it with the bank’s balance', async () => {
+    mockedActivity.mockResolvedValue({
+        items: [
+            { type: 'check', key: 'c-12', at: '2026-12-03T23:59:59Z', id: 12, balance: 18400, source: 'typed' },
+            {
+                type: 'transaction',
+                key: 't-1',
+                at: '2026-12-02T10:00:00Z',
+                balance_after: 18400,
+                transaction: {
+                    id: 1,
+                    amount: 45,
+                    direction: 'out',
+                    created_at: '2026-12-02',
+                    note: null,
+                    brand: { id: 4, name: 'Amazon', category: { id: 1, name: 'Shopping', color: 'blue', icon: 'Bag', type: 'EXPENSES' } },
+                    transfer: null,
+                },
+            },
+        ],
+        next: null,
+    });
+
+    render(<Activity accountId={12} version={0} isDebt={false} currency="USD" index={2} onCheckRemoved={jest.fn()} />);
+
+    expect(await screen.findByText('In USD')).toBeVisible();
+    expect(screen.getByText('USD 18,400.00')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Remove the balance of USD 18,400.00 on 3 Dec' })).toBeVisible();
+    // The rows themselves stay plain numbers
+    expect(screen.getByText('45.00')).toBeVisible();
+});
+
+it('says nothing about the currency for an account in the app’s', async () => {
+    mockedActivity.mockResolvedValue({
+        items: [{ type: 'check', key: 'c-12', at: '2026-12-03T23:59:59Z', id: 12, balance: 12410, source: 'typed' }],
+        next: null,
+    });
+
+    render(<Activity accountId={3} version={0} isDebt={false} index={2} />);
+
+    expect(await screen.findByText('12,410.00')).toBeVisible();
+    expect(screen.queryByText(/^In /)).not.toBeInTheDocument();
+});
+
 // This year's, so the rows leave the year out whenever the suite runs
 const day = `${new Date().getFullYear()}-12-01`;
 const everyday = { id: 3, name: 'Everyday', kind: 'current' as const };
