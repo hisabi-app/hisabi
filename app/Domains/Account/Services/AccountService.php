@@ -599,8 +599,9 @@ class AccountService
             }
         }
 
-        // In the account's currency now (nothing changes for one in the main currency)
-        if (! $account->isInMainCurrency()) {
+        // B4: refresh whatever the account's currency is — an isInMainCurrency() guard here skipped refreshing
+        // rows moved by number onto the last main-currency account standing, leaving their base_amount stale
+        if ($moved > 0) {
             $this->rates->refresh(array_keys($unassigned));
         }
 
@@ -907,6 +908,16 @@ class AccountService
 
         if ($numbers === []) {
             return [[], 0];
+        }
+
+        // B5: an SMS's amount is always written in the main currency; matching one onto an account in another
+        // currency would read it in that currency instead and count 3.67x (or whatever the rate is) over
+        if ($accountId !== null) {
+            $target = Account::query()->find($accountId, ['id', 'currency']);
+
+            if ($target !== null && ! $target->isInMainCurrency()) {
+                return [[], 0];
+            }
         }
 
         $owners = [];

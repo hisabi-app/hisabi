@@ -276,10 +276,11 @@ class TransactionService
 
         Transaction::query()->whereIn('id', $ids)->update(['account_id' => $accountId]);
 
-        // Their amounts are in the new account's currency now: base_amount follows, when one isn't the main currency
-        $rates = app(ExchangeRates::class);
-        if ($moving !== [] && $rates->hasForeignAccounts()) {
-            $rates->refresh($moving);
+        // Their amounts are in the new account's currency now: base_amount follows, whatever that currency is —
+        // B4: a hasForeignAccounts() guard here skipped refreshing rows moved onto the last main-currency account
+        // (e.g. just after deleting the only foreign one), leaving their old, converted base_amount stale
+        if ($moving !== []) {
+            app(ExchangeRates::class)->refresh($moving);
         }
 
         app(BalanceReader::class)->follow($moving);

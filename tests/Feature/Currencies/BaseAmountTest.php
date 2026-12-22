@@ -5,6 +5,7 @@ namespace Tests\Feature\Currencies;
 use App\Contracts\SmsTransactionProcessor;
 use App\Domains\Account\Models\Account;
 use App\Domains\Account\Models\BalanceCheck;
+use App\Domains\Account\Services\AccountService;
 use App\Domains\Brand\Models\Brand;
 use App\Domains\Category\Models\Category;
 use App\Domains\Currency\Jobs\FetchExchangeRates;
@@ -85,7 +86,7 @@ class BaseAmountTest extends TestCase
             ->assertJsonPath('transaction.base_amount', 367.25)
             ->assertJsonPath('transaction.account.currency', 'USD');
         // The euro has no rate of its own on the 5th, so that day's is asked for after the response
-        Bus::assertDispatchedAfterResponse(FetchExchangeRates::class, fn (FetchExchangeRates $job) => $job->day === '2026-12-05');
+        Bus::assertDispatchedAfterResponse(FetchExchangeRates::class, fn (FetchExchangeRates $job) => in_array('2026-12-05', $job->days, true));
     }
 
     public function test_an_edit_to_the_amount_account_or_day_works_it_out_again(): void
@@ -113,16 +114,36 @@ class BaseAmountTest extends TestCase
         $this->assertSame([-10.0, -36.725], [$refund->amount, $refund->base_amount]);
     }
 
-    public function test_an_sms_on_an_account_in_another_currency_counts_at_its_rate(): void
+    public function test_an_sms_in_the_main_currency_is_kept_off_an_account_in_another(): void
     {
+        // B5: written in AED, so it's never read as the dollar account's own (it would count 3.67x over); it
+        // lands on no account instead, at the amount itself, with no check
         $sms = app(SmsTransactionProcessor::class)->process('Purchase of AED 47.35 with Debit Card ending 7777 at CORNER BAKERY LL, DUBAI.', '2026-12-18 10:15:00')->first();
         $main = app(SmsTransactionProcessor::class)->process('Purchase of AED 12.00 with Debit Card ending 4821 at CORNER BAKERY LL, DUBAI.', '2026-12-18 11:00:00')->first();
 
-        $this->assertSame([$this->dollars->id, 47.35, round(47.35 * self::PEG, 3)], [$sms->transaction->account_id, $sms->transaction->amount, $sms->transaction->fresh()->base_amount]);
+        $this->assertSame([null, 47.35, 47.35], [$sms->transaction->account_id, $sms->transaction->amount, $sms->transaction->fresh()->base_amount]);
+        $this->assertSame(0, BalanceCheck::query()->count());
         $this->assertSame(12.0, $main->transaction->fresh()->base_amount);
     }
 
-    public function test_moving_many_at_once_and_giving_a_number_follow_the_new_accounts_currency(): void
+    public function test_a_balance_phrase_is_never_read_onto_an_account_in_another_currency(): void
+    {
+        $this->actingAs($this->user);
+        $sms = app(SmsTransactionProcessor::class)->process(
+            'Purchase of AED 47.35 with Debit Card ending 4821 at CORNER BAKERY LL, DUBAI. Avl Balance is AED 3,210.40.',
+            '2026-12-18 10:15:00',
+        )->first();
+
+        $this->assertSame($this->everyday->id, $sms->transaction->account_id);
+        $this->assertSame(1, BalanceCheck::query()->count());
+
+        // B5: moved onto the dollar account by hand; the balance it carries is in AED, so it's never read there
+        $this->putJson('/api/v1/transactions/account', ['ids' => [$sms->transaction->id], 'account_id' => $this->dollars->id])->assertOk();
+
+        $this->assertSame(0, BalanceCheck::query()->count());
+    }
+
+    public function test_moving_many_at_once_follows_the_new_accounts_currency(): void
     {
         $this->actingAs($this->user);
         $moving = collect([$this->add(['amount' => 10]), $this->add(['amount' => 20, 'account_id' => $this->everyday->id])]);
@@ -133,12 +154,44 @@ class BaseAmountTest extends TestCase
             ->assertJsonPath('transactions.1.base_amount', 73.45);
         $this->putJson('/api/v1/transactions/account', ['ids' => $moving->pluck('id')->all(), 'account_id' => null])->assertOk();
         $this->assertSame([10.0, 20.0], $moving->map(fn (Transaction $transaction) => $transaction->fresh()->base_amount)->all());
+    }
 
-        // An SMS for a number no account has lands on none, then moves with the number
+    public function test_giving_a_number_never_moves_an_sms_onto_an_account_in_another_currency(): void
+    {
+        $this->actingAs($this->user);
+
+        // An SMS for a number no account has lands on none; giving the number to a foreign-currency account (B5)
+        // still moves nothing onto it, unlike a main-currency one
         $sms = app(SmsTransactionProcessor::class)->process('Purchase of AED 47.35 with Debit Card ending 5555 at CORNER BAKERY LL, DUBAI.', '2026-12-18 10:15:00')->first();
         $this->assertSame(47.35, $sms->transaction->fresh()->base_amount);
         $this->postJson("/api/v1/accounts/{$this->dollars->id}/numbers", ['number' => '5555'])->assertOk();
-        $this->assertSame([$this->dollars->id, round(47.35 * self::PEG, 3)], [$sms->transaction->fresh()->account_id, $sms->transaction->fresh()->base_amount]);
+        $this->assertSame([null, 47.35], [$sms->transaction->fresh()->account_id, $sms->transaction->fresh()->base_amount]);
+
+        $this->postJson("/api/v1/accounts/{$this->everyday->id}/numbers", ['number' => '6666'])->assertOk();
+        $other = app(SmsTransactionProcessor::class)->process('Purchase of AED 15.00 with Debit Card ending 6666 at CORNER BAKERY LL, DUBAI.', '2026-12-18 10:20:00')->first();
+        $this->assertSame([$this->everyday->id, 15.0], [$other->transaction->account_id, $other->transaction->fresh()->base_amount]);
+    }
+
+    public function test_deleting_the_only_foreign_account_then_moving_its_rows_onto_a_main_currency_account_still_converts_them(): void
+    {
+        $this->actingAs($this->user);
+        $euroRow = $this->add(['amount' => 100, 'account_id' => $this->euros->id, 'created_at' => '2026-12-10']);
+        $this->assertSame(425.0, $euroRow->base_amount);
+
+        // No account is foreign any more: a hasForeignAccounts()/isInMainCurrency() guard on the refresh call
+        // itself (rather than inside ExchangeRates::refresh()) left rows moved here with a stale base_amount (B4)
+        app(AccountService::class)->delete($this->dollars->id);
+        app(AccountService::class)->delete($this->euros->id);
+        $this->assertSame(425.0, $euroRow->fresh()->base_amount);
+
+        $this->putJson('/api/v1/transactions/account', ['ids' => [$euroRow->id], 'account_id' => $this->everyday->id])
+            ->assertOk()
+            ->assertJsonPath('transactions.0.base_amount', 100);
+
+        // And by giving a number: an SMS-made row with no account yet, moved onto the same main-currency account
+        $sms = app(SmsTransactionProcessor::class)->process('Purchase of AED 55.00 with Debit Card ending 9999 at CORNER BAKERY LL, DUBAI.', '2026-12-18 10:15:00')->first();
+        $this->postJson("/api/v1/accounts/{$this->everyday->id}/numbers", ['number' => '9999'])->assertOk();
+        $this->assertSame([$this->everyday->id, 55.0], [$sms->transaction->fresh()->account_id, $sms->transaction->fresh()->base_amount]);
     }
 
     public function test_a_transfer_between_two_currencies_counts_each_side_in_the_main_currency(): void
