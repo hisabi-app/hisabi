@@ -213,6 +213,21 @@ class TransactionAccountToolsTest extends TestCase
         $this->assertNull(Brand::where('name', 'Acme Salary')->sole()->category_id);
     }
 
+    public function test_putting_a_stored_refund_onto_an_account_keeps_it_a_refund(): void
+    {
+        // B7: update_transaction takes the same path as Edit; writing its given (shown, positive) amount raw while
+        // moving a refund off no account turned it into a plain purchase instead of keeping its stored shape
+        $refund = Transaction::factory()->create(['brand_id' => $this->shop->id, 'amount' => -45, 'direction' => Transaction::OUT, 'created_at' => '2026-12-03 10:00:00']);
+
+        HisabiServer::tool(UpdateTransaction::class, ['id' => $refund->id, 'amount' => 45, 'account' => 'Everyday'])
+            ->assertOk()
+            ->assertStructuredContentPaths(['transaction.account' => 'Everyday', 'transaction.direction' => 'out', 'transaction.amount' => -45]);
+
+        $this->assertSame(-45.0, $refund->fresh()->amount);
+        $this->assertSame('out', $refund->fresh()->direction);
+        $this->assertSame($this->everyday->id, $refund->fresh()->account_id);
+    }
+
     public function test_moving_an_unmatched_transaction_onto_an_account_recovers_its_credited_direction_from_its_sms(): void
     {
         $transaction = $this->spend(null, 25, '2026-12-03 10:00:00');

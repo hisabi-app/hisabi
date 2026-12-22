@@ -127,16 +127,22 @@ class TransactionService
             'created_at' => $createdAt,
         ], fn ($value) => $value !== null);
 
+        $smsDirection = null;
         if ($changeAccount && $accountId !== null && $direction === null && $transaction->account_id === null) {
             // Off no account to one, with no direction given, takes what its SMS template says now rather than
             // the migration's guess from the brand (changeAccount() does the same for a bulk move): the bank's
             // own fact, written raw and never shaped like a refund would be
-            if ($smsDirection = app(AccountService::class)->directionsFromSms([$id])[$id] ?? null) {
-                $changes['direction'] = $smsDirection;
-            }
+            $smsDirection = app(AccountService::class)->directionsFromSms([$id])[$id] ?? null;
+        }
 
-            if ($amount !== null) {
-                $changes['amount'] = $amount;
+        if ($smsDirection !== null) {
+            $changes['direction'] = $smsDirection;
+
+            // B7: Edit always sends the shown (positive) amount, so only its size can really differ; writing it
+            // raw turned a stored refund's negative amount into a plain purchase. Keep the stored sign and skip
+            // the write entirely when the size hasn't changed, so a refund re-saved this way stays a refund.
+            if ($amount !== null && abs(abs($amount) - abs($transaction->amount)) >= 0.0005) {
+                $changes['amount'] = $transaction->amount < 0 ? -abs($amount) : abs($amount);
             }
         } elseif ($amount !== null || $brandId !== null || $direction !== null) {
             $brandForType = $brandId ?? $transaction->brand_id;

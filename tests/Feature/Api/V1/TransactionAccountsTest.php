@@ -449,6 +449,44 @@ class TransactionAccountsTest extends TestCase
         $this->assertSame('out', $refund->fresh()->direction);
     }
 
+    public function test_putting_a_stored_refund_onto_an_account_in_edit_keeps_it_a_refund(): void
+    {
+        // B7: Edit shows a refund (stored negative, B5) as its real positive amount; writing that raw while moving
+        // it off no account turned it into a plain purchase instead of keeping the refund's shape
+        $refund = Transaction::factory()->create(['brand_id' => $this->shop->id, 'amount' => -45, 'direction' => Transaction::OUT, 'created_at' => '2026-12-05']);
+
+        $this->actingAs($this->user)
+            ->putJson("/api/v1/transactions/{$refund->id}", [
+                'amount' => 45, 'brand_id' => $this->shop->id, 'created_at' => '2026-12-05', 'account_id' => $this->everyday->id,
+            ])
+            ->assertOk()
+            ->assertJsonPath('transaction.amount', -45)
+            ->assertJsonPath('transaction.direction', 'out')
+            ->assertJsonPath('transaction.account.name', 'Everyday');
+
+        $this->assertSame(-45.0, $refund->fresh()->amount);
+        $this->assertSame('out', $refund->fresh()->direction);
+        $this->assertSame($this->everyday->id, $refund->fresh()->account_id);
+    }
+
+    public function test_moving_a_stored_refund_onto_an_account_with_its_brand_changed_to_income_turns_it(): void
+    {
+        // The same move (B7), but the brand changes too: the general branch (unchanged check, else shape()) must
+        // still run, not be skipped the way the account-only branch used to skip it
+        $refund = Transaction::factory()->create(['brand_id' => $this->shop->id, 'amount' => -45, 'direction' => Transaction::OUT, 'created_at' => '2026-12-05']);
+
+        $this->actingAs($this->user)
+            ->putJson("/api/v1/transactions/{$refund->id}", [
+                'amount' => 45, 'brand_id' => $this->employer->id, 'created_at' => '2026-12-05', 'account_id' => $this->everyday->id,
+            ])
+            ->assertOk()
+            ->assertJsonPath('transaction.amount', 45)
+            ->assertJsonPath('transaction.direction', 'in');
+
+        $this->assertSame(45.0, $refund->fresh()->amount);
+        $this->assertSame('in', $refund->fresh()->direction);
+    }
+
     public function test_a_note_only_edit_never_reshapes_an_older_refund_still_stored_the_raw_way(): void
     {
         // Before B5, a refund on a spending brand could be stored +X/in (the SMS's own direction, raw)
