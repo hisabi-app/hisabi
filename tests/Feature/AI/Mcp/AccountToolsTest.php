@@ -239,6 +239,32 @@ class AccountToolsTest extends TestCase
             ->assertHasErrors(['No account matches "Vsia card". The closest: Visa']);
     }
 
+    public function test_undoing_a_removed_number_is_refused_once_another_account_has_taken_it(): void
+    {
+        $response = HisabiServer::tool(UpdateAccount::class, ['account' => 'everyday', 'remove_numbers' => ['4821']])
+            ->assertOk()
+            ->assertStructuredContentPath('account.numbers', []);
+
+        $newVisa = Account::factory()->create(['name' => 'New Visa', 'kind' => Account::CREDIT_CARD, 'numbers' => ['4821']]);
+
+        HisabiServer::tool(UndoChange::class, ['group' => $this->value($response, 'change.group')])
+            ->assertHasErrors(["That change can't be undone: 4821 is on New Visa now, so Everyday can't take it back."]);
+
+        $this->assertSame([], $this->everyday->fresh()->numbers);
+        $this->assertSame(['4821'], $newVisa->fresh()->numbers);
+    }
+
+    public function test_undoing_a_removed_number_still_works_when_no_other_account_took_it(): void
+    {
+        $before = $this->snapshot();
+
+        $response = HisabiServer::tool(UpdateAccount::class, ['account' => 'everyday', 'remove_numbers' => ['4821']])->assertOk();
+
+        HisabiServer::tool(UndoChange::class, ['group' => $this->value($response, 'change.group')])->assertOk();
+        $this->assertEquals($before, $this->snapshot());
+        $this->assertSame(['4821'], $this->everyday->fresh()->numbers);
+    }
+
     // close_account
 
     public function test_it_closes_an_account_and_undo_opens_it_again(): void
@@ -350,6 +376,19 @@ class AccountToolsTest extends TestCase
         $this->assertEquals($before, $this->snapshot());
         $this->assertSame($this->everyday->id, $second->fresh()->account_id);
         HisabiServer::tool(ListAccounts::class, [])->assertStructuredContentPath('accounts.0.balance', 4800);
+    }
+
+    public function test_undoing_a_deleted_account_is_refused_once_another_account_has_taken_its_number(): void
+    {
+        $confirmed = HisabiServer::tool(ConfirmDelete::class, ['confirmation_id' => $this->askToDelete($this->everyday)])->assertOk();
+
+        $newVisa = Account::factory()->create(['name' => 'New Visa', 'kind' => Account::CREDIT_CARD, 'numbers' => ['4821']]);
+
+        HisabiServer::tool(UndoChange::class, ['group' => $this->value($confirmed, 'change.group')])
+            ->assertHasErrors(["That change can't be undone: 4821 is on New Visa now, so Everyday can't take it back."]);
+
+        $this->assertNull(Account::query()->where('name', 'Everyday')->first());
+        $this->assertSame(['4821'], $newVisa->fresh()->numbers);
     }
 
     public function test_confirming_an_account_delete_refuses_one_that_changed_since(): void

@@ -191,6 +191,8 @@ class ChangeLog
 
         $old = $row->attribute_changes->get('old');
         $this->assertHaveParents($model->getTable(), [[...$old, 'id' => $row->subject_id]], self::FOREIGN_KEYS[$model->getTable()] ?? []);
+        // Its own numbers may have moved to another account since (SMS land on it silently otherwise)
+        $this->assertNumbersFree($model->getTable(), $old, $current->name ?? null, $row->subject_id);
 
         DB::table($model->getTable())
             ->where($model->getKeyName(), $row->subject_id)
@@ -209,6 +211,8 @@ class ChangeLog
 
         $old = $row->attribute_changes->get('old');
         $this->assertHaveParents($model->getTable(), [$old], self::FOREIGN_KEYS[$model->getTable()] ?? []);
+        // Its own numbers may have moved to another account since (SMS land on it silently otherwise)
+        $this->assertNumbersFree($model->getTable(), $old, $old['name'] ?? null, $row->subject_id);
 
         // Back with its old id, so whatever pointed at it finds it again
         DB::table($model->getTable())->insert($old);
@@ -374,6 +378,34 @@ class ChangeLog
                     throw new CannotUndoChange(
                         $this->tableName($parentTable).' '.$value.' has been deleted since, so '.$this->tableName($table).' '.$row['id']." can't come back."
                     );
+                }
+            }
+        }
+    }
+
+    /**
+     * Refuses to put an accounts row's numbers back when another account holds one of them now: AccountService
+     * itself never lets two accounts share a number, and new SMS naming it would otherwise land silently on
+     * the account that's being undone instead of the one the owner actually gave it to since.
+     */
+    private function assertNumbersFree(string $table, array $old, ?string $name, mixed $excludeId): void
+    {
+        if ($table !== 'accounts' || ! array_key_exists('numbers', $old)) {
+            return;
+        }
+
+        $numbers = array_map('strval', json_decode((string) $old['numbers'], true) ?: []);
+
+        if ($numbers === []) {
+            return;
+        }
+
+        $others = DB::table('accounts')->where('id', '!=', $excludeId)->get(['name', 'numbers']);
+
+        foreach ($others as $other) {
+            foreach (array_map('strval', json_decode((string) $other->numbers, true) ?: []) as $taken) {
+                if (in_array($taken, $numbers, true)) {
+                    throw new CannotUndoChange("{$taken} is on {$other->name} now, so {$name} can't take it back.");
                 }
             }
         }
