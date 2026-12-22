@@ -53,6 +53,9 @@ class ExchangeRates
     // A series call asks for at most this many days at once (Frankfurter's own limit on a range)
     private const FETCH_CHUNK_DAYS = 366;
 
+    // Frankfurter's first day: asking before it 404s the whole range it's in, so a day that old is never requested
+    private const FIRST_DAY = '1999-01-04';
+
     // Transactions written by one UPDATE
     private const CHUNK = 500;
 
@@ -385,8 +388,38 @@ class ExchangeRates
             return [];
         }
 
-        $days = array_values(array_unique(array_map(fn (string $day) => self::day($day), $days)));
+        // A day before Frankfurter's first is dropped rather than asked for: left in, it would push the series'
+        // start back with it and 404 every other day in the same call, today's included (see FIRST_DAY)
+        $days = array_values(array_filter(
+            array_unique(array_map(fn (string $day) => self::day($day), $days)),
+            fn (string $day) => $day >= self::FIRST_DAY,
+        ));
+
+        if ($days === []) {
+            return [];
+        }
+
         sort($days);
+
+        // Heals a day a past fetch failed on: any day in the last year (up to today) a transaction on an account in
+        // one of these currencies falls on but that currency has no rate of its own for yet, so it rides on the call
+        // this one is already making instead of waiting to be asked for again, which (with no rate ever stored for
+        // it) it otherwise never would be
+        $healFrom = Carbon::today()->subDays(self::FETCH_CHUNK_DAYS - 1)->toDateString();
+        $heal = DB::table('transactions')
+            ->join('accounts', 'accounts.id', '=', 'transactions.account_id')
+            ->whereIn('accounts.currency', $currencies)
+            ->whereBetween(DB::raw('DATE(transactions.created_at)'), [$healFrom, Carbon::today()->toDateString()])
+            ->whereRaw('NOT EXISTS (select 1 from exchange_rates where exchange_rates.currency = accounts.currency and exchange_rates.day = DATE(transactions.created_at))')
+            ->select(DB::raw('DISTINCT DATE(transactions.created_at) as day'))
+            ->pluck('day')
+            ->map(fn ($day) => substr((string) $day, 0, 10))
+            ->all();
+
+        if ($heal !== []) {
+            $days = array_values(array_unique([...$days, ...$heal]));
+            sort($days);
+        }
 
         // Only what each day doesn't have yet, by day (one query for every day at once)
         $have = DB::table('exchange_rates')->whereIn('day', $days)->whereIn('currency', $currencies)->get(['day', 'currency'])
@@ -412,8 +445,9 @@ class ExchangeRates
         // Rates per dollar: the main currency's too, unless it's pegged; the dollar itself is 1
         $asked = array_values(array_diff(array_unique([...$needed, ...(isset(self::PEGS[$main]) ? [] : [$main])]), ['USD']));
 
-        // A margin before the first day, so a weekend or holiday at the start of the range still has Friday's to fall back on
-        $cursor = Carbon::parse($days[0])->subDays(4);
+        // A margin before the first day, so a weekend or holiday at the start of the range still has Friday's to fall
+        // back on, clamped so the margin itself never dips before FIRST_DAY
+        $cursor = Carbon::parse($days[0])->subDays(4)->max(self::FIRST_DAY);
         $end = Carbon::parse($days[count($days) - 1]);
         $url = rtrim((string) config('hisabi.exchange_rates.url'), '/');
         $perDollar = [];
@@ -629,6 +663,11 @@ class ExchangeRates
         }
 
         $day = min($day, Carbon::today()->toDateString());
+
+        // Nothing before Frankfurter's first day is ever worth asking for (see FIRST_DAY)
+        if ($day < self::FIRST_DAY) {
+            return;
+        }
 
         if (($this->storedRate($currency, $day)['day'] ?? null) === $day) {
             return;

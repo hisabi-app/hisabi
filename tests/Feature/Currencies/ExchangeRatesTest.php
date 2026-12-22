@@ -163,6 +163,72 @@ class ExchangeRatesTest extends TestCase
             ->assertJsonPath('data.month.spent', round(20 * $purchaseRate, 3));
     }
 
+    public function test_a_day_a_failed_fetch_left_without_a_rate_heals_itself_on_a_later_call(): void
+    {
+        Sleep::fake();
+        // One fake for the whole test (a second Http::fake() call doesn't replace the first's rule, only resets
+        // what's recorded): Frankfurter is down for the first attempt, then back up for the second
+        $failing = true;
+        Http::fake(['api.frankfurter.app/*' => function () use (&$failing) {
+            return $failing
+                ? Http::response('Service Unavailable', 503)
+                : Http::response(['amount' => 1.0, 'base' => 'USD', 'rates' => [
+                    '2026-06-15' => ['EUR' => 0.90],
+                    '2026-12-21' => ['EUR' => 0.92],
+                ]]);
+        }]);
+
+        $euro = Account::factory()->create(['name' => 'Euro savings', 'kind' => Account::SAVINGS, 'currency' => 'EUR']);
+        $bought = Transaction::factory()->create(['brand_id' => $this->shop->id, 'account_id' => $euro->id, 'amount' => 20, 'created_at' => '2026-06-15 10:00:00']);
+
+        // A neutral endpoint: nothing here reads balances, so only June's day is on this job, and it fails
+        $this->actingAs($this->user)->getJson('/api/v1/currencies')->assertOk();
+        $this->assertNull($bought->fresh()->base_amount);
+        $this->assertSame(0, ExchangeRate::count());
+
+        // A separate request the next day: drop the first one's stale terminating callback (it would otherwise fire
+        // again here, re-dispatching June on its own, since nothing clears a flushed instance's pendingDays) and
+        // start the second request with a fresh scoped instance, the way a new process would
+        (fn () => $this->terminatingCallbacks = [])->call($this->app);
+        app()->forgetScopedInstances();
+        Carbon::setTestNow('2026-12-21 10:00:00');
+        $failing = false;
+        $before = count(Http::recorded());
+
+        // Nothing ever asks for June again on its own (fetchIfMissing only collects a saved row's day or today), so
+        // only a balance read's own day is pending; the self-heal sweeps June onto that same call regardless
+        $this->actingAs($this->user)->getJson('/api/v1/accounts')->assertOk();
+
+        $this->assertCount($before + 1, Http::recorded());
+        Http::assertSent(fn (Request $request) => str_starts_with($request->url(), 'https://api.frankfurter.app/2026-06-11..2026-12-21?')
+            && $request['from'] === 'USD' && $request['to'] === 'EUR');
+
+        $juneRate = round(3.6725 / 0.90, 10);
+        $todayRate = round(3.6725 / 0.92, 10);
+        $this->assertSame($juneRate, (float) ExchangeRate::query()->where('day', '2026-06-15')->where('currency', 'EUR')->value('rate'));
+        $this->assertSame($todayRate, (float) ExchangeRate::query()->where('day', '2026-12-21')->where('currency', 'EUR')->value('rate'));
+        // Rebased to June's own rate, not left on whatever neighbour it would otherwise have kept for good
+        $this->assertSame(round(20 * $juneRate, 3), $bought->fresh()->base_amount);
+    }
+
+    public function test_a_day_before_frankfurters_first_is_never_asked_for_and_today_still_lands_in_the_same_call(): void
+    {
+        Http::fake(['api.frankfurter.app/*' => Http::response(['amount' => 1.0, 'base' => 'USD', 'rates' => [
+            '2026-12-18' => ['EUR' => 0.92], // Sunday (today) reads Friday's
+        ]])]);
+        $euro = Account::factory()->create(['name' => 'Euro savings', 'kind' => Account::SAVINGS, 'currency' => 'EUR']);
+        Transaction::factory()->create(['brand_id' => $this->shop->id, 'account_id' => $euro->id, 'amount' => 10, 'created_at' => '1990-05-01 10:00:00']);
+
+        // A mistyped date (or a stray job payload) that reaches fetch() alongside today never drags the series back
+        // with it; today's rate still lands in the one call made
+        $this->assertSame(['EUR'], app(ExchangeRates::class)->fetch(['1990-01-01', '2026-12-20']));
+
+        $this->assertCount(1, Http::recorded());
+        Http::assertSent(fn (Request $request) => str_starts_with($request->url(), 'https://api.frankfurter.app/2026-12-16..2026-12-20?'));
+        $this->assertSame(0, ExchangeRate::query()->where('day', '<', '1999-01-04')->count());
+        $this->assertSame(round(3.6725 / 0.92, 10), (float) ExchangeRate::query()->where('day', '2026-12-20')->where('currency', 'EUR')->value('rate'));
+    }
+
     public function test_thirty_distinct_past_days_are_fetched_in_one_frankfurter_call_each_with_its_own_rate(): void
     {
         $days = [];
