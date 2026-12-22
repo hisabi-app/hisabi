@@ -3,6 +3,7 @@
 namespace App\Domains\AI\Mcp\Tools;
 
 use App\Domains\Account\Models\Account;
+use App\Domains\AI\Mcp\Tools\Concerns\RecordsBalanceChecks;
 use App\Domains\AI\Mcp\Tools\Concerns\RecordsTransfers;
 use App\Domains\AI\Services\ChangeLog;
 use App\Domains\AI\Services\ChangeRecorder;
@@ -41,6 +42,7 @@ use Laravel\Mcp\Server\Tools\Annotations\IsDestructive;
 #[IsDestructive(false)]
 class ApplyImport extends ImportTool
 {
+    use RecordsBalanceChecks;
     use RecordsTransfers;
 
     public function __construct(
@@ -231,6 +233,7 @@ class ApplyImport extends ImportTool
         $ids = $moving->pluck('transaction_id')->all();
         $directions = Transaction::query()->whereKey($ids)->whereNull('account_id')->pluck('direction', 'id')->all();
         $stamps = $this->stamps(Transaction::class, 'id', array_keys($directions));
+        $checks = $this->smsChecksOf(array_keys($directions));
 
         $this->transactions->changeAccount(array_keys($directions), $account->id);
 
@@ -241,6 +244,8 @@ class ApplyImport extends ImportTool
             $change->columnChanged(Transaction::class, 'direction', $was, $direction);
         }
         $this->recordStamps($change, Transaction::class, $stamps);
+        // The balances their SMS carry, read now they're on the account
+        $this->recordSmsChecks($change, $checks, array_keys($directions));
 
         return $moving->filter(fn (array $move) => isset($directions[$move['transaction_id']]))->values()->all();
     }

@@ -91,6 +91,15 @@ class AccountMatcher
         return self::digitsOf($data['account'] ?? null) ?? self::digitsOf($data['card'] ?? null);
     }
 
+    /**
+     * An account by id from the list this matcher already read (null when it isn't there): the account an SMS's
+     * transaction just landed on, without reading it again.
+     */
+    public function account(int $id): ?Account
+    {
+        return $this->accounts()->find($id);
+    }
+
     public function forget(): void
     {
         $this->accounts = null;

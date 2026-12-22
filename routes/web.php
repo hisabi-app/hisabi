@@ -83,6 +83,8 @@ Route::middleware(['auth'])->group(function () {
         Route::post('/accounts/{id}/past', [\App\Http\Controllers\Api\V1\AccountController::class, 'assignPast'])->whereNumber('id');
         Route::post('/accounts/{id}/numbers', [\App\Http\Controllers\Api\V1\AccountController::class, 'addNumber'])->whereNumber('id');
         Route::delete('/balance-checks/{id}', [\App\Http\Controllers\Api\V1\AccountController::class, 'destroyCheck'])->whereNumber('id');
+        Route::post('/balance-checks/{id}/difference', [\App\Http\Controllers\Api\V1\AccountController::class, 'addCheckDifference'])->whereNumber('id');
+        Route::post('/balance-checks/{id}/accept', [\App\Http\Controllers\Api\V1\AccountController::class, 'acceptCheck'])->whereNumber('id');
         Route::put('/user/profile', [\App\Http\Controllers\Api\V1\UserController::class, 'updateProfile']);
         Route::get('/kiosk', [\App\Http\Controllers\Api\V1\KioskController::class, 'index']);
         Route::middleware('throttle:kiosk-ask')->group(function () {

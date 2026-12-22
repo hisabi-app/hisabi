@@ -2,10 +2,14 @@
 
 namespace App\Http\Controllers\Api\V1;
 
+use App\Http\Commands\Account\AcceptBalanceCheckCommand\AcceptBalanceCheckCommand;
+use App\Http\Commands\Account\AcceptBalanceCheckCommand\AcceptBalanceCheckCommandHandler;
 use App\Http\Commands\Account\AddAccountNumberCommand\AddAccountNumberCommand;
 use App\Http\Commands\Account\AddAccountNumberCommand\AddAccountNumberCommandHandler;
 use App\Http\Commands\Account\AddBalanceCheckCommand\AddBalanceCheckCommand;
 use App\Http\Commands\Account\AddBalanceCheckCommand\AddBalanceCheckCommandHandler;
+use App\Http\Commands\Account\AddCheckDifferenceCommand\AddCheckDifferenceCommand;
+use App\Http\Commands\Account\AddCheckDifferenceCommand\AddCheckDifferenceCommandHandler;
 use App\Http\Commands\Account\AssignPastTransactionsCommand\AssignPastTransactionsCommand;
 use App\Http\Commands\Account\AssignPastTransactionsCommand\AssignPastTransactionsCommandHandler;
 use App\Http\Commands\Account\CloseAccountCommand\CloseAccountCommand;
@@ -131,5 +135,17 @@ class AccountController extends Controller
     public function destroyCheck(DeleteBalanceCheckCommandHandler $handler, int $id): JsonResponse
     {
         return $handler->handle(new DeleteBalanceCheckCommand(id: $id))->toResponse();
+    }
+
+    // "Add the difference": the gap before a check, as a transaction on that day
+    public function addCheckDifference(AddCheckDifferenceCommandHandler $handler, int $id): JsonResponse
+    {
+        return $handler->handle(new AddCheckDifferenceCommand(id: $id))->toResponse();
+    }
+
+    // "It's right": the gap before a check is let be
+    public function acceptCheck(AcceptBalanceCheckCommandHandler $handler, int $id): JsonResponse
+    {
+        return $handler->handle(new AcceptBalanceCheckCommand(id: $id))->toResponse();
     }
 }

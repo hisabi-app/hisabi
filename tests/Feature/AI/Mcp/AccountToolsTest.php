@@ -15,6 +15,7 @@ use App\Domains\AI\Mcp\Tools\UndoChange;
 use App\Domains\AI\Mcp\Tools\UpdateAccount;
 use App\Domains\Brand\Models\Brand;
 use App\Domains\Category\Models\Category;
+use App\Domains\Sms\Models\Sms;
 use App\Domains\Transaction\Models\Transaction;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -71,17 +72,34 @@ class AccountToolsTest extends TestCase
                 'accounts.0' => [
                     'id' => $this->everyday->id, 'name' => 'Everyday', 'kind' => 'current', 'group' => 'Cash and bank', 'currency' => 'AED',
                     'balance' => 4955, 'is_debt' => false, 'numbers' => ['4821'], 'credit_limit' => null, 'statement_day' => null, 'due_day' => null,
-                    'exclude_from_totals' => false, 'closed_on' => null,
+                    'exclude_from_totals' => false, 'closed_on' => null, 'off_by' => null, 'due' => null,
                 ],
                 'accounts.1' => [
                     'id' => $this->visa->id, 'name' => 'Visa', 'kind' => 'credit_card', 'group' => 'Cards', 'currency' => 'AED',
                     'balance' => 120, 'is_debt' => true, 'numbers' => ['7070'], 'credit_limit' => 20000, 'statement_day' => 24, 'due_day' => 5,
-                    'exclude_from_totals' => false, 'closed_on' => null,
+                    'exclude_from_totals' => false, 'closed_on' => null, 'off_by' => null, 'due' => null,
                 ],
                 'accounts.2.name' => 'Old savings',
                 'accounts.2.closed_on' => '2026-06-30',
                 'accounts.2.exclude_from_totals' => true,
                 'currency' => 'AED',
+            ]);
+    }
+
+    public function test_listing_accounts_says_what_each_is_off_by_and_what_a_card_has_due(): void
+    {
+        // Visa owed 120 at its statement on 24 December, due on 5 January: four days from the 1st
+        Carbon::setTestNow('2027-01-01 10:00:00');
+        $spent = $this->spend($this->everyday, 45, '2026-12-28 10:00:00');
+        BalanceCheck::create(['account_id' => $this->everyday->id, 'at' => '2026-12-28 10:00:00', 'transaction_id' => $spent->id, 'balance' => 4886.6, 'source' => BalanceCheck::SMS]);
+
+        HisabiServer::tool(ListAccounts::class, [])
+            ->assertOk()
+            ->assertStructuredContentPaths([
+                'accounts.0.off_by' => ['day' => '2026-12-28', 'bank' => 4886.6, 'hisabi' => 4910, 'difference' => -23.4],
+                'accounts.0.due' => null,
+                'accounts.1.off_by' => null,
+                'accounts.1.due' => ['amount' => 120, 'on' => '2027-01-05'],
             ]);
     }
 
@@ -389,6 +407,25 @@ class AccountToolsTest extends TestCase
 
         $this->assertNull(Account::query()->where('name', 'Everyday')->first());
         $this->assertSame(['4821'], $newVisa->fresh()->numbers);
+    }
+
+    public function test_undoing_a_deleted_account_is_refused_once_an_sms_of_its_checks_was_read_onto_another_account(): void
+    {
+        // A check read from an SMS whose transaction was moved to another account by hand since
+        $joint = Account::factory()->create(['name' => 'Joint']);
+        $spent = $this->spend($joint, 60, '2026-12-08 10:00:00');
+        $sms = Sms::factory()->create(['body' => 'Purchase of AED 60.00 with Debit Card ending 4821 at CORNER SHOP, DUBAI. Avl Balance is AED 4,895.00.', 'transaction_id' => $spent->id]);
+        BalanceCheck::create(['account_id' => $this->everyday->id, 'at' => '2026-12-08 10:00:00', 'transaction_id' => $spent->id, 'balance' => 4895, 'source' => BalanceCheck::SMS, 'sms_id' => $sms->id]);
+        $confirmed = HisabiServer::tool(ConfirmDelete::class, ['confirmation_id' => $this->askToDelete($this->everyday)])->assertOk();
+
+        // Read again, onto the account its transaction is on: one check per SMS
+        $this->artisan('hisabi:accounts:read-balances')->expectsOutput('Added 1 balance check from stored SMS.')->assertSuccessful();
+
+        HisabiServer::tool(UndoChange::class, ['group' => $this->value($confirmed, 'change.group')])
+            ->assertHasErrors(["Sms {$sms->id} is on another balance check now."]);
+
+        $this->assertNull(Account::query()->where('name', 'Everyday')->first());
+        $this->assertSame([$joint->id], BalanceCheck::query()->where('sms_id', $sms->id)->pluck('account_id')->all());
     }
 
     public function test_confirming_an_account_delete_refuses_one_that_changed_since(): void

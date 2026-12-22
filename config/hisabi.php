@@ -52,5 +52,31 @@ return [
         // Moving money between your own accounts isn't spending: a transfer leg, linked when its other side fits
         ['AED {amount} has been drawn from {account} as OWN ACCOUNT', 'transfer' => 'out'],
         'AED {amount} has been drawn from {account} as {brand}. Available balance',
-    ]
+    ],
+    // What banks say an account holds after a message, read from the whole message once a template has made its
+    // transaction (the templates above stay as they are), as a balance check on that transaction's account:
+    // {balance} is what the account holds (or owes), {available} a card's available limit (what's owed is then the
+    // card's limit less it, so the card needs its limit). Raw regex fragments like the templates (keep / ( ) + * ?
+    // out); a space matches any run of spaces or line breaks, letters match either case, and the amount reads like
+    // {amount}: thousands separators, with a currency before it or not. The first that matches wins.
+    'sms_balances' => [
+        // Emirates NBD debit cards and transfers
+        'Avl Balance is AED {balance}',
+        'Avl Bal is AED {balance}',
+        'Your current balance is AED {balance}',
+        // Emirates NBD credit cards
+        'Avl Cr. Limit is AED {available}',
+        // ADCB credit cards
+        'Avl. Cr.limit is AED{available}',
+        'Avl. Cr.limit AED{available}',
+        'Available limit is AED {available}',
+        'Available limit AED{available}',
+        // Emirates Islamic credit cards (the last line of the purchase)
+        'Available Limit: AED {available}',
+        // Dubai Islamic Bank ("Available balance is  23,870.00", with or without AED) and others
+        'Available balance is {balance}',
+        // FAB
+        'Your balance is AED {balance}',
+        'Balance AED {balance}',
+    ],
 ];

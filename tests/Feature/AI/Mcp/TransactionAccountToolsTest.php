@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\AI\Mcp;
 
+use App\Contracts\SmsTransactionProcessor;
 use App\Domains\Account\Models\Account;
 use App\Domains\Account\Models\BalanceCheck;
 use App\Domains\AI\Mcp\HisabiServer;
@@ -270,6 +271,49 @@ class TransactionAccountToolsTest extends TestCase
         $this->assertSame($this->everyday->id, $transaction->fresh()->account_id);
     }
 
+    public function test_moving_a_transaction_moves_the_check_read_from_its_sms_and_undo_puts_it_back(): void
+    {
+        $joint = Account::factory()->create(['name' => 'Joint', 'kind' => Account::CURRENT]);
+        $transaction = $this->readSms('Purchase of AED 47.35 with Debit Card ending 4821 at CORNER BAKERY LL, DUBAI. Avl Balance is AED 3,210.40.');
+        $check = BalanceCheck::sole();
+        $check->update(['accepted_at' => '2026-12-19 08:00:00']);
+        $before = $this->snapshot();
+
+        $group = $this->value(HisabiServer::tool(UpdateTransaction::class, ['id' => $transaction->id, 'account' => 'Joint'])->assertOk(), 'change.group');
+
+        $this->assertSame([$joint->id, 3210.4, null], [$check->fresh()->account_id, $check->fresh()->balance, $check->fresh()->accepted_at]);
+
+        HisabiServer::tool(UndoChange::class, ['group' => $group])->assertOk();
+
+        $this->assertEquals($before, $this->snapshot());
+    }
+
+    public function test_moving_a_transaction_to_no_account_removes_its_check_and_undo_brings_it_back(): void
+    {
+        $transaction = $this->readSms('Purchase of AED 47.35 with Debit Card ending 4821 at CORNER BAKERY LL, DUBAI. Avl Balance is AED 3,210.40.');
+        $before = $this->snapshot();
+
+        $group = $this->value(HisabiServer::tool(UpdateTransaction::class, ['id' => $transaction->id, 'account' => 'none'])->assertOk(), 'change.group');
+        $this->assertSame(0, BalanceCheck::count());
+
+        HisabiServer::tool(UndoChange::class, ['group' => $group])->assertOk();
+
+        $this->assertEquals($before, $this->snapshot());
+    }
+
+    public function test_putting_a_transaction_on_an_account_reads_its_check_and_undo_takes_it_away(): void
+    {
+        $transaction = $this->readSms('Purchase of AED 47.35 with Debit Card ending 7777 at CORNER BAKERY LL, DUBAI. Avl Balance is AED 3,210.40.');
+        $before = $this->snapshot();
+
+        $group = $this->value(HisabiServer::tool(UpdateTransaction::class, ['id' => $transaction->id, 'account' => 'Everyday'])->assertOk(), 'change.group');
+        $this->assertSame([$this->everyday->id, 3210.4], [BalanceCheck::sole()->account_id, BalanceCheck::sole()->balance]);
+
+        HisabiServer::tool(UndoChange::class, ['group' => $group])->assertOk();
+
+        $this->assertEquals($before, $this->snapshot());
+    }
+
     public function test_finding_transactions_by_account_name_id_or_none(): void
     {
         $everyday = $this->spend($this->everyday, 45, '2026-12-03 10:00:00');
@@ -358,6 +402,14 @@ class TransactionAccountToolsTest extends TestCase
         $this->spend(null, 10, '2026-12-04 10:00:00');
 
         HisabiServer::tool(Overview::class, [])->assertOk()->assertStructuredContentPath('needs_you', []);
+    }
+
+    // A bank SMS read as a synced or pasted one is, with the check its balance gives
+    private function readSms(string $message): Transaction
+    {
+        $sms = app(SmsTransactionProcessor::class)->process($message, '2026-12-18 10:15:00')->sole();
+
+        return Transaction::query()->findOrFail($sms->transaction_id);
     }
 
     private function spend(?Account $account, float $amount, string $at): Transaction

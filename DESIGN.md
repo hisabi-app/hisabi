@@ -52,6 +52,7 @@ The logo is the original Hisabi wordmark with three green bars: `public/images/l
 - Transfer rows: one row for both sides, on a grey tile (`bg-secondary`) with ink arrows (`components/Transfers/TransferTile.tsx`), "Everyday → Travel card" over "Card payment · 1 Dec", and the amount muted with no sign (money moved, nothing spent). On an account's page each leg reads from its side ("To Rainy day", "Payment from Everyday"), signed like the page's other rows.
 - Choosing one of a few (Expense / Income / Transfer in Add by hand, a chart's period) is a segmented pill with the choice in ink (`components/Domain/Segmented.tsx`, `Accounts/RangeControl.tsx`).
 - Account pickers list each open account as its ink tile and name, with "No account" on a quiet tile (`components/Accounts/AccountPicker.tsx`).
+- Balance checks sit in an account's activity as quiet rows on an outlined check tile: "Balance checked · 12,410.00" over "3 Dec · From an SMS · Matches". One the app disagrees with reads "Off by 23.40" in warning text and offers two info links, Add the difference and It's right; one said right reads "Marked right". Under the account's balance the same in a line: "Matches the bank on 3 Dec", or "Off by 23.40 since 3 Dec" with Review, which scrolls to that check and highlights it. A card due within 5 days says "2,960.00 due 5 Jan" in place of its statement line. On the Accounts page the line under an account's name leads with the same: "Off by 23.40" in warning text (the row opens at that check), else "2,960.00 due 5 Jan".
 
 ## Layout
 
@@ -80,6 +81,7 @@ One easing curve everywhere: `--ease-out-quint` (`cubic-bezier(0.22, 1, 0.36, 1)
 | Rings, bars, lines | `.ring-draw`, `.grow-x`, `.grow-y`, `.line-draw` | 700 to 1000ms |
 | Finishing a task | button turns into a check, row slides out, the list closes the gap | 300ms + 280ms |
 | Detail panel | `Sheet` sliding in from the right | 300ms in, 200ms out |
+| Pointing at a row (Review) | scrolled into view, its background `bg-secondary` and back | 300ms in, held 1.6s, 700ms out |
 | Loading | `.shimmer` placeholders (`Skeleton`), no spinners | 1.4s loop |
 
 Nothing loops or bounces apart from loading. With `prefers-reduced-motion`, every animation becomes a 150ms fade.

@@ -37,6 +37,11 @@ class Ledger
     public const DAY = 'day';
     public const MONTH = 'month';
 
+    // How a day's checks compare with the transactions (gaps())
+    public const MATCHES = 'matches';
+    public const OFF = 'off';
+    public const ACCEPTED = 'accepted';
+
     /**
      * What each balance adds and takes away, by category type: net worth is income less spending (money saved or
      * invested is still yours), cash is also less what went to savings and investment. netWorth() and cash() add up the same.
@@ -440,6 +445,113 @@ class Ledger
     }
 
     /**
+     * How each account's checks compare with its transactions, for every day since $from (to the end of $to's day,
+     * or now) with a check, oldest first. Current, savings, cash and card accounts only: the others' checks are
+     * valuations. A day's last check is the bank's word; the app's is the check before the day (the previous check
+     * day's last) plus the money in and out since, up to that last check. A check stands after everything at its
+     * moment, and a check marked right (accepted_at) earlier the same day is where the day starts from instead.
+     *
+     * - matches: one of the day's checks agrees to the cent (a day's SMS can come in out of order, and those without a
+     *   time all sit at midnight in the order they came, not the bank's); bank is that check;
+     * - off: none does, a gap of 0.01 or more; bank is the last check;
+     * - accepted: the owner said the last check is right ("It's right");
+     * - null: the account's first check, with nothing before it to compare (app and difference null too).
+     *
+     * The next day starts from the bank's word: the agreeing check, or the last one. Amounts are as the screen shows
+     * them (owed for a debt); difference is bank − app. checks are the ids of the day's checks in the order they sit,
+     * the last one (check_id) last; since is the moment the app's side counts from (the end of the check before).
+     * Three queries however many accounts (none without a compared one).
+     *
+     * @param  iterable<int, Account>  $accounts
+     * @return array<int, array<int, array{day: string, check_id: int, checks: array<int, int>, bank: float, app: ?float, difference: ?float, state: ?string, since: ?string}>>
+     */
+    public function gaps(iterable $accounts, Carbon $from, ?Carbon $to = null): array
+    {
+        $accounts = collect($accounts)->filter(fn (Account $account) => $account->isCompared())->keyBy('id');
+        $start = $from->copy()->startOfDay();
+        $windows = $this->checkWindows($accounts, self::stamp($start), $to?->copy()->endOfDay()->format('Y-m-d H:i:s'));
+
+        return $accounts->map(fn (Account $account) => $this->checkDays($account, $windows[$account->id]))->all();
+    }
+
+    /**
+     * The cards whose payment is due soon on $today: a card with a statement day and a due day, what it owed at the end
+     * of its latest statement date on or before $today, less the money in on it since (payments, transfer legs and
+     * refunds), when that's above zero and the first due day after the statement is within the next 5 days, $today
+     * included. Read like gaps() (a check stands after everything at its moment), in three queries however many cards
+     * (none when no card is close to its due date).
+     *
+     * @param  iterable<int, Account>  $accounts
+     * @return array<int, array{amount: float, on: string, statement: string}> account id => what's left to pay and by when
+     */
+    public function dueSoon(iterable $accounts, Carbon $today): array
+    {
+        return $this->attention($accounts, null, $today)['due'];
+    }
+
+    /**
+     * gaps() since $from (none without it) and dueSoon() on $today from one read: what Needs you, the sidebar and an
+     * account's page ask about. Three queries however many accounts, none when no account is compared.
+     *
+     * @param  iterable<int, Account>  $accounts
+     * @return array{gaps: array<int, array<int, array<string, mixed>>>, due: array<int, array{amount: float, on: string, statement: string}>}
+     */
+    public function attention(iterable $accounts, ?Carbon $from, Carbon $today): array
+    {
+        $today = $today->copy()->startOfDay();
+        $accounts = collect($accounts)->filter(fn (Account $account) => $account->isCompared())->keyBy('id');
+
+        // The cards close to their due date, by their statement and due days alone
+        $statements = [];
+        foreach ($accounts as $account) {
+            $statement = $account->statementDate($today);
+            $due = $statement ? $account->dueDateAfter($statement) : null;
+
+            if ($due !== null && $due->gte($today) && $due->lte($today->copy()->addDays(Account::DUE_SOON_DAYS))) {
+                $statements[$account->id] = [$statement, $due];
+            }
+        }
+
+        $read = $from === null ? $accounts->only(array_keys($statements)) : $accounts;
+        $starts = array_map(fn (array $dates) => $dates[0], $statements);
+        $start = collect([$from?->copy()->startOfDay(), ...array_values($starts)])->filter()->min();
+
+        if ($read->isEmpty() || $start === null) {
+            return ['gaps' => [], 'due' => []];
+        }
+
+        $windows = $this->checkWindows($read, self::stamp($start), null);
+        $gaps = [];
+
+        if ($from !== null) {
+            $since = self::stamp($from->copy()->startOfDay());
+
+            foreach ($read as $account) {
+                // The days before $from only lead up to it
+                $gaps[$account->id] = array_values(array_filter(
+                    $this->checkDays($account, $windows[$account->id]),
+                    fn (array $day) => $day['day'] . ' 00:00:00' >= $since,
+                ));
+            }
+        }
+
+        $due = [];
+        foreach ($statements as $id => [$statement, $dueOn]) {
+            $account = $accounts[$id];
+            $window = $windows[$id];
+            $end = $statement->format('Y-m-d') . ' 23:59:59';
+            $owed = $account->toShown($this->balanceInWindow($account, $window, $end));
+            $left = round($owed - $window->moneyInAfter($end), 3);
+
+            if (round($left, 2) > 0) {
+                $due[$id] = ['amount' => self::money($left), 'on' => $dueOn->toDateString(), 'statement' => $statement->toDateString()];
+            }
+        }
+
+        return ['gaps' => $gaps, 'due' => $due];
+    }
+
+    /**
      * The first day any of the accounts has a transaction or a check, or null when they have neither.
      *
      * @param  array<int, int>  $accountIds
@@ -616,6 +728,192 @@ class Ledger
             ->where('c.account_id', $accountId)
             ->select('c.*')
             ->selectRaw(self::CHECK_TIME . ' as place_time, ' . self::CHECK_ID . ' as place_id');
+    }
+
+    /**
+     * What gaps() and dueSoon() read, for each account from $start (Y-m-d 00:00:00) to $end (null for now), in three
+     * queries however many accounts: the last check before $start (each account's, by a subquery), the checks since
+     * and those, and the flows (one sum per account from its last check up to $start, and each transaction since).
+     *
+     * @param  Collection<int, Account>  $accounts  keyed by id
+     * @return array<int, CheckWindow>
+     */
+    private function checkWindows(Collection $accounts, string $start, ?string $end): array
+    {
+        if ($accounts->isEmpty()) {
+            return [];
+        }
+
+        $ids = $accounts->keys()->all();
+
+        $baseIds = DB::table('accounts')
+            ->whereIn('accounts.id', $ids)
+            ->select('accounts.id')
+            ->selectSub($this->anchor([$start, 0], true), 'base_check_id')
+            ->pluck('base_check_id', 'id')
+            ->filter()
+            ->map(fn ($id) => (int) $id);
+
+        $checks = $this->checkPlaces()
+            ->addSelect('c.accepted_at')
+            ->where(function (QueryBuilder $query) use ($ids, $start, $end, $baseIds) {
+                $query->where(function (QueryBuilder $query) use ($ids, $start, $end) {
+                    $query->whereIn('c.account_id', $ids)->whereRaw(self::CHECK_TIME . ' >= ?', [$start]);
+
+                    if ($end !== null) {
+                        $query->whereRaw(self::CHECK_TIME . ' <= ?', [$end]);
+                    }
+                });
+
+                if ($baseIds->isNotEmpty()) {
+                    $query->orWhereIn('c.id', $baseIds->values()->all());
+                }
+            })
+            ->get()
+            ->map(fn ($row) => (object) [...(array) self::place($row), 'accepted' => $row->accepted_at !== null])
+            ->sort(fn ($a, $b) => [$a->time, $a->id, $a->check] <=> [$b->time, $b->id, $b->check])
+            ->groupBy('account');
+
+        $bases = $baseIds->map(fn (int $checkId, int $accountId) => ($checks[$accountId] ?? collect())->firstWhere('checkId', $checkId));
+
+        // Before $start, a sum per account from the end of its base's moment (from the start without one); then each
+        // transaction since, one UNION ALL
+        $before = DB::table('transactions')
+            ->selectRaw('transactions.account_id, NULL as created_at, SUM(' . self::FLOW . ') as flow')
+            ->where('transactions.created_at', '<', $start)
+            ->where(function (QueryBuilder $query) use ($ids, $bases) {
+                foreach ($ids as $accountId) {
+                    $query->orWhere(function (QueryBuilder $query) use ($accountId, $bases) {
+                        $query->where('transactions.account_id', $accountId);
+
+                        if ($base = $bases->get($accountId)) {
+                            $query->where('transactions.created_at', '>', $base->time);
+                        }
+                    });
+                }
+            })
+            ->groupBy('transactions.account_id');
+
+        $since = DB::table('transactions')
+            ->selectRaw('transactions.account_id, transactions.created_at, ' . self::FLOW . ' as flow')
+            ->whereIn('transactions.account_id', $ids)
+            ->where('transactions.created_at', '>=', $start)
+            ->when($end !== null, fn (QueryBuilder $query) => $query->where('transactions.created_at', '<=', $end));
+
+        $flows = $before->unionAll($since)->get()->groupBy('account_id');
+
+        $windows = [];
+        foreach ($ids as $accountId) {
+            $base = $bases->get($accountId);
+            $rows = $flows->get($accountId, collect());
+            $moments = $rows->whereNotNull('created_at')
+                ->map(fn ($row) => [(string) $row->created_at, (float) $row->flow])
+                ->sortBy(fn (array $row) => $row[0])
+                ->values()
+                ->all();
+
+            $windows[$accountId] = new CheckWindow(
+                $base,
+                ($checks[$accountId] ?? collect())->reject(fn ($check) => $base !== null && $check->checkId === $base->checkId)->values()->all(),
+                $start,
+                (float) $rows->whereNull('created_at')->sum('flow'),
+                $moments,
+            );
+        }
+
+        return $windows;
+    }
+
+    /**
+     * One account's check days in its window, as gaps() describes them.
+     *
+     * @return array<int, array{day: string, check_id: int, checks: array<int, int>, bank: float, app: ?float, difference: ?float, state: ?string, since: ?string}>
+     */
+    private function checkDays(Account $account, CheckWindow $window): array
+    {
+        // Where the next day starts from: a moment and the balance there (asset-style)
+        $previous = $window->base ? [$window->base->time, $account->fromShown($window->base->balance)] : null;
+        $days = [];
+
+        foreach (collect($window->checks)->groupBy(fn ($check) => substr($check->time, 0, 10)) as $day => $checks) {
+            $checks = $checks->values();
+            $last = $checks->last();
+            $start = $previous;
+            $candidates = $checks;
+
+            // A check marked right earlier that day: the day starts from it
+            foreach ($checks as $index => $check) {
+                if ($check->accepted && $check !== $last) {
+                    $start = [$check->time, $account->fromShown($check->balance)];
+                    $candidates = $checks->slice($index + 1)->values();
+                }
+            }
+
+            $result = [
+                'day' => (string) $day,
+                'check_id' => $last->checkId,
+                'checks' => $checks->pluck('checkId')->all(),
+                'bank' => $last->balance,
+                'app' => null,
+                'difference' => null,
+                'state' => null,
+                'since' => $start[0] ?? null,
+            ];
+
+            $lastBalance = $account->fromShown($last->balance);
+
+            if ($start === null) {
+                $days[] = $result;
+                $previous = [$last->time, $lastBalance];
+
+                continue;
+            }
+
+            $expected = $start[1] + $window->upTo($last->time) - $window->upTo($start[0]);
+            // The latest of the day's checks that agrees with it, the last one first
+            $agreeing = $candidates->reverse()->first(fn ($check) => abs(round($account->fromShown($check->balance) - $expected, 3)) < 0.01);
+            $bank = $last->accepted || $agreeing === null ? $last : $agreeing;
+
+            $result['bank'] = $bank->balance;
+            $result['app'] = self::money($account->toShown($expected));
+            $result['difference'] = self::money(round($bank->balance - $account->toShown($expected), 3));
+            $result['state'] = match (true) {
+                $last->accepted => self::ACCEPTED,
+                $agreeing !== null => self::MATCHES,
+                default => self::OFF,
+            };
+
+            $days[] = $result;
+            $previous = [$last->time, $account->fromShown($bank->balance)];
+        }
+
+        return $days;
+    }
+
+    /**
+     * An account's balance (asset-style) at the end of the moment $time within its window, as balances are read: the
+     * latest check at or before it plus the flows since, else the earliest check after it less the flows between,
+     * else every flow from the start.
+     */
+    private function balanceInWindow(Account $account, CheckWindow $window, string $time): float
+    {
+        $checks = array_values(array_filter([$window->base, ...$window->checks]));
+        $before = null;
+        $after = null;
+
+        foreach ($checks as $check) {
+            if ($check->time <= $time) {
+                $before = $check;
+            } elseif ($after === null) {
+                $after = $check;
+            }
+        }
+
+        return match (true) {
+            $before !== null => $account->fromShown($before->balance) + $window->upTo($time) - $window->upTo($before->time),
+            $after !== null => $account->fromShown($after->balance) - ($window->upTo($after->time) - $window->upTo($time)),
+            default => $window->upTo($time),
+        };
     }
 
     /**

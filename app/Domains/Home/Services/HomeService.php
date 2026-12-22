@@ -126,13 +126,16 @@ class HomeService
      * ahead of pace, SMS that made no transaction, transactions whose brand was deleted, and once an open account
      * exists, card and account numbers SMS name that no account has, transactions on no account (a linked
      * transfer leg included: a pasted card payment can leave its paying side on no account), pairs that look
-     * like a transfer and transfer legs still waiting for their other side (TransferMatcher).
+     * like a transfer and transfer legs still waiting for their other side (TransferMatcher), cards due soon and
+     * accounts whose bank says otherwise (AccountService::attention()).
      * $budgets are the current ones (BudgetService::getCurrent()).
      */
     public function getNeedsYou(SupportCollection $budgets): array
     {
-        $hasOpenAccount = Account::query()->open()->exists();
+        $openAccounts = Account::query()->open()->get();
+        $hasOpenAccount = $openAccounts->isNotEmpty();
         $none = ['count' => 0, 'items' => []];
+        $attention = $hasOpenAccount ? $this->accountService->attention($openAccounts) : ['off_by' => [], 'due' => []];
 
         return [
             'brands' => [
@@ -185,7 +188,39 @@ class HomeService
             'transfers' => $hasOpenAccount ? $this->transferMatcher->suggestions() : $none,
             // "Where did it go?": legs waiting for their other side more than 4 days
             'waiting_legs' => $hasOpenAccount ? $this->transferMatcher->waitingLegs() : $none,
+            // "Travel card due in 4 days": cards whose statement isn't paid yet, the soonest first
+            'due_soon' => self::listed(collect($attention['due'])
+                ->map(fn (array $due, int $accountId) => [
+                    'account' => self::accountSummary($openAccounts->find($accountId)),
+                    'amount' => $due['amount'],
+                    'on' => $due['on'],
+                ])
+                ->sortBy([['on', 'asc'], ['amount', 'desc']])),
+            // "Everyday is off by 23.40": each account's latest gap with its bank not marked right (last 60 days), newest first
+            'off_by' => self::listed(collect($attention['off_by'])
+                ->map(fn (array $gap, int $accountId) => [
+                    'account' => self::accountSummary($openAccounts->find($accountId)),
+                    ...$gap,
+                ])
+                ->sortBy([['day', 'desc'], ['check_id', 'desc']])),
         ];
+    }
+
+    /**
+     * @param  SupportCollection<int, array<string, mixed>>  $items
+     * @return array{count: int, items: array<int, array<string, mixed>>}
+     */
+    private static function listed(SupportCollection $items): array
+    {
+        return ['count' => $items->count(), 'items' => $items->values()->all()];
+    }
+
+    /**
+     * @return array{id: int, name: string, kind: string}
+     */
+    private static function accountSummary(Account $account): array
+    {
+        return ['id' => $account->id, 'name' => $account->name, 'kind' => $account->kind];
     }
 
     /**

@@ -35,6 +35,16 @@ export interface Account {
     closed_on: string | null;
     position: number;
     has_checks: boolean;
+    // The Accounts page only (missing elsewhere and from older servers): the latest gap not marked right, and a card due soon
+    off_by?: AccountOffBy | null;
+    due?: AccountDue | null;
+}
+
+// An account the bank disagrees with: bank − app (shown units), the check's day and id
+export interface AccountOffBy {
+    difference: number;
+    day: string;
+    check_id: number;
 }
 
 export interface AccountGroup {
@@ -66,11 +76,30 @@ export interface BalanceCheck {
     source: CheckSource;
 }
 
+// How the account's latest check day compares with the app: "matches", "off" (the latest gap not marked right,
+// with its day and bank − app), or "none" without checks (or for kinds that aren't compared)
+export interface AccountStatus {
+    state: 'matches' | 'off' | 'none';
+    day: string | null;
+    difference: number | null;
+    // The off check's id, which Review scrolls to (missing from an older server: it finds the day's check that's off)
+    check_id?: number | null;
+}
+
+// A card's payment that's due within 5 days: what's left of the statement's amount, and the day
+export interface AccountDue {
+    amount: number;
+    on: string;
+}
+
 export interface AccountDetail {
     account: Account;
     last_check: BalanceCheck | null;
     // Not in the PR 1 contract: what a delete would touch, used by the confirmation when the server sends it
     counts?: { transactions: number; checks: number };
+    // Both missing from older servers
+    status?: AccountStatus;
+    due?: AccountDue | null;
 }
 
 export interface PastTransactions {
@@ -88,9 +117,23 @@ export interface SavedAccount {
 // A transfer leg carries its transfer, as in lists
 export type ActivityTransaction = Pick<Transaction, 'id' | 'amount' | 'note' | 'created_at' | 'brand' | 'transfer'> & { direction: 'in' | 'out' };
 
+// A check against the app's balance before it: "matches", "off" (a gap), or "accepted" (marked right).
+// null for a check with nothing before it to compare.
+export type CheckState = 'matches' | 'off' | 'accepted';
+
 export type ActivityItem =
     | { type: 'transaction'; key: string; at: string; balance_after: number; transaction: ActivityTransaction }
-    | { type: 'check'; key: string; at: string; id: number; balance: number; source: CheckSource };
+    | {
+          type: 'check';
+          key: string;
+          at: string;
+          id: number;
+          balance: number;
+          source: CheckSource;
+          // Both missing from older servers; difference is bank − app, in shown units
+          state?: CheckState | null;
+          difference?: number | null;
+      };
 
 export interface ActivityPage {
     items: ActivityItem[];

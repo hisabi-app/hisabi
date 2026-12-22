@@ -3,6 +3,7 @@
 namespace Tests\Feature\AI\Mcp;
 
 use App\Domains\Account\Models\Account;
+use App\Domains\Account\Models\BalanceCheck;
 use App\Domains\AI\Mcp\HisabiServer;
 use App\Domains\AI\Mcp\Tools\AddSms;
 use App\Domains\AI\Mcp\Tools\UndoChange;
@@ -225,6 +226,40 @@ class AddSmsTest extends TestCase
         $this->assertSame(3, Sms::count());
         $this->assertSame(2, Transaction::count());
         $this->assertSame(2, Brand::count());
+
+        HisabiServer::tool(UndoChange::class, ['group' => $group])->assertOk();
+
+        $this->assertEquals($before, $this->snapshot());
+    }
+
+    public function test_the_balance_in_a_message_becomes_a_check_that_undo_takes_away_with_it(): void
+    {
+        $everyday = Account::factory()->create(['name' => 'Everyday', 'numbers' => ['4821']]);
+        $before = $this->snapshot();
+
+        $group = $this->value(HisabiServer::tool(AddSms::class, ['messages' => [self::PURCHASE], 'date' => '2026-12-20'])->assertOk(), 'change.group');
+
+        $check = BalanceCheck::sole();
+        $this->assertSame([$everyday->id, BalanceCheck::SMS, 3210.4, Sms::sole()->id], [$check->account_id, $check->source, $check->balance, $check->sms_id]);
+
+        HisabiServer::tool(UndoChange::class, ['group' => $group])->assertOk();
+
+        $this->assertEquals($before, $this->snapshot());
+    }
+
+    public function test_a_stored_message_whose_check_is_added_now_is_undone_back_to_none(): void
+    {
+        Account::factory()->create(['name' => 'Everyday', 'numbers' => ['4821']]);
+        app(SmsService::class)->create(self::PURCHASE, '2026-12-20');
+        // As it was before balances were read from SMS
+        BalanceCheck::query()->delete();
+        $before = $this->snapshot();
+
+        $group = $this->value(HisabiServer::tool(AddSms::class, ['messages' => [self::PURCHASE], 'date' => '2026-12-20'])
+            ->assertOk()
+            ->assertStructuredContentPaths(['messages.0.status' => 'already_added']), 'change.group');
+
+        $this->assertSame(1, BalanceCheck::count());
 
         HisabiServer::tool(UndoChange::class, ['group' => $group])->assertOk();
 

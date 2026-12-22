@@ -2,6 +2,7 @@
 
 namespace App\BusinessLogic;
 
+use App\Domains\Account\Services\BalanceReader;
 use App\Domains\Sms\Models\Sms;
 use App\Domains\Transaction\Models\Transaction;
 use App\Contracts\SmsParser;
@@ -13,11 +14,13 @@ class SmsTransactionProcessor implements SmsTransactionProcessorContract
 {
     protected SmsTemplateDetector $smsTemplateDetector;
     protected SmsParser $smsParser;
+    protected BalanceReader $balanceReader;
 
-    public function __construct(SmsTemplateDetector $smsTemplateDetector, SmsParser $smsParser)
+    public function __construct(SmsTemplateDetector $smsTemplateDetector, SmsParser $smsParser, BalanceReader $balanceReader)
     {
         $this->smsTemplateDetector = $smsTemplateDetector;
         $this->smsParser = $smsParser;
+        $this->balanceReader = $balanceReader;
     }
 
     public function process($sms, $defaultDate = null): Collection
@@ -45,11 +48,18 @@ class SmsTransactionProcessor implements SmsTransactionProcessorContract
         $smsModel->fill($attributes);
         $smsModel->setDefaultDateIfNotFound($defaultDate);
 
-        if($template && $transaction = Transaction::tryCreateFromSms($smsModel, $template)) {
+        $transaction = $template ? Transaction::tryCreateFromSms($smsModel, $template) : null;
+
+        if($transaction) {
             $smsModel['transaction_id'] = $transaction->id;
         }
 
         $smsModel->save();
+
+        // The balance the bank wrote in it, as a check on the account its transaction is on (none without one)
+        if($transaction) {
+            $this->balanceReader->fromSms($smsModel, $smsBody, $transaction);
+        }
 
         return $smsModel;
     }

@@ -109,7 +109,7 @@ class NavigationPropsTest extends TestCase
         $this->assertNav(fn (AssertableInertia $page) => $page->where('nav.accounts', []));
     }
 
-    public function test_the_accounts_take_three_queries_however_many_there_are(): void
+    public function test_the_accounts_take_a_fixed_number_of_queries_however_many_there_are(): void
     {
         $queries = function (): array {
             DB::flushQueryLog();
@@ -127,13 +127,14 @@ class NavigationPropsTest extends TestCase
 
         $this->accountWithActivity(Account::CURRENT);
         [$withOne, $accountsWithOne] = $queries();
-        $this->assertSame(3, $accountsWithOne);
+        // Three for the balances, three for what needs a look (gaps with the bank, cards due soon)
+        $this->assertSame(6, $accountsWithOne);
 
         foreach ([Account::SAVINGS, Account::CREDIT_CARD, Account::CREDIT_CARD, Account::LOAN, Account::INVESTMENT, Account::PROPERTY, Account::CASH] as $kind) {
             $this->accountWithActivity($kind);
         }
 
-        $this->assertSame([$withOne, 3], $queries());
+        $this->assertSame([$withOne, 6], $queries());
     }
 
     public function test_guests_get_no_navigation(): void

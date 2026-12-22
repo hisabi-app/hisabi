@@ -1,9 +1,11 @@
 import { BankIcon, CreditCardIcon } from '@phosphor-icons/react';
 
-import { dayLabel } from '@/components/Accounts/format';
+import { dayLabel, dueBy, dueIn, signedAmount } from '@/components/Accounts/format';
+import KindTile from '@/components/Accounts/KindTile';
+import type { AccountKind } from '@/components/Accounts/types';
 import { amount } from '@/components/Wallet/format';
 import type { NeedsYouItem } from './NeedsYou';
-import type { NewNumber } from './types';
+import type { DueSoon, NewNumber, OffBy } from './types';
 
 // More new numbers than this fold into one item, as new brands do
 const SHOWN_NUMBERS = 3;
@@ -23,6 +25,24 @@ export const newNumberDetail = (item: NewNumber, today = new Date()): string => 
 // "12 transactions without an account"
 export const withoutAccountTitle = (count: number) =>
     count === 1 ? '1 transaction without an account' : `${amount(count)} transactions without an account`;
+
+// "Travel card due in 4 days"
+export const dueSoonTitle = (item: DueSoon, today = new Date()) => `${item.account.name} ${dueIn(item.on, today)}`;
+
+// "Everyday is off by 23.40", whichever way it's off
+export const offByTitle = (item: OffBy) => `${item.account.name} is off by ${amount(Math.abs(item.difference), 2)}`;
+
+// "The bank said 12,410.00 on 3 Dec"
+export const offByDetail = (item: OffBy, today = new Date()) => `The bank said ${signedAmount(item.bank, 2)} on ${dayLabel(item.day, today)}`;
+
+// The account's own tile; the title already names it
+function AccountTile({ kind }: { kind: AccountKind }) {
+    return (
+        <span aria-hidden="true" className="contents">
+            <KindTile kind={kind} />
+        </span>
+    );
+}
 
 // An account's look (ink), for a number that's waiting for one
 function NumberTile() {
@@ -76,6 +96,42 @@ export function newNumberItems(
         detail: newNumberDetail(item, today),
         action: 'Choose account',
         onAction: () => onChoose(item),
+    }));
+}
+
+// A card payment due within 5 days, one item per card; it leaves once payments cover what the statement said
+export function dueSoonItems(
+    dueSoon: { count: number; items: DueSoon[] } | undefined,
+    onSee: (item: DueSoon) => void,
+    today = new Date(),
+): NeedsYouItem[] {
+    if (!dueSoon || dueSoon.count === 0) return [];
+
+    return dueSoon.items.map((item) => ({
+        key: `due-${item.account.id}-${item.on}`,
+        tile: <AccountTile kind={item.account.kind} />,
+        title: dueSoonTitle(item, today),
+        detail: dueBy(item),
+        action: 'See',
+        onAction: () => onSee(item),
+    }));
+}
+
+// The latest gap per account the bank disagrees with; it leaves once the difference is added or marked right
+export function offByItems(
+    offBy: { count: number; items: OffBy[] } | undefined,
+    onReview: (item: OffBy) => void,
+    today = new Date(),
+): NeedsYouItem[] {
+    if (!offBy || offBy.count === 0) return [];
+
+    return offBy.items.map((item) => ({
+        key: `off-by-${item.account.id}-${item.check_id}`,
+        tile: <AccountTile kind={item.account.kind} />,
+        title: offByTitle(item),
+        detail: offByDetail(item, today),
+        action: 'Review',
+        onAction: () => onReview(item),
     }));
 }
 

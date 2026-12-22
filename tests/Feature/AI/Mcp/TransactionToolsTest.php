@@ -3,6 +3,7 @@
 namespace Tests\Feature\AI\Mcp;
 
 use App\Domains\Account\Models\Account;
+use App\Domains\Account\Models\BalanceCheck;
 use App\Domains\AI\Mcp\HisabiServer;
 use App\Domains\AI\Mcp\Tools\AddTransaction;
 use App\Domains\AI\Mcp\Tools\ConfirmDelete;
@@ -579,6 +580,23 @@ class TransactionToolsTest extends TestCase
         HisabiServer::tool(UndoChange::class, ['group' => $group])
             ->assertHasErrors(["Account {$account->id} has been deleted since, so Transaction {$transaction->id} can't come back."]);
         $this->assertNull($transaction->fresh());
+    }
+
+    public function test_undoing_a_delete_ties_the_balance_check_read_from_its_sms_back_to_it(): void
+    {
+        $account = Account::factory()->create(['name' => 'Everyday']);
+        $transaction = $this->transaction($this->cornerShop, 45, ['account_id' => $account->id, 'created_at' => '2026-12-03 18:42:05']);
+        $sms = Sms::factory()->create(['transaction_id' => $transaction->id]);
+        $check = BalanceCheck::create(['account_id' => $account->id, 'at' => '2026-12-03 18:42:05', 'transaction_id' => $transaction->id, 'balance' => 955, 'source' => BalanceCheck::SMS, 'sms_id' => $sms->id]);
+        $before = $this->snapshot();
+
+        $group = $this->value(HisabiServer::tool(ConfirmDelete::class, ['confirmation_id' => $this->askToDelete($transaction)])->assertOk(), 'change.group');
+        $this->assertNull($check->fresh()->transaction_id);
+
+        HisabiServer::tool(UndoChange::class, ['group' => $group])->assertOk();
+
+        $this->assertEquals($before, $this->snapshot());
+        $this->assertSame($transaction->id, $check->fresh()->transaction_id);
     }
 
     private function askToDelete(Transaction $transaction): string

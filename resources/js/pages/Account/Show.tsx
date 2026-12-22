@@ -5,11 +5,11 @@ import { ArchiveIcon, ArrowCounterClockwiseIcon, CaretLeftIcon, DotsThreeIcon, P
 import Authenticated from '@/Layouts/Authenticated';
 import { CloseAccount, DeleteAccount } from '@/components/Accounts/AccountDialogs';
 import AccountSheet from '@/components/Accounts/AccountSheet';
-import Activity from '@/components/Accounts/Activity';
+import Activity, { type CheckFocus } from '@/components/Accounts/Activity';
 import BalanceChart from '@/components/Accounts/BalanceChart';
 import RangeControl from '@/components/Accounts/RangeControl';
 import UpdateBalance from '@/components/Accounts/UpdateBalance';
-import { cycleLine, dayLabel, limitLine, limitPercentage, signedAmount } from '@/components/Accounts/format';
+import { checkFromSearch, cycleLine, dayLabel, dueLine, limitLine, limitPercentage, signedAmount, statusText } from '@/components/Accounts/format';
 import { kindLook } from '@/components/Accounts/kinds';
 import { accountsChanged } from '@/components/Accounts/refresh';
 import type { AccountDetail, AccountSummary, ActivityTransaction, BalancePoint, SeriesPeriod } from '@/components/Accounts/types';
@@ -50,9 +50,17 @@ function BackLink() {
     );
 }
 
+interface BalanceCardProps {
+    detail: AccountDetail;
+    version: number;
+    index: number;
+    // Brings the check that's off into view in the activity
+    onReview: () => void;
+}
+
 // The balance (or what's owed) now, what to know about it, a card's limit, and the line it drew
-function BalanceCard({ detail, version, index }: { detail: AccountDetail; version: number; index: number }) {
-    const { account, last_check: lastCheck } = detail;
+function BalanceCard({ detail, version, index, onReview }: BalanceCardProps) {
+    const { account, last_check: lastCheck, due } = detail;
     const [period, setPeriod] = useState<SeriesPeriod>(DEFAULT_PERIOD);
     const [points, setPoints] = useState<BalancePoint[] | null>(null);
     const [shownPeriod, setShownPeriod] = useState<SeriesPeriod>(DEFAULT_PERIOD);
@@ -73,9 +81,11 @@ function BalanceCard({ detail, version, index }: { detail: AccountDetail; versio
         };
     }, [account.id, period, version]);
 
-    // PR 5 says whether it matches the bank; for now, only when it was last checked
+    // Whether it matches the bank, in words; without that to say (no checks, or a kind that isn't compared), when it was last checked
+    const matching = statusText(detail.status);
+    const off = detail.status?.state === 'off' && matching !== null;
     const status = [
-        lastCheck && `Balance checked on ${dayLabel(lastCheck.at)}`,
+        !matching && lastCheck && `Balance checked on ${dayLabel(lastCheck.at)}`,
         account.closed_on && `Closed on ${dayLabel(account.closed_on)}`,
         account.exclude_from_totals && 'Not in net worth',
     ]
@@ -98,7 +108,21 @@ function BalanceCard({ detail, version, index }: { detail: AccountDetail; versio
                         </small>
                         <CountUp value={account.shown} format={(value) => signedAmount(value, 2)} />
                     </p>
-                    {status && <p className="mt-1 text-[13px] text-muted-foreground">{status}</p>}
+                    {(matching || status) && (
+                        <p className="mt-1 text-[13px] text-muted-foreground">
+                            {matching && <span className={cn(off && 'font-semibold text-warning tabular')}>{matching}</span>}
+                            {off && (
+                                <>
+                                    {' · '}
+                                    <button type="button" onClick={onReview} className="font-semibold text-info hover:underline">
+                                        Review
+                                    </button>
+                                </>
+                            )}
+                            {matching && status && ' · '}
+                            {status}
+                        </p>
+                    )}
                 </div>
                 {showControl && <RangeControl options={PERIODS} value={period} onChange={setPeriod} label="Balance over" />}
             </div>
@@ -116,7 +140,12 @@ function BalanceCard({ detail, version, index }: { detail: AccountDetail; versio
                     </p>
                 </div>
             )}
-            {cycle && <p className={cn('text-[13px] text-muted-foreground', limit !== null ? 'mt-0.5' : 'mt-1.5')}>{cycle}</p>}
+            {/* From 5 days before a due date, what's left to pay says more than the cycle */}
+            {due ? (
+                <p className={cn('text-[13px] font-semibold font-rounded tabular', limit !== null ? 'mt-0.5' : 'mt-1.5')}>{dueLine(due)}</p>
+            ) : (
+                cycle && <p className={cn('text-[13px] text-muted-foreground', limit !== null ? 'mt-0.5' : 'mt-1.5')}>{cycle}</p>
+            )}
 
             {points === null && <Skeleton className="mt-4 h-36 w-full" />}
             {hasLine && (
@@ -172,6 +201,19 @@ function AccountPage({ accountId }: { accountId: number }) {
     const [transaction, setTransaction] = useState<(ActivityTransaction & { account: AccountSummary | null }) | null>(null);
     const [brands, setBrands] = useState<any[] | null>(null);
     const [leg, setLeg] = useState<TransferLeg | null>(null);
+    // Needs you's Review opens the page at a check (?check=); the status line's Review asks again with a new nonce
+    const [focus, setFocus] = useState<CheckFocus | null>(() => {
+        const checkId = checkFromSearch(window.location.search);
+
+        return checkId ? { checkId, nonce: 0 } : null;
+    });
+
+    const review = () => {
+        const status = detail?.status;
+        if (status?.state !== 'off') return;
+
+        setFocus((current) => ({ checkId: status.check_id ?? null, day: status.day, nonce: (current?.nonce ?? 0) + 1 }));
+    };
 
     const load = useCallback(() => {
         getAccount(accountId)
@@ -297,7 +339,7 @@ function AccountPage({ accountId }: { accountId: number }) {
                 <PageHeader eyebrow={kindLook(account.kind).label} title={account.name} actions={actions} />
                 {notice && <p className="px-1 text-sm text-destructive">{notice}</p>}
 
-                <BalanceCard detail={detail} version={version} index={1} />
+                <BalanceCard detail={detail} version={version} index={1} onReview={review} />
                 <Activity
                     accountId={account.id}
                     version={version}
@@ -306,6 +348,8 @@ function AccountPage({ accountId }: { accountId: number }) {
                     onOpenTransaction={openTransaction}
                     onOpenTransfer={openTransfer}
                     onCheckRemoved={accountsChanged}
+                    onCheckSettled={accountsChanged}
+                    focus={focus}
                 />
             </div>
 
