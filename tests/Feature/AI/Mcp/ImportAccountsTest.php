@@ -13,6 +13,7 @@ use App\Domains\Brand\Services\BrandMatcher;
 use App\Domains\Category\Models\Category;
 use App\Domains\Sms\Models\Sms;
 use App\Domains\Transaction\Models\Transaction;
+use App\Domains\Transaction\Services\Ledger;
 use App\Domains\Transaction\Services\TransactionService;
 use App\Domains\Transfer\Models\Transfer;
 use App\Domains\Transfer\Services\TransferService;
@@ -182,6 +183,39 @@ class ImportAccountsTest extends TestCase
         $this->assertSame(Transaction::IN, Transaction::query()->where('amount', 15000)->value('direction'));
     }
 
+    public function test_a_refund_reshaped_by_an_edit_still_moves_in_once_the_import_puts_it_on_the_account(): void
+    {
+        // An SMS credit read raw, before its account or real brand were known: +45/in, at a brand with no category
+        $junk = Brand::factory()->create(['name' => 'Refund Ref 991', 'category_id' => null]);
+        $refund = $this->fromSms(Transaction::query()->create([
+            'brand_id' => $junk->id, 'amount' => 45, 'direction' => Transaction::IN, 'created_at' => '2026-12-04 10:00:00',
+        ]), self::CREDIT_TEMPLATE);
+
+        // The owner gives it its real (spending) brand in Hisabi: Transaction::shape() (B5) reshapes it into a
+        // refund, stored negative with the brand's own direction (out) — the real way (movesIn()) still says "in"
+        app(TransactionService::class)->update($refund->id, brandId: $this->cornerShop->id);
+        $this->assertTrue($refund->fresh()->movesIn());
+        $before = $this->snapshot();
+
+        // The statement says the same: a 45 credit at Corner Shop
+        $previewId = $this->value($this->preview('Everyday', [
+            $this->line('2026-12-04', 45, 'CORNER SHOP REFUND', ['direction' => 'in']),
+        ])->assertOk()->assertStructuredContentPaths(['lines.0.status' => 'matched', 'lines.0.puts_on_account' => true]), 'preview_id');
+
+        $apply = HisabiServer::tool(ApplyImport::class, ['preview_id' => $previewId])->assertOk();
+
+        $refund->refresh();
+        $this->assertSame($this->everyday->id, $refund->account_id);
+        $this->assertSame(-45.0, $refund->amount);
+        // B1: putOnAccount() used to write the credit template's raw "in" straight over this already-negative
+        // amount (directionsFromSms() didn't know it had been reshaped), reading back as money OUT of Everyday
+        $this->assertTrue($refund->movesIn(), 'the refund now reads as money out of Everyday');
+        $this->assertSame(45.0, (float) DB::table('transactions')->where('account_id', $this->everyday->id)->selectRaw('SUM(' . Ledger::FLOW . ') as t')->value('t'));
+
+        HisabiServer::tool(UndoChange::class, ['group' => $this->value($apply, 'change.group')])->assertOk();
+        $this->assertEquals($before, $this->snapshot());
+    }
+
     public function test_a_line_that_says_the_money_moved_the_other_way_is_never_matched_for_sure(): void
     {
         $purchase = $this->fromSms($this->transaction($this->cornerShop, null, 45, '2026-12-03 18:42:05'));
@@ -265,6 +299,72 @@ class ImportAccountsTest extends TestCase
 
         $this->assertEquals($before, $this->snapshot());
         $this->assertNull($waitingThere->fresh()->linkedTransfer());
+    }
+
+    public function test_a_card_payment_and_a_transfer_of_the_same_amount_and_day_never_swap_which_leg_they_take(): void
+    {
+        // Already in Hisabi: 1,200 from Everyday to Rainy day on payday
+        app(TransferService::class)->create($this->everyday->id, $this->savings->id, 1200, null, '2026-12-10 09:00:00');
+
+        // Everyday's statement that day: the card payment, then the savings transfer, both 1,200 (B2: naming any
+        // leg "same brand" for any transfer line let whichever came first in the statement take the other's leg)
+        $preview = $this->preview('Everyday', [
+            $this->line('2026-12-10', 1200, 'CARD PAYMENT 5521', ['transfer_to' => 'Travel card']),
+            $this->line('2026-12-10', 1200, 'TRANSFER TO 0042', ['transfer_to' => 'Rainy day']),
+        ])->assertOk()->assertStructuredContentPaths([
+            'lines.0.status' => 'new',
+            'lines.0.transfer' => ['to' => 'Travel card'],
+            'lines.1.status' => 'matched',
+        ]);
+
+        HisabiServer::tool(ApplyImport::class, ['preview_id' => $this->value($preview, 'preview_id')])->assertOk();
+
+        $flow = fn (Account $account) => (float) DB::table('transactions')->where('account_id', $account->id)->selectRaw('SUM(' . Ledger::FLOW . ') as t')->value('t');
+        $this->assertSame(-2400.0, $flow($this->everyday));
+        $this->assertSame(1200.0, $flow($this->savings), 'Rainy day must get the 1,200 once, not twice');
+        $this->assertSame(1200.0, $flow($this->card), "Travel card must get its own payment");
+    }
+
+    public function test_a_transfer_and_a_card_payment_of_the_same_amount_and_day_never_swap_which_leg_they_take_in_the_other_order(): void
+    {
+        // Same as above, the statement's two lines the other way round: the fix must not be order-dependent
+        app(TransferService::class)->create($this->everyday->id, $this->savings->id, 1200, null, '2026-12-10 09:00:00');
+
+        $preview = $this->preview('Everyday', [
+            $this->line('2026-12-10', 1200, 'TRANSFER TO 0042', ['transfer_to' => 'Rainy day']),
+            $this->line('2026-12-10', 1200, 'CARD PAYMENT 5521', ['transfer_to' => 'Travel card']),
+        ])->assertOk()->assertStructuredContentPaths([
+            'lines.0.status' => 'matched',
+            'lines.1.status' => 'new',
+            'lines.1.transfer' => ['to' => 'Travel card'],
+        ]);
+
+        HisabiServer::tool(ApplyImport::class, ['preview_id' => $this->value($preview, 'preview_id')])->assertOk();
+
+        $flow = fn (Account $account) => (float) DB::table('transactions')->where('account_id', $account->id)->selectRaw('SUM(' . Ledger::FLOW . ') as t')->value('t');
+        $this->assertSame(-2400.0, $flow($this->everyday));
+        $this->assertSame(1200.0, $flow($this->savings), 'Rainy day must get the 1,200 once, not twice');
+        $this->assertSame(1200.0, $flow($this->card), 'Travel card must get its own payment');
+    }
+
+    public function test_a_transfer_line_is_never_matched_to_an_sms_purchase_of_the_same_amount_and_day(): void
+    {
+        // A purchase SMS whose card number no account has yet: on no account, never a leg
+        $shop = Brand::factory()->create(['name' => 'Gadget Store', 'category_id' => Category::factory()->create(['name' => 'Shopping', 'type' => Category::EXPENSES])->id]);
+        $purchase = $this->fromSms($this->transaction($shop, null, 1200, '2026-12-10 15:00:00'));
+
+        // B2: a transfer line names no brand, which used to let it clean-match any SMS'd transaction of its own
+        // amount and day — a purchase is never the other side of a transfer, so it must stay only a candidate
+        $preview = $this->preview('Everyday', [$this->line('2026-12-10', 1200, 'CARD PAYMENT 5521', ['transfer_to' => 'Travel card'])])
+            ->assertOk()
+            ->assertStructuredContentPaths(['lines.0.status' => 'unclear', 'lines.0.candidates.0.id' => $purchase->id]);
+
+        HisabiServer::tool(ApplyImport::class, ['preview_id' => $this->value($preview, 'preview_id')])
+            ->assertOk()
+            ->assertStructuredContentPath('nothing_added', 'Nothing was added.');
+
+        $this->assertNull($purchase->fresh()->account_id);
+        $this->assertSame(0, Transaction::query()->where('kind', Transaction::TRANSFER)->count());
     }
 
     public function test_a_transfer_line_names_an_account_hisabi_has_and_never_a_brand(): void
@@ -369,7 +469,9 @@ class ImportAccountsTest extends TestCase
         $many = $this->queriesFor($lines);
 
         $this->assertSame($few, $many);
-        $this->assertLessThanOrEqual(6, $many);
+        // One more than before B2: each leg's transfer state (waiting, one-sided or linked), one query, run once
+        // the window holds a leg at all, so this stays flat whether 5 or 500 lines are being matched
+        $this->assertLessThanOrEqual(7, $many);
     }
 
     /**

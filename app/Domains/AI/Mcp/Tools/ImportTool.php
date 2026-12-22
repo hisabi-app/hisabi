@@ -55,7 +55,9 @@ abstract class ImportTool extends WriteTool
      * Reads the brands, the categories and the transactions around the lines' days once each, however many lines
      * ($accounts are every account, read once by the caller); the rest is in memory: each line's brand against every
      * brand name and alias (BrandMatcher), and its amount against the transactions of about that amount
-     * (StatementMatcher): the statement's $account's and those on no account, or every one without an account.
+     * (StatementMatcher): the statement's $account's and those on no account, or every one without an account. A
+     * transfer line's own account is resolved quietly here too (transferAccountId()) and passed along, so
+     * StatementMatcher only lets it cleanly claim the leg it could really be, never another transfer's (B2).
      *
      * @param  array<int, array{date: string, amount: float, description: string, brand: ?string, category: ?string, note: ?string, direction?: ?string, transfer_to?: ?string, transfer_from?: ?string}>  $lines
      * @param  Collection<int, Category>  $categories  every category
@@ -82,12 +84,19 @@ abstract class ImportTool extends WriteTool
                 $brandIds[] = self::quietly(fn () => $this->existingBrandNamed($line['brand'], $lineCategories[$index][0], $brands, $categories))[0]?->id;
             }
 
+            // Resolved quietly, from $accounts already in hand (no extra query): which existing leg the line may
+            // cleanly claim (B2), never another transfer's of the same amount and day. Unresolved (a name Hisabi
+            // doesn't have) matches only a leg still waiting; transferFor() says why once a NEW line needs one.
+            [$transferAccountId, $untracked] = $isTransfer ? $this->transferAccountId($line, $account, $accounts) : [null, false];
+
             $forMatching[$index] = [
                 'day' => $line['date'],
                 'amount' => $line['amount'],
                 'brand_ids' => array_values(array_unique(array_filter($brandIds))),
                 'direction' => $line['direction'] ?? null,
                 'transfer' => $isTransfer,
+                'transfer_account_id' => $transferAccountId,
+                'untracked' => $untracked,
             ];
         }
 
@@ -189,6 +198,37 @@ abstract class ImportTool extends WriteTool
         }
 
         return [['account' => $other, 'direction' => $direction], null];
+    }
+
+    /**
+     * The account id a transfer line's other side quietly resolves to, for StatementMatcher (B2): open, not the
+     * statement's own; null, with $untracked true, for "untracked"; null, $untracked false, for a name Hisabi
+     * doesn't have, closed, or the statement's own account itself — transferFor() says why once a NEW line needs
+     * one, so the same checks are repeated rather than shared, kept quiet here (matching never raises an error).
+     *
+     * @param  array{transfer_to?: ?string, transfer_from?: ?string}  $line
+     * @param  Collection<int, Account>  $accounts
+     * @return array{0: ?int, 1: bool}
+     */
+    private function transferAccountId(array $line, ?Account $account, Collection $accounts): array
+    {
+        $name = self::transferName($line);
+
+        if ($name === null) {
+            return [null, false];
+        }
+
+        if (mb_strtolower($name) === self::UNTRACKED) {
+            return [null, true];
+        }
+
+        [$other] = self::quietly(fn () => $this->accountNamed($name, 'account', $accounts));
+
+        if ($other === null || $other->isClosed() || ($account !== null && $other->id === $account->id)) {
+            return [null, false];
+        }
+
+        return [$other->id, false];
     }
 
     /**

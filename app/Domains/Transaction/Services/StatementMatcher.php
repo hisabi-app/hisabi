@@ -6,21 +6,32 @@ use App\Domains\Transaction\Models\Transaction;
 use Carbon\Carbon;
 use DateTimeImmutable;
 use DateTimeZone;
+use Illuminate\Support\Facades\DB;
 
 /**
  * Matches a statement's lines against the transactions Hisabi already has, mostly ones read from SMS, so a
  * statement never counts the same money twice. It only reads: what to do with each line is the caller's.
  *
- * - matched: a transaction of the same amount (to 0.01), dated within a day, at a brand the line names, a side of a
- *   transfer for a line that is one, or read from an SMS when the line names no brand of its own (its merchant may
- *   be written differently from the statement's; a line that names a brand is never matched to an SMS at another
- *   one). A line that says which way the money moved (out, or in for a credit) is matched only by money that moved
- *   that way (movesIn(): a refund stored negative moved in); one that moved the other way may still be it (an older
- *   transaction's direction was guessed from its brand), so it's at most a candidate, never a clean match.
+ * - matched: a transaction of the same amount (to 0.01), dated within a day, at a brand the line names, the leg a
+ *   transfer line may cleanly claim (B2, below), or read from an SMS when the line names no brand of its own (its
+ *   merchant may be written differently from the statement's; a line that names a brand is never matched to an SMS
+ *   at another one, and a transfer line, which names no brand, is never matched to an SMS'd standard transaction
+ *   either — it's at most a candidate, same as any other near transaction). A line that says which way the money
+ *   moved (out, or in for a credit) is matched only by money that moved that way (movesIn(): a refund stored
+ *   negative moved in); one that moved the other way may still be it (an older transaction's direction was guessed
+ *   from its brand), so it's at most a candidate, never a clean match.
  * - unclear: transactions that may be the line, but not one clean match: the same amount within three days (an
  *   SMS'd one up to a week before, since a statement never dates a purchase before its SMS), several equally
  *   good, or one that's only free once another line gives up the transaction it took for one of its own.
  * - new: nothing like it, even once a line's taken-but-freeable transactions are considered.
+ *
+ * B2: a transfer line cleanly claims a leg of the same amount and day only when that leg could really be it, never
+ * another transfer's: still waiting for its other side (nobody's claimed it yet); already linked, with the other
+ * side on the account the line names (transfer_to/transfer_from) or still on no account (too soon to rule out); or
+ * one-sided, when the line itself says "untracked". A line whose own account doesn't resolve (a name Hisabi
+ * doesn't have, closed, or its own statement account) matches only a leg still waiting, so it can never silently
+ * take a transfer that's already someone else's. transferStates() reads this in one query, run only when the
+ * window holds a leg at all.
  *
  * Each transaction is the match of one line at most. Lines and transactions are paired the closest days first,
  * then at the same brand. A group of lines and transactions that are equally good for one another is paired in
@@ -59,7 +70,7 @@ class StatementMatcher
      * $accountId is the statement's account: only its transactions and those on no account are read. Without one,
      * every transaction is.
      *
-     * @param  array<int, array{day: string, amount: float, brand_ids: array<int, int>, direction?: ?string, transfer?: bool}>  $lines  by index; day is YYYY-MM-DD; direction out or in when the statement says, transfer for a line moving money to or from another of the owner's accounts
+     * @param  array<int, array{day: string, amount: float, brand_ids: array<int, int>, direction?: ?string, transfer?: bool, transfer_account_id?: ?int, untracked?: bool}>  $lines  by index; day is YYYY-MM-DD; direction out or in when the statement says; transfer for a line moving money to or from another of the owner's accounts, with transfer_account_id the other account it resolved to (B2) and untracked whether it said so instead
      * @return array<int, array{status: string, transaction: ?Transaction, candidates: array<int, Transaction>}> by the same index
      */
     public function match(array $lines, ?int $accountId = null): array
@@ -75,12 +86,20 @@ class StatementMatcher
         $byCents = [];
         $order = [];
         $dayOf = [];
+        $legIds = [];
         foreach ($transactions as $position => $transaction) {
             // By size, not sign: a refund is stored negative (B8), but a statement line is always positive
             $byCents[self::cents(abs($transaction->amount))][] = $transaction;
             $order[$transaction->id] = $position;
             $dayOf[$transaction->id] = self::dayNumber($transaction->created_at->format('Y-m-d'));
+
+            if ($transaction->isLeg()) {
+                $legIds[] = $transaction->id;
+            }
         }
+
+        // Each leg's transfer state, one query, only when the window holds one (B2)
+        $transferStates = self::transferStates($legIds);
 
         // Every transaction that may be each line (near), and how good each clean match would be (tiers): 0 the
         // same day at a brand the line names, 1 the same day from an SMS at another brand, 2 and 3 the same a day apart
@@ -91,6 +110,8 @@ class StatementMatcher
             $cents = self::cents($line['amount']);
             $direction = $line['direction'] ?? null;
             $isTransfer = (bool) ($line['transfer'] ?? false);
+            $transferAccountId = $line['transfer_account_id'] ?? null;
+            $untracked = (bool) ($line['untracked'] ?? false);
 
             for ($bucket = $cents - 2; $bucket <= $cents + 2; $bucket++) {
                 foreach ($byCents[$bucket] ?? [] as $transaction) {
@@ -117,11 +138,13 @@ class StatementMatcher
 
                     // Money the other way from what the line says may still be it, but never for sure
                     $sameWay = $direction === null || ($direction === Transaction::IN) === $transaction->movesIn();
-                    // A side of a transfer is to a transfer line what the same brand is to a purchase
+                    // A leg is to a transfer line what the same brand is to a purchase, but only the leg it could
+                    // really be (B2): never another transfer's leg of the same amount and day
                     $sameBrand = ($transaction->brand_id !== null && isset($brandIds[(int) $transaction->brand_id]))
-                        || ($isTransfer && $transaction->isLeg());
-                    // An SMS at another brand is a clean match only when the line itself names no brand
-                    $smsMatch = $transaction->sms !== null && $brandIds === [];
+                        || ($isTransfer && $transaction->isLeg() && self::legFitsTransfer($transaction->id, $transferAccountId, $untracked, $transferStates));
+                    // An SMS at another brand is a clean match only when the line itself names no brand; a transfer
+                    // line names no brand either, but it's never matched to a standard SMS'd transaction this way
+                    $smsMatch = $transaction->sms !== null && $brandIds === [] && ! $isTransfer;
 
                     if ($days <= self::MATCH_DAYS && $sameWay && ($sameBrand || $smsMatch)) {
                         $tiers[$index][$transaction->id] = $days * 2 + ($sameBrand ? 0 : 1);
@@ -310,6 +333,68 @@ class StatementMatcher
         }
 
         return $groups;
+    }
+
+    /**
+     * Each leg's transfer state, by id, from one query (skipped when there are none, so plain purchases never pay
+     * for it): "waiting" (no transfers row references it at all, so nobody's claimed it); "one_sided" (a transfers
+     * row with its other side empty, a deliberate transfer to or from an account the owner doesn't track); or
+     * "linked", with other_account_id the other leg's account (itself possibly still null). Left out of the
+     * result for "waiting", like legsKeptOff()'s leg not kept off: legFitsTransfer() reads that as waiting.
+     *
+     * @param  array<int, int>  $legIds
+     * @return array<int, array{state: string, other_account_id: ?int}>
+     */
+    private static function transferStates(array $legIds): array
+    {
+        if ($legIds === []) {
+            return [];
+        }
+
+        $states = [];
+
+        DB::table('transfers')
+            ->leftJoin('transactions as o', 'o.id', '=', 'transfers.out_transaction_id')
+            ->leftJoin('transactions as i', 'i.id', '=', 'transfers.in_transaction_id')
+            ->where(fn ($query) => $query->whereIn('transfers.out_transaction_id', $legIds)->orWhereIn('transfers.in_transaction_id', $legIds))
+            ->get(['transfers.out_transaction_id', 'transfers.in_transaction_id', 'o.account_id as out_account_id', 'i.account_id as in_account_id'])
+            ->each(function ($row) use (&$states, $legIds) {
+                $outId = $row->out_transaction_id !== null ? (int) $row->out_transaction_id : null;
+                $inId = $row->in_transaction_id !== null ? (int) $row->in_transaction_id : null;
+
+                if ($outId !== null && in_array($outId, $legIds, true)) {
+                    $states[$outId] = $inId === null
+                        ? ['state' => 'one_sided', 'other_account_id' => null]
+                        : ['state' => 'linked', 'other_account_id' => $row->in_account_id !== null ? (int) $row->in_account_id : null];
+                }
+
+                if ($inId !== null && in_array($inId, $legIds, true)) {
+                    $states[$inId] = $outId === null
+                        ? ['state' => 'one_sided', 'other_account_id' => null]
+                        : ['state' => 'linked', 'other_account_id' => $row->out_account_id !== null ? (int) $row->out_account_id : null];
+                }
+            });
+
+        return $states;
+    }
+
+    /**
+     * Whether a transfer line may cleanly claim $legId (B2), by its transfer state: still waiting (nobody's
+     * claimed it yet, whatever the line names); linked, with the other side on $transferAccountId or still on no
+     * account (too soon to rule out); or one-sided, only when the line itself says $untracked. A line whose own
+     * account didn't resolve ($transferAccountId null, $untracked false) matches only a leg still waiting.
+     *
+     * @param  array<int, array{state: string, other_account_id: ?int}>  $states
+     */
+    private static function legFitsTransfer(int $legId, ?int $transferAccountId, bool $untracked, array $states): bool
+    {
+        $state = $states[$legId] ?? ['state' => 'waiting', 'other_account_id' => null];
+
+        return match ($state['state']) {
+            'waiting' => true,
+            'one_sided' => $untracked,
+            'linked' => $transferAccountId !== null && ($state['other_account_id'] === null || $state['other_account_id'] === $transferAccountId),
+        };
     }
 
     /**
