@@ -3,6 +3,9 @@ import { Head, router } from '@inertiajs/react';
 import { ChatCircleTextIcon, ReceiptIcon } from '@phosphor-icons/react';
 
 import Authenticated from '@/Layouts/Authenticated';
+import ChooseAccountSheet from '@/components/Accounts/ChooseAccountSheet';
+import { accountsChanged } from '@/components/Accounts/refresh';
+import { useOpenAccounts } from '@/components/Accounts/useOpenAccounts';
 import BudgetRings from '@/components/Home/BudgetRings';
 import BudgetSuggestion from '@/components/Home/BudgetSuggestion';
 import DetailSheet from '@/components/Home/DetailSheet';
@@ -12,8 +15,9 @@ import Insights from '@/components/Home/Insights';
 import MonthCard from '@/components/Home/MonthCard';
 import NeedsYou, { type NeedsYouItem } from '@/components/Home/NeedsYou';
 import Recent from '@/components/Home/Recent';
+import { newNumberItems, noAccountItem } from '@/components/Home/accountItems';
 import { monthName } from '@/components/Home/dates';
-import type { Detail, HomeData } from '@/components/Home/types';
+import type { Detail, HomeData, NewNumber } from '@/components/Home/types';
 import EmptyState from '@/components/Wallet/EmptyState';
 import AddButton from '@/components/Shell/AddButton';
 import PageHeader from '@/components/Wallet/PageHeader';
@@ -27,6 +31,9 @@ export default function Home({ auth }: { auth: any }) {
     const [data, setData] = useState<HomeData | null>(null);
     const [error, setError] = useState(false);
     const [detail, setDetail] = useState<Detail>(null);
+    // A new card number whose account is being chosen
+    const [choosing, setChoosing] = useState<NewNumber | null>(null);
+    const { accounts } = useOpenAccounts();
 
     const load = useCallback(() => {
         getHome()
@@ -48,7 +55,7 @@ export default function Home({ auth }: { auth: any }) {
     const needsYou = useMemo<NeedsYouItem[]>(() => {
         if (!data) return [];
 
-        const { brands, budgets, unparsed_sms: unparsedSms, no_brand: noBrand } = data.needs_you;
+        const { brands, budgets, unparsed_sms: unparsedSms, no_brand: noBrand, new_numbers: newNumbers, no_account: noAccount } = data.needs_you;
         const budgetLook = (id: number) => data.budgets.find((budget) => budget.id === id);
         const items: NeedsYouItem[] = [];
 
@@ -57,7 +64,10 @@ export default function Home({ auth }: { auth: any }) {
                 key: 'brands',
                 tile: <Tile />,
                 title: brands.count === 1 ? '1 new brand needs a category' : `${brands.count} new brands need a category`,
-                detail: brands.items.slice(0, 3).map((brand) => brand.name).join(', '),
+                detail: brands.items
+                    .slice(0, 3)
+                    .map((brand) => brand.name)
+                    .join(', '),
                 action: 'Assign',
                 onAction: () => setDetail({ kind: 'brands' }),
             });
@@ -75,6 +85,9 @@ export default function Home({ auth }: { auth: any }) {
             });
         });
 
+        // A card number SMS name that no account has: which account is it?
+        items.push(...newNumberItems(newNumbers, setChoosing));
+
         if (noBrand > 0) {
             items.push({
                 key: 'no-brand',
@@ -89,6 +102,9 @@ export default function Home({ auth }: { auth: any }) {
                 onAction: () => router.visit('/transactions?brand=none'),
             });
         }
+
+        // Only once there are accounts: the server sends 0 before
+        items.push(...noAccountItem(noAccount, () => router.visit('/transactions?account=none')));
 
         if (unparsedSms > 0) {
             items.push({
@@ -117,7 +133,11 @@ export default function Home({ auth }: { auth: any }) {
 
     if (!data) {
         content = error ? (
-            <EmptyState title="Couldn’t load your home" body="Check your connection and try again." action={<Button onClick={load}>Try again</Button>} />
+            <EmptyState
+                title="Couldn’t load your home"
+                body="Check your connection and try again."
+                action={<Button onClick={load}>Try again</Button>}
+            />
         ) : (
             <HomeSkeleton />
         );
@@ -168,6 +188,16 @@ export default function Home({ auth }: { auth: any }) {
             <div className="mx-auto grid w-full max-w-[1100px] gap-3.5 px-4 pt-6 md:px-6 md:pt-7">{content}</div>
 
             <DetailSheet detail={detail} brands={data?.needs_you.brands.items ?? []} onClose={closeDetail} />
+            <ChooseAccountSheet
+                number={choosing}
+                accounts={accounts}
+                onClose={() => setChoosing(null)}
+                onDone={() => {
+                    setChoosing(null);
+                    // The home reloads, so the item checks off; the sidebar's balances come with the props
+                    accountsChanged();
+                }}
+            />
         </Authenticated>
     );
 }

@@ -2,6 +2,7 @@
 
 namespace App\Domains\AI\Tools;
 
+use App\Domains\Account\Models\Account;
 use App\Domains\AI\AnswerCards;
 use App\Domains\AI\Services\LookupService;
 use App\Domains\Brand\Models\Brand;
@@ -21,7 +22,7 @@ class Balance extends LookupTool
 
     public function description(): Stringable|string
     {
-        return 'What there is in total right now, all time rather than for a period: net worth, cash, savings, investments, or everything one category or brand adds up to. '
+        return 'What there is in total right now, all time rather than for a period: net worth, cash, savings, investments, everything one category or brand adds up to, or one account\'s balance (what it holds, or what\'s owed on a card or a loan). '
             . 'Once the owner has an account that counts toward net worth, the four come from the accounts (net worth: what they hold less what is owed on cards and loans; cash: current and cash accounts; savings: savings accounts; investments: investment accounts), '
             . 'and until then from the categories (net worth: income less spending; cash: also less savings and investment; savings and investments: what went to those categories); `from` in the result says which. '
             . 'With the change since the month started and where it stood at the end of each of the last 12 months. Stages a card with the balance and its line.';
@@ -30,7 +31,8 @@ class Balance extends LookupTool
     public function schema(JsonSchema $schema): array
     {
         return [
-            'kind' => $schema->string()->enum(array_keys(LookupService::BALANCES))->description('Which balance; ignored when a category or brand is given.'),
+            'kind' => $schema->string()->enum(array_keys(LookupService::BALANCES))->description('Which balance; ignored when an account, category or brand is given.'),
+            'account' => $schema->string()->description('An account name, for that account\'s balance.'),
             'category' => $schema->string()->description('A category name.'),
             'brand' => $schema->string()->description('A brand name.'),
         ];
@@ -38,6 +40,12 @@ class Balance extends LookupTool
 
     public function handle(Request $request): Stringable|string
     {
+        if (filled($request['account'] ?? null)) {
+            $account = $this->account($request);
+
+            return is_string($account) ? $account : $this->json(self::stageAccount($this->lookup, $this->cards, $account));
+        }
+
         $category = $this->category($request);
         $brand = $this->brand($request);
 
@@ -49,6 +57,36 @@ class Balance extends LookupTool
 
         $kind = array_key_exists($request['kind'] ?? '', LookupService::BALANCES) ? $request['kind'] : 'net_worth';
         return $this->json(self::stage($this->lookup, $this->cards, $kind, $category, $brand));
+    }
+
+    /**
+     * Work out one account's balance, as its bank shows it, and stage its card.
+     *
+     * @return array{card: ?string, account: string, owed: bool, balance: float, change_this_month: ?string, month_ends: array<int, array{label: string, value: float}>}
+     */
+    public static function stageAccount(LookupService $lookup, AnswerCards $cards, Account $account): array
+    {
+        $balance = $lookup->accountBalanceOf($account);
+        $comparison = $lookup->comparison($balance['total'], $balance['month_start'], 'than at the start of ' . now()->format('F'));
+
+        $card = $balance['total'] != 0 || $balance['month_start'] != 0
+            ? $cards->add(AnswerCards::TREND, [
+                'label' => $account->isDebt() ? "Owed on {$account->name}" : $account->name,
+                'total' => $balance['total'],
+                'comparison' => $comparison,
+                'points' => $balance['points'],
+                'running' => true,
+            ])
+            : null;
+
+        return [
+            'card' => $card,
+            'account' => $account->name,
+            'owed' => $account->isDebt(),
+            'balance' => $balance['total'],
+            'change_this_month' => $lookup->describe($comparison),
+            'month_ends' => $balance['points'],
+        ];
     }
 
     /**

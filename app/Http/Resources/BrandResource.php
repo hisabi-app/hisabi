@@ -17,6 +17,8 @@ class BrandResource extends JsonResource
                 return [
                     'id' => $this->category->id,
                     'name' => $this->category->name,
+                    // So a brand picker can put the kind of money asked for first, without reading the categories
+                    'type' => $this->category->type,
                     'color' => $this->category->color,
                     'icon' => $this->category->icon,
                 ];

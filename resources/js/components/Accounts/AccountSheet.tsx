@@ -46,10 +46,10 @@ interface Form {
     exclude: boolean;
 }
 
-const formFor = (account: Account | null): Form => ({
+const formFor = (account: Account | null, numbers: string[] = []): Form => ({
     kind: account?.kind ?? null,
     name: account?.name ?? '',
-    numbers: account?.numbers ?? [],
+    numbers: account?.numbers ?? numbers,
     pending: '',
     balance: '',
     on: today(),
@@ -67,16 +67,18 @@ interface AccountSheetProps {
     open: boolean;
     // The account to change; a new one without it
     account: Account | null;
+    // A new account's numbers to start with, e.g. a new card from Needs you
+    numbers?: string[];
     onClose: () => void;
     // Called once the account is saved (and any earlier transactions are moved onto it, or not)
     onSaved: (account: Account) => void;
 }
 
 // Add an account (pick the kind, then only its fields) or edit one; afterwards, offer the earlier transactions its numbers name
-export default function AccountSheet({ open, account, onClose, onSaved }: AccountSheetProps) {
+export default function AccountSheet({ open, account, numbers: startNumbers, onClose, onSaved }: AccountSheetProps) {
     const [wasOpen, setWasOpen] = useState(false);
     const [step, setStep] = useState<Step>('kind');
-    const [form, setForm] = useState<Form>(() => formFor(account));
+    const [form, setForm] = useState<Form>(() => formFor(account, startNumbers));
     const [more, setMore] = useState(false);
     const [numberHint, setNumberHint] = useState<string | null>(null);
     const [errors, setErrors] = useState<Record<string, string[]>>({});
@@ -91,7 +93,7 @@ export default function AccountSheet({ open, account, onClose, onSaved }: Accoun
         setWasOpen(open);
         if (open) {
             setStep(account ? 'fields' : 'kind');
-            setForm(formFor(account));
+            setForm(formFor(account, startNumbers));
             setMore(account?.exclude_from_totals ?? false);
             setNumberHint(null);
             setErrors({});

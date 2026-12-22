@@ -2,6 +2,7 @@
 
 namespace App\Domains\AI\Mcp;
 
+use App\Domains\AI\Mcp\Tools\AddBalanceCheck;
 use App\Domains\AI\Mcp\Tools\AddSms;
 use App\Domains\AI\Mcp\Tools\AddTransaction;
 use App\Domains\AI\Mcp\Tools\ApplyImport;
@@ -9,14 +10,18 @@ use App\Domains\AI\Mcp\Tools\Balance;
 use App\Domains\AI\Mcp\Tools\Breakdown;
 use App\Domains\AI\Mcp\Tools\Budgets;
 use App\Domains\AI\Mcp\Tools\CategorizeBrands;
+use App\Domains\AI\Mcp\Tools\CloseAccount;
 use App\Domains\AI\Mcp\Tools\ConfirmDelete;
+use App\Domains\AI\Mcp\Tools\CreateAccount;
 use App\Domains\AI\Mcp\Tools\CreateBudget;
 use App\Domains\AI\Mcp\Tools\CreateCategory;
+use App\Domains\AI\Mcp\Tools\DeleteAccount;
 use App\Domains\AI\Mcp\Tools\DeleteBrand;
 use App\Domains\AI\Mcp\Tools\DeleteBudget;
 use App\Domains\AI\Mcp\Tools\DeleteCategory;
 use App\Domains\AI\Mcp\Tools\DeleteTransaction;
 use App\Domains\AI\Mcp\Tools\FindTransactions;
+use App\Domains\AI\Mcp\Tools\ListAccounts;
 use App\Domains\AI\Mcp\Tools\ListBrands;
 use App\Domains\AI\Mcp\Tools\ListCategories;
 use App\Domains\AI\Mcp\Tools\ListChanges;
@@ -28,6 +33,7 @@ use App\Domains\AI\Mcp\Tools\Spending;
 use App\Domains\AI\Mcp\Tools\Transactions;
 use App\Domains\AI\Mcp\Tools\Trend;
 use App\Domains\AI\Mcp\Tools\UndoChange;
+use App\Domains\AI\Mcp\Tools\UpdateAccount;
 use App\Domains\AI\Mcp\Tools\UpdateBrand;
 use App\Domains\AI\Mcp\Tools\UpdateBudget;
 use App\Domains\AI\Mcp\Tools\UpdateCategory;
@@ -39,8 +45,9 @@ use Laravel\Mcp\Server\Attributes\Version;
 /**
  * Hisabi for AI apps (Claude, ChatGPT and others) at /mcp. Ask (reading) for every connection; Record (adding,
  * changing and deleting transactions, adding SMS, undoing a change), Plan (creating, changing and deleting
- * budgets), Tidy (sorting, renaming, merging and deleting brands and categories) and Import (adding a statement's
- * lines that aren't in Hisabi yet) only for one approved for "See and change".
+ * budgets), Tidy (sorting, renaming, merging and deleting brands and categories), Accounts (adding, changing,
+ * closing and deleting accounts, and setting their balances) and Import (adding a statement's lines that aren't
+ * in Hisabi yet) only for one approved for "See and change".
  */
 #[Name('Hisabi')]
 #[Version('1.0.0')]
@@ -61,6 +68,7 @@ class HisabiServer extends Server
         FindTransactions::class,
         ListBrands::class,
         ListCategories::class,
+        ListAccounts::class,
         ListChanges::class,
         ListSms::class,
         // Record: mcp:write
@@ -81,6 +89,12 @@ class HisabiServer extends Server
         CreateCategory::class,
         UpdateCategory::class,
         DeleteCategory::class,
+        // Accounts: mcp:write
+        CreateAccount::class,
+        UpdateAccount::class,
+        CloseAccount::class,
+        AddBalanceCheck::class,
+        DeleteAccount::class,
         // Import: mcp:write
         PreviewImport::class,
         ApplyImport::class,
@@ -93,12 +107,13 @@ class HisabiServer extends Server
         $currency = config('hisabi.currency');
 
         $this->instructions = <<<TEXT
-        Hisabi is the owner's personal finance tracker. It turns their bank SMS into transactions; each transaction has a brand (the merchant), each brand a category, and categories are expenses, income, savings or investment. It also keeps budgets.
+        Hisabi is the owner's personal finance tracker. It turns their bank SMS into transactions; each transaction has a brand (the merchant), each brand a category, and categories are expenses, income, savings or investment. A transaction can also be on one of the owner's accounts (current, savings, cash, credit card, investment, property or loan; list_accounts), with a direction, out or in, saying which way the money moved on it. It also keeps budgets.
 
         Start with overview for a question like "how am I doing?": it gives what Hisabi's home shows, this month's spending against the same point last month and what's waiting for the owner (Needs you).
 
-        - Amounts are plain numbers in {$currency}, the owner's currency, and always positive: whether money is spent or earned comes from the brand's category.
+        - Amounts are plain numbers in {$currency}, the owner's currency, and always positive: whether money is spent or earned comes from the brand's category. A refund (money in at a spending brand) or its mirror (money out at an income, savings or investment brand) is stored negative on that brand instead, so its category's total nets it rather than counting it twice; the account itself still moves by the full amount either way.
         - Only expenses count as spending. Savings and investment are money put aside: neither spending nor income.
+        - An account's balance is as its bank shows it: what it holds, or for a card or a loan what's owed. Once an account counts toward net worth, net worth, cash, savings and investments come from the accounts' balances.
         - Dates are YYYY-MM-DD in the owner's local time, and a period's last day counts in full.
         - A transaction whose brand was removed shows as "No brand", and counts in no total.
         - The tools work out totals and comparisons; use their figures rather than adding up rows.

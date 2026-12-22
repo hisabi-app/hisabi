@@ -2,11 +2,13 @@
 
 namespace Tests\Feature\Api\V1;
 
+use App\Domains\Account\Models\Account;
 use App\Domains\Brand\Models\Brand;
 use App\Domains\Transaction\Models\Transaction;
 use App\Domains\Category\Models\Category;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
 
 class TransactionExportTest extends TestCase
@@ -54,9 +56,9 @@ class TransactionExportTest extends TestCase
             ->assertDownload('hisabi-transactions-2026-12-19.csv');
 
         $this->assertSame([
-            ['Date', 'Amount (AED)', 'Brand', 'Category', 'Type', 'Note'],
-            ['2026-11-28', '20000.00', 'Acme', 'Salary', 'Income', ''],
-            ['2026-12-03', '45.50', 'Carrefour', 'Groceries', 'Spending', 'Weekly shop, milk'],
+            ['Date', 'Amount (AED)', 'Brand', 'Category', 'Type', 'Note', 'Account', 'Direction'],
+            ['2026-11-28', '20000.00', 'Acme', 'Salary', 'Income', '', '', 'out'],
+            ['2026-12-03', '45.50', 'Carrefour', 'Groceries', 'Spending', 'Weekly shop, milk', '', 'out'],
         ], $this->rows($response->streamedContent()));
     }
 
@@ -67,7 +69,7 @@ class TransactionExportTest extends TestCase
 
         $rows = $this->rows($this->actingAs($this->user)->get('/api/v1/transactions/export')->streamedContent());
 
-        $this->assertSame(['2026-12-01', '12.00', 'NEW MERCHANT', '', '', ''], $rows[1]);
+        $this->assertSame(['2026-12-01', '12.00', 'NEW MERCHANT', '', '', '', '', 'out'], $rows[1]);
     }
 
     public function test_a_transaction_without_a_brand_leaves_brand_category_and_type_empty(): void
@@ -76,7 +78,7 @@ class TransactionExportTest extends TestCase
 
         $rows = $this->rows($this->actingAs($this->user)->get('/api/v1/transactions/export')->streamedContent());
 
-        $this->assertSame(['2026-12-02', '9.00', '', '', '', ''], $rows[1]);
+        $this->assertSame(['2026-12-02', '9.00', '', '', '', '', '', 'out'], $rows[1]);
     }
 
     public function test_amounts_keep_a_third_decimal_when_there_is_one(): void
@@ -102,10 +104,49 @@ class TransactionExportTest extends TestCase
         $this->assertSame("'+1 for dinner", $rows[1][5]);
     }
 
+    public function test_each_row_says_its_account_and_direction(): void
+    {
+        $pay = Category::factory()->create(['name' => 'Pay', 'type' => Category::INCOME]);
+        $employer = Brand::factory()->create(['name' => 'Acme', 'category_id' => $pay->id]);
+        $shop = Brand::factory()->create(['name' => 'Example Mart']);
+        $everyday = Account::factory()->create(['name' => 'Everyday']);
+        $odd = Account::factory()->create(['name' => '@Odd account']);
+
+        Transaction::factory()->create(['brand_id' => $employer->id, 'amount' => 900, 'note' => null, 'created_at' => '2026-12-01', 'account_id' => $everyday->id, 'direction' => Transaction::IN]);
+        Transaction::factory()->create(['brand_id' => $shop->id, 'amount' => 12, 'note' => null, 'created_at' => '2026-12-02', 'account_id' => $odd->id]);
+        Transaction::factory()->create(['brand_id' => $shop->id, 'amount' => 7, 'note' => null, 'created_at' => '2026-12-03']);
+
+        $rows = $this->rows($this->actingAs($this->user)->get('/api/v1/transactions/export')->streamedContent());
+
+        $this->assertSame([
+            ['Everyday', 'in'],
+            // An account name that looks like a formula stays text too
+            ["'@Odd account", 'out'],
+            ['', 'out'],
+        ], array_map(fn (array $row) => array_slice($row, 6), array_slice($rows, 1)));
+    }
+
+    public function test_the_accounts_are_read_a_chunk_at_a_time(): void
+    {
+        $shop = Brand::factory()->create(['name' => 'Example Mart']);
+        $accounts = Account::factory()->count(3)->create();
+
+        foreach (range(1, 12) as $day) {
+            Transaction::factory()->create(['brand_id' => $shop->id, 'amount' => $day, 'created_at' => "2026-12-{$day}", 'account_id' => $accounts[$day % 3]->id]);
+        }
+
+        DB::enableQueryLog();
+        $this->actingAs($this->user)->get('/api/v1/transactions/export')->streamedContent();
+        $accountQueries = collect(DB::getQueryLog())->filter(fn (array $query) => str_contains($query['query'], 'from "accounts"'));
+
+        // One for the chunk, never one per transaction
+        $this->assertCount(1, $accountQueries);
+    }
+
     public function test_with_no_transactions_it_downloads_just_the_header(): void
     {
         $rows = $this->rows($this->actingAs($this->user)->get('/api/v1/transactions/export')->streamedContent());
 
-        $this->assertSame([['Date', 'Amount (AED)', 'Brand', 'Category', 'Type', 'Note']], $rows);
+        $this->assertSame([['Date', 'Amount (AED)', 'Brand', 'Category', 'Type', 'Note', 'Account', 'Direction']], $rows);
     }
 }

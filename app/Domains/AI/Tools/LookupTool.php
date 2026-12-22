@@ -2,6 +2,7 @@
 
 namespace App\Domains\AI\Tools;
 
+use App\Domains\Account\Models\Account;
 use App\Domains\AI\AnswerCards;
 use App\Domains\AI\Services\LookupService;
 use App\Domains\Brand\Models\Brand;
@@ -81,6 +82,16 @@ abstract class LookupTool implements Tool
         [$brand, $closest] = $this->lookup->findBrand((string) $request['brand'], $category instanceof Category ? $category : null);
 
         return $brand ?? $this->notFound('brand', $request['brand'], $closest);
+    }
+
+    /**
+     * @return Account|string the account (closed ones too), or an error (JSON) listing the closest names
+     */
+    protected function account(Request $request): Account|string
+    {
+        [$account, $closest] = $this->lookup->findAccount((string) $request['account']);
+
+        return $account ?? $this->notFound('account', $request['account'], $closest);
     }
 
     protected function type(Request $request): string

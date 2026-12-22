@@ -284,12 +284,12 @@ class AskToolsTest extends TestCase
         $this->partialMock(LookupService::class, fn ($mock) => $mock->shouldReceive('transactionList')->andReturn([
             'count' => 1,
             'total' => 999.0,
-            'rows' => collect([['id' => $orphan->id, 'brand' => null, 'amount' => 999.0, 'date' => '2026-11-04', 'color' => null, 'icon' => null]]),
+            'rows' => collect([['id' => $orphan->id, 'brand' => null, 'amount' => 999.0, 'date' => '2026-11-04', 'color' => null, 'icon' => null, 'account' => null, 'direction' => 'out']]),
         ]));
 
         HisabiServer::tool(Transactions::class, ['from' => '2026-11-01', 'to' => '2026-11-17'])
             ->assertOk()
-            ->assertStructuredContentPath('transactions', [['id' => $orphan->id, 'date' => '2026-11-04', 'brand' => 'No brand', 'amount' => 999, 'note' => 'Left without a brand']]);
+            ->assertStructuredContentPath('transactions', [['id' => $orphan->id, 'date' => '2026-11-04', 'brand' => 'No brand', 'amount' => 999, 'account' => null, 'direction' => 'out', 'note' => 'Left without a brand']]);
     }
 
     public function test_transactions_refuse_too_many_rows(): void

@@ -70,6 +70,33 @@ class Transaction extends Model
         return $categoryType === Category::INCOME ? self::IN : self::OUT;
     }
 
+    /**
+     * How a transaction is actually stored: money the "wrong" way for its brand's kind (Income at an expense,
+     * savings or investment brand, or the mirror, money out at an income brand) is a refund or a correction,
+     * kept negative in that category instead — so the category's total (a budget, the day header) nets it
+     * against the rest, rather than counting it twice over (B5). The account's own balance reads the same
+     * either way (direction × amount), so this never moves money on the account, only how it's categorized.
+     *
+     * @return array{0: float, 1: string}
+     */
+    public static function shape(float $amount, string $direction, ?string $categoryType): array
+    {
+        if ($categoryType !== null && $direction !== self::directionFor($categoryType)) {
+            return [-abs($amount), self::directionFor($categoryType)];
+        }
+
+        return [abs($amount), $direction];
+    }
+
+    /**
+     * The money's real direction (in or out), undoing shape()'s mirroring: direction and a negative amount
+     * disagreeing means the stored "wrong way" direction is actually its opposite in real life.
+     */
+    public function movesIn(): bool
+    {
+        return ($this->direction === self::IN) !== ($this->amount < 0);
+    }
+
     // The SMS it was read from, if it was (a synced or pasted message points at the transaction it made)
     public function sms(): HasOne
     {

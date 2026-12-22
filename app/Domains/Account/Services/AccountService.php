@@ -23,6 +23,9 @@ class AccountService
     // Transactions on an account's page at a time
     public const ACTIVITY_PAGE = 50;
 
+    // New numbers Needs you lists with their detail
+    public const NEW_NUMBERS = 20;
+
     // Stands for the account being added or edited while past transactions are matched
     private const ASKED = 0;
 
@@ -89,6 +92,16 @@ class AccountService
     }
 
     /**
+     * Every account with its balance now, open ones first, each in the Accounts page's order: three queries.
+     *
+     * @return EloquentCollection<int, Account>
+     */
+    public function all(): EloquentCollection
+    {
+        return $this->sorted($this->ledger->withBalances())->sortBy(fn (Account $account) => $account->isClosed() ? 1 : 0)->values();
+    }
+
+    /**
      * One account with its balance now.
      */
     public function find(int $id): Account
@@ -141,6 +154,7 @@ class AccountService
         ?float $balance = null,
         ?string $on = null,
         ?string $time = null,
+        string $source = BalanceCheck::TYPED,
     ): Account {
         $numbers = $this->checkedNumbers($numbers);
 
@@ -158,7 +172,7 @@ class AccountService
         ]);
 
         if ($balance !== null) {
-            $this->addCheck($account, $balance, $on ?? Carbon::today()->toDateString(), $time);
+            $this->addCheck($account, $balance, $on ?? Carbon::today()->toDateString(), $time, $source);
         }
 
         return $this->find($account->id);
@@ -275,7 +289,126 @@ class AccountService
     public function assignPast(int $id): int
     {
         $account = Account::query()->findOrFail($id);
-        [$unassigned] = $this->matchPast($account->numbers ?? [], $account->id);
+
+        return $this->moveUnassigned($account, $account->numbers ?? []);
+    }
+
+    /**
+     * Adds a card or account number to the account (3 to 6 digits, on no other account: 422 on number otherwise),
+     * and puts every transaction without an account whose SMS names it on the account, in the direction its
+     * template gives. Returns the account, with its balance, and how many moved.
+     *
+     * @return array{account: Account, moved: int}
+     */
+    public function addNumber(int $id, string $number): array
+    {
+        $account = Account::query()->lockForUpdate()->findOrFail($id);
+        $number = trim($number);
+
+        try {
+            $numbers = $this->checkedNumbers([...array_map('strval', $account->numbers ?? []), $number], $account->id);
+        } catch (ValidationException $exception) {
+            throw ValidationException::withMessages(['number' => $exception->errors()['numbers'] ?? [$exception->getMessage()]]);
+        }
+
+        $account->update(['numbers' => $numbers]);
+
+        return ['account' => $this->find($account->id), 'moved' => $this->moveUnassigned($account, [$number])];
+    }
+
+    /**
+     * The card and account numbers that SMS of transactions without an account name, which no account has (as
+     * AccountMatcher reads them: the {account}'s last run of digits, else the {card}'s), most recent first: how
+     * many there are, and the first $limit with how many transactions each has and the latest one's brand and
+     * day. Nothing until an open account exists. Three queries however many transactions: the accounts' numbers,
+     * the SMS values grouped in SQL, and the latest transaction of each number listed.
+     *
+     * @return array{count: int, items: array<int, array{number: string, transactions: int, brand: ?string, created_at: string}>}
+     */
+    public function newNumbers(int $limit = self::NEW_NUMBERS): array
+    {
+        $accounts = Account::query()->get(['id', 'numbers', 'closed_on']);
+
+        if (! $accounts->contains(fn (Account $account) => ! $account->isClosed())) {
+            return ['count' => 0, 'items' => []];
+        }
+
+        // A closed account is still found by its numbers, so its numbers aren't new
+        $owners = [];
+        foreach ($accounts as $account) {
+            foreach ($account->numbers ?? [] as $number) {
+                $owners[(string) $number] ??= $account->id;
+            }
+        }
+
+        $accountValue = self::smsValue('account');
+        $cardValue = self::smsValue('card');
+        $unassigned = fn () => DB::table('sms')
+            ->join('transactions', 'transactions.id', '=', 'sms.transaction_id')
+            ->whereNull('transactions.account_id');
+
+        $groups = $unassigned()
+            ->where(fn ($query) => $query->whereRaw("{$accountValue} is not null")->orWhereRaw("{$cardValue} is not null"))
+            ->selectRaw("{$accountValue} as account_value, {$cardValue} as card_value, COUNT(DISTINCT transactions.id) as transaction_count, MAX(transactions.created_at) as latest_at")
+            ->groupByRaw("{$accountValue}, {$cardValue}")
+            ->get();
+
+        $numbers = [];
+        foreach ($groups as $group) {
+            $number = self::unownedNumber($group->account_value, $group->card_value, $owners);
+
+            if ($number === null) {
+                continue;
+            }
+
+            $latest = (string) $group->latest_at;
+            $numbers[$number] ??= ['number' => $number, 'transactions' => 0, 'latest_at' => $latest];
+            $numbers[$number]['transactions'] += (int) $group->transaction_count;
+            $numbers[$number]['latest_at'] = max($numbers[$number]['latest_at'], $latest);
+        }
+
+        $listed = collect($numbers)
+            ->sortBy([['latest_at', 'desc'], ['number', 'asc']])
+            ->take($limit)
+            ->values();
+
+        if ($listed->isEmpty()) {
+            return ['count' => 0, 'items' => []];
+        }
+
+        // The transactions at each listed number's latest moment, of which the one naming that number is its latest
+        $latest = $unassigned()
+            ->leftJoin('brands', 'brands.id', '=', 'transactions.brand_id')
+            ->whereIn('transactions.created_at', $listed->pluck('latest_at')->unique()->values()->all())
+            ->selectRaw("transactions.id, transactions.created_at, brands.name as brand, {$accountValue} as account_value, {$cardValue} as card_value")
+            ->orderByDesc('transactions.id')
+            ->get();
+
+        return [
+            'count' => count($numbers),
+            'items' => $listed->map(function (array $item) use ($latest, $owners) {
+                $row = $latest->first(fn ($row) => (string) $row->created_at === $item['latest_at']
+                    && self::unownedNumber($row->account_value, $row->card_value, $owners) === $item['number']);
+
+                return [
+                    'number' => $item['number'],
+                    'transactions' => $item['transactions'],
+                    'brand' => $row?->brand,
+                    'created_at' => substr($item['latest_at'], 0, 10),
+                ];
+            })->all(),
+        ];
+    }
+
+    /**
+     * Puts the transactions without an account whose SMS names one of $numbers on the account, each in the
+     * direction a new SMS would get. Returns how many moved.
+     *
+     * @param  array<int, string|int>  $numbers
+     */
+    private function moveUnassigned(Account $account, array $numbers): int
+    {
+        [$unassigned] = $this->matchPast($numbers, $account->id);
         $moved = 0;
 
         // Moved rows take the direction a new SMS would get: the migration's backfill could only guess it from the brand.
@@ -456,6 +589,37 @@ class AccountService
     }
 
     /**
+     * The number an SMS's {account} and {card} values name when no account in $owners (number => account id) has
+     * it, as AccountMatcher::unknownNumber() reads one; null when an account has it, or there's none.
+     *
+     * @param  array<string, int>  $owners
+     */
+    private static function unownedNumber(mixed $account, mixed $card, array $owners): ?string
+    {
+        $data = ['account' => $account, 'card' => $card];
+
+        if (AccountMatcher::ownerOf($data, $owners) !== null) {
+            return null;
+        }
+
+        return AccountMatcher::digitsOf($account) ?? AccountMatcher::digitsOf($card);
+    }
+
+    /**
+     * A value of a stored SMS's parsed data ($key is account or card) as text, in SQL that MySQL, MariaDB and
+     * SQLite all run; null when the message has none, or its meta isn't JSON. MySQL's JSON_EXTRACT keeps a
+     * string's quotes, which JSON_UNQUOTE takes off; SQLite's json_extract gives the text itself.
+     */
+    private static function smsValue(string $key): string
+    {
+        $path = "'$.data.{$key}'";
+
+        return DB::connection()->getDriverName() === 'sqlite'
+            ? "(CASE WHEN json_valid(sms.meta) THEN json_extract(sms.meta, {$path}) END)"
+            : "(CASE WHEN JSON_VALID(sms.meta) THEN JSON_UNQUOTE(JSON_EXTRACT(sms.meta, {$path})) END)";
+    }
+
+    /**
      * Digits only, 3 to 6 of them, each number on one account: 422 on numbers otherwise.
      *
      * @param  array<int, string|int>  $numbers
@@ -491,9 +655,8 @@ class AccountService
     /**
      * Reads every stored SMS that made a transaction, a chunk at a time, and finds the ones whose numbers point at
      * $numbers (the {account} first, then the {card}, with every other account's numbers in play too, as AccountMatcher
-     * reads a new SMS). Returns those without an account (id => the direction a new SMS would get: the template
-     * stored at parse time, or the transaction's own stored direction when no template matches it any more), and
-     * how many are on another account.
+     * reads a new SMS). Returns those without an account (id => the transaction's own stored direction, the migration's
+     * guess for an old one), and how many are on another account.
      *
      * @return array{0: array<int, string>, 1: int}
      */
@@ -535,17 +698,45 @@ class AccountService
                     }
 
                     if ($row->account_id === null) {
-                        // The migration's backfill could only guess the direction from the brand; the template it
-                        // was parsed against (its body, kept in meta) says it properly, when it's still configured
-                        $direction = (is_array($meta) ? SmsTemplates::directionOf((string) ($meta['body'] ?? '')) : null) ?? $row->direction;
-                        $unassigned[(int) $row->transaction_id] = $direction;
+                        $unassigned[(int) $row->transaction_id] = $row->direction;
                     } else {
                         $elsewhere[(int) $row->transaction_id] = true;
                     }
                 }
             }, 'sms.id', 'id');
 
-        return [$unassigned, count($elsewhere)];
+        // The migration's backfill could only guess the direction from the brand; one query gives what each
+        // template was parsed against (its body, kept in meta) says properly, for the ones still configured
+        return [$this->directionsFromSms(array_keys($unassigned)) + $unassigned, count($elsewhere)];
+    }
+
+    /**
+     * The direction each of these transactions' stored SMS says now (SmsTemplates::directionOf on the template
+     * body kept in its meta at parse time): id => direction, left out when a transaction has no SMS or its
+     * template isn't configured any more, so a caller falls back to the transaction's own stored direction.
+     * One query over sms.transaction_id IN $ids. Shared by matchPast() and TransactionService.
+     *
+     * @param  array<int, int>  $ids
+     * @return array<int, string>
+     */
+    public function directionsFromSms(array $ids): array
+    {
+        if ($ids === []) {
+            return [];
+        }
+
+        $directions = [];
+
+        DB::table('sms')->whereIn('transaction_id', $ids)->select('transaction_id', 'meta')->get()->each(function ($row) use (&$directions) {
+            $meta = json_decode((string) $row->meta, true);
+            $direction = is_array($meta) ? SmsTemplates::directionOf((string) ($meta['body'] ?? '')) : null;
+
+            if ($direction !== null) {
+                $directions[(int) $row->transaction_id] = $direction;
+            }
+        });
+
+        return $directions;
     }
 
     // The place of a page's oldest transaction, which the next page starts before: YmdHis-id

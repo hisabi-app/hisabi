@@ -2,6 +2,7 @@
 
 namespace App\Domains\AI\Mcp\Tools;
 
+use App\Domains\Account\Models\Account;
 use App\Domains\AI\Services\LookupService;
 use App\Domains\Brand\Models\Brand;
 use App\Domains\Category\Models\Category;
@@ -22,6 +23,9 @@ use Laravel\Mcp\Server\Tool;
 abstract class AskTool extends Tool
 {
     public const NO_BRAND = 'No brand';
+
+    // What the account filters take for transactions on no account
+    public const NO_ACCOUNT = 'none';
 
     public function __construct(protected readonly LookupService $lookup) {}
 
@@ -110,6 +114,33 @@ abstract class AskTool extends Tool
         [$brand, $closest] = $this->lookup->findBrand((string) $name, $this->category($request));
 
         return $brand ?? $this->notFound('brand', $name, $closest);
+    }
+
+    /**
+     * The account given as `account` (its name or id; closed ones too), NO_ACCOUNT for transactions on no account,
+     * or null when none was given; refused with the closest names when it isn't clear.
+     */
+    protected function accountFilter(Request $request): Account|string|null
+    {
+        $value = $request->get('account');
+
+        if ($value === null || (is_string($value) && trim($value) === '')) {
+            return null;
+        }
+
+        if (! is_string($value) && ! is_int($value)) {
+            throw ValidationException::withMessages(['account' => 'Give the account\'s name or id (list_accounts), or "none".']);
+        }
+
+        $value = trim((string) $value);
+
+        if (strtolower($value) === self::NO_ACCOUNT) {
+            return self::NO_ACCOUNT;
+        }
+
+        [$account, $closest] = $this->lookup->findAccount($value);
+
+        return $account ?? $this->notFound('account', $value, $closest);
     }
 
     /**

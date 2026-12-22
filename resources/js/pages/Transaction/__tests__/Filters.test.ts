@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach } from '@jest/globals';
-import { getInitialDateRange } from '../Filters';
+import { accountFilterChoice, accountFilterValue, getInitialDateRange } from '../Filters';
 import { toLocalDate } from '@/Utils/dates';
 
 describe('getInitialDateRange', () => {
@@ -15,7 +15,7 @@ describe('getInitialDateRange', () => {
     // to make it return an instant that already reads back a day early, the way a UTC-5 host's
     // `new Date('2026-11-01')` would. parseISO never builds a Date from a bare string (it parses the
     // digits itself and applies them as local fields), so it is untouched by this and stays correct.
-    it('reads saved yyyy-mm-dd strings as local calendar days, not new Date()\'s UTC midnight', () => {
+    it("reads saved yyyy-mm-dd strings as local calendar days, not new Date()'s UTC midnight", () => {
         global.Date = class extends RealDate {
             constructor(...args: any[]) {
                 if (args.length === 1 && typeof args[0] === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(args[0])) {
@@ -36,5 +36,20 @@ describe('getInitialDateRange', () => {
     it('returns undefined without both dates', () => {
         expect(getInitialDateRange(undefined, undefined)).toBeUndefined();
         expect(getInitialDateRange('2026-11-01', undefined)).toBeUndefined();
+    });
+});
+
+describe('the account filter', () => {
+    it('writes all, none and an account the way the URL and the API take them', () => {
+        expect(accountFilterValue(undefined)).toBe('');
+        expect(accountFilterValue(null)).toBe('none');
+        expect(accountFilterValue(7)).toBe('7');
+    });
+
+    it('reads them back', () => {
+        expect(accountFilterChoice('')).toBeUndefined();
+        expect(accountFilterChoice(null)).toBeUndefined();
+        expect(accountFilterChoice('none')).toBeNull();
+        expect(accountFilterChoice('7')).toBe(7);
     });
 });

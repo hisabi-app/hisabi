@@ -45,6 +45,7 @@ class BrandControllerTest extends TestCase
                         'category' => [
                             'id',
                             'name',
+                            'type',
                             'color',
                             'icon',
                         ],
@@ -382,5 +383,16 @@ class BrandControllerTest extends TestCase
             ->deleteJson('/api/v1/brands/999');
 
         $response->assertStatus(404);
+    }
+
+    public function test_every_brand_says_its_categorys_kind_of_money(): void
+    {
+        $pay = Category::factory()->create(['name' => 'Pay', 'type' => Category::INCOME]);
+        Brand::factory()->create(['name' => 'Acme', 'category_id' => $pay->id]);
+
+        $this->actingAs($this->user)
+            ->getJson('/api/v1/brands/all')
+            ->assertOk()
+            ->assertJsonPath('data.0.category.type', Category::INCOME);
     }
 }

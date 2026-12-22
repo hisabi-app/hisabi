@@ -2,6 +2,8 @@
 
 namespace App\Domains\AI\Services;
 
+use App\Domains\Account\Models\Account;
+use App\Domains\Account\Services\AccountService;
 use App\Domains\AI\Agents\FinanceAssistant;
 use App\Domains\AI\AnswerCards;
 use App\Domains\AI\Tools\Balance;
@@ -36,11 +38,23 @@ class AssistantService
     private const SPEECH_MINUTES = 10;
     private const MAX_SPOKEN_CHARACTERS = 300;
 
+    // The category icons an account's bar takes on the kiosk, by kind
+    private const ACCOUNT_ICONS = [
+        Account::CURRENT => 'bank',
+        Account::SAVINGS => 'coins',
+        Account::CASH => 'wallet',
+        Account::CREDIT_CARD => 'credit-card',
+        Account::INVESTMENT => 'trend-up',
+        Account::PROPERTY => 'house',
+        Account::LOAN => 'currency-dollar',
+    ];
+
     public function __construct(
         private readonly LookupService $lookup,
         private readonly HomeService $homeService,
         private readonly Ledger $ledger,
-        private readonly GoalService $goalService
+        private readonly GoalService $goalService,
+        private readonly AccountService $accountService
     ) {}
 
     /**
@@ -180,9 +194,9 @@ class AssistantService
     }
 
     /**
-     * Stage this month's cards (spending, categories, budgets: what the wall already shows) and the savings and
-     * investment balances before Claude starts, and describe them for its instructions, so most questions need
-     * no lookup at all.
+     * Stage this month's cards (spending, categories, budgets: what the wall already shows), the savings and
+     * investment balances, the accounts' balances and the goals before Claude starts, and describe them for its
+     * instructions, so most questions need no lookup at all.
      *
      * @return array<int, string>
      */
@@ -239,6 +253,24 @@ class AssistantService
                 $change = $balance['change_this_month'] ? " ({$balance['change_this_month']})" : '';
                 $lines[] = "{$balance['card']}: " . Str::lower(Balance::LABELS[$kind]) . " balance now {$this->number($balance['balance'])}{$change}";
             }
+        }
+
+        // The open accounts once one counts toward net worth: names and what each holds or owes, never their numbers
+        if ($this->ledger->hasAccounts()) {
+            $accounts = collect($this->accountService->navigation());
+            $id = $cards->add(AnswerCards::BARS, [
+                'label' => 'Accounts',
+                // Biggest first, as the card draws its bars against the first
+                'rows' => $accounts->map(fn (array $account) => [
+                    'name' => $account['is_debt'] ? "{$account['name']} (owed)" : $account['name'],
+                    'total' => round($account['shown'], 2),
+                    'color' => 'gray',
+                    'icon' => self::ACCOUNT_ICONS[$account['kind']] ?? 'wallet',
+                ])->sortByDesc('total')->values()->all(),
+            ]);
+            $lines[] = "{$id}: accounts now (what each holds, or what's owed on a card or loan): " . $accounts
+                ->map(fn (array $account) => "{$account['name']} {$this->number($account['shown'])}" . ($account['is_debt'] ? ' owed' : ''))
+                ->implode(', ');
         }
 
         // Last, so the cards before keep their ids; names and amounts only, like every other card.

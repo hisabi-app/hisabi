@@ -31,10 +31,10 @@ class TransactionServiceTest extends TestCase
         $this->assertSame(Transaction::IN, $this->service->create(100, $salary->id, '2026-12-01')->fresh()->direction);
         $this->assertSame(Transaction::OUT, $this->service->create(100, $shop->id, '2026-12-01')->fresh()->direction);
         $this->assertSame(Transaction::OUT, $this->service->create(100, $unsorted->id, '2026-12-01')->fresh()->direction);
-        // Given, it's kept, as is the account
+        // Money in at a spending brand is a refund: kept negative and out on that brand (B5), the account kept
         $account = Account::factory()->create();
         $refund = $this->service->create(100, $shop->id, '2026-12-01', accountId: $account->id, direction: Transaction::IN)->fresh();
-        $this->assertSame([Transaction::IN, $account->id], [$refund->direction, $refund->account_id]);
+        $this->assertSame([-100.0, Transaction::OUT, $account->id, true], [$refund->amount, $refund->direction, $refund->account_id, $refund->movesIn()]);
     }
 
     public function test_an_update_changes_the_account_only_when_asked(): void
@@ -44,7 +44,10 @@ class TransactionServiceTest extends TestCase
 
         $this->assertSame($account->id, $this->service->update($transaction->id, amount: 5)->account_id);
         $this->assertNull($this->service->update($transaction->id, accountId: null, changeAccount: true)->account_id);
-        $this->assertSame(Transaction::IN, $this->service->update($transaction->id, direction: Transaction::IN)->direction);
+        $refund = $this->service->update($transaction->id, direction: Transaction::IN);
+        $this->assertSame([-5.0, Transaction::OUT, true], [$refund->amount, $refund->direction, $refund->movesIn()]);
+        // The earlier update set the amount to 5; the factory brand is EXPENSES; switching back to Expense restores +5/out
+        $this->assertSame([5.0, Transaction::OUT], [($back = $this->service->update($transaction->id, direction: Transaction::OUT))->amount, $back->direction]);
     }
 
     public function test_it_returns_paginated_transactions(): void

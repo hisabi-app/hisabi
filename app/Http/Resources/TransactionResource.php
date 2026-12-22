@@ -19,6 +19,14 @@ class TransactionResource extends JsonResource
             'amount' => $this->amount,
             'note' => $this->note,
             'created_at' => $this->created_at?->format('Y-m-d'),
+            // Which way the money moved on its account: out or in
+            'direction' => $this->direction,
+            // Sent when loaded, like brand; null for a transaction on no account
+            'account' => $this->when($this->relationLoaded('account'), fn () => $this->account ? [
+                'id' => $this->account->id,
+                'name' => $this->account->name,
+                'kind' => $this->account->kind,
+            ] : null),
             // when() rather than whenLoaded(), which sends null for a loaded relation that's empty
             'brand' => $this->when($this->relationLoaded('brand'), function () {
                 // A transaction whose brand was deleted keeps this shape, so screens (and the wall

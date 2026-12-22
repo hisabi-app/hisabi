@@ -32,6 +32,8 @@ export interface Navigation {
     counts: { budgets: number; brands: number };
     // Open accounts in the Accounts page's order; missing from older servers
     accounts?: NavAccount[];
+    // The account last picked in Add by hand, while it's still open
+    last_account_id?: number | null;
 }
 
 export interface NavItem {
@@ -49,7 +51,15 @@ export const MAIN_ITEMS: NavItem[] = [
     { key: 'home', label: 'Home', href: '/', route: 'home', icon: HouseIcon },
     { key: 'transactions', label: 'Transactions', href: '/transactions', route: 'transactions', icon: ReceiptIcon },
     // Budgets appear with the first transactions, Insights once there's a month to look back on
-    { key: 'budgets', label: 'Budgets', href: '/budgets', route: 'budgets', icon: WalletIcon, count: 'budgets', visible: (nav) => nav.stage !== 'new' || nav.has_budgets },
+    {
+        key: 'budgets',
+        label: 'Budgets',
+        href: '/budgets',
+        route: 'budgets',
+        icon: WalletIcon,
+        count: 'budgets',
+        visible: (nav) => nav.stage !== 'new' || nav.has_budgets,
+    },
     { key: 'insights', label: 'Insights', href: '/insights', route: 'insights', icon: ChartLineUpIcon, visible: (nav) => nav.stage === 'full' },
 ];
 

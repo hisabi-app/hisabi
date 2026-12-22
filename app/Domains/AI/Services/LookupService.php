@@ -2,6 +2,7 @@
 
 namespace App\Domains\AI\Services;
 
+use App\Domains\Account\Models\Account;
 use App\Domains\Brand\Models\Brand;
 use App\Domains\Brand\Services\BrandMatcher;
 use App\Domains\Budget\Models\Budget;
@@ -190,19 +191,49 @@ class LookupService
     }
 
     /**
+     * One account's balance as the screen shows it (held, or owed for a card or a loan): now, at the end of last
+     * month, and at the end of each of the last twelve months, this one's being now. Read from the Ledger's
+     * series, two or three queries.
+     *
+     * @return array{total: float, month_start: float, points: array<int, array{label: string, value: float}>, from: string}
+     */
+    public function accountBalanceOf(Account $account): array
+    {
+        $now = now();
+        $monthStart = $now->copy()->startOfMonth();
+
+        return $this->atMonthEnds(
+            $monthStart->copy()->subMonthsNoOverflow(self::BALANCE_MONTHS - 1),
+            $now,
+            $monthStart,
+            fn (array $days) => array_map(fn (float $value) => $account->toShown($value), $this->ledger->series([$account], $days)[$account->id]),
+            'account'
+        );
+    }
+
+    /**
      * balance() from the accounts: now, at the end of last month, and at the end of each month, this one's being now.
      *
      * @return array{total: float, month_start: float, points: array<int, array{label: string, value: float}>, from: string}
      */
     private function accountBalance(string $kind, Carbon $from, Carbon $now, Carbon $monthStart): array
     {
+        return $this->atMonthEnds($from, $now, $monthStart, fn (array $days) => $this->ledger->accountTotals($kind, $days), 'accounts');
+    }
+
+    /**
+     * A balance at the end of each month from $from on, at the end of last month, and now, from $values, which
+     * gives one value per day it's given ('Y-m-d', oldest first, null for now).
+     *
+     * @param  callable(array<int, ?string>): array<int, float>  $values
+     * @return array{total: float, month_start: float, points: array<int, array{label: string, value: float}>, from: string}
+     */
+    private function atMonthEnds(Carbon $from, Carbon $now, Carbon $monthStart, callable $values, string $source): array
+    {
         $periods = $this->periods($from, $now, 'month');
         $lastMonthEnd = $monthStart->copy()->subDay()->format('Y-m-d');
         $days = collect($periods)->slice(0, -1)->pluck('end')->push($lastMonthEnd)->unique()->sort()->values()->push(null)->all();
-        $totals = array_combine(
-            array_map(fn (?string $day) => $day ?? 'now', $days),
-            $this->ledger->accountTotals($kind, $days)
-        );
+        $totals = array_combine(array_map(fn (?string $day) => $day ?? 'now', $days), $values($days));
         $last = count($periods) - 1;
 
         return [
@@ -212,7 +243,7 @@ class LookupService
                 'label' => $period['label'],
                 'value' => round($i === $last ? $totals['now'] : $totals[$period['end']], 2),
             ], $periods, array_keys($periods)),
-            'from' => 'accounts',
+            'from' => $source,
         ];
     }
 
@@ -255,16 +286,21 @@ class LookupService
     }
 
     /**
-     * The latest or largest transactions from $from to $to, with how many there were in all.
+     * The latest or largest transactions from $from to $to, with how many there were in all; only those on
+     * $account when it's given ('none' for those on no account).
      *
-     * @return array{count: int, total: float, rows: Collection<int, array{id: int, brand: ?string, amount: float, date: string, color: ?string, icon: ?string}>}
+     * @return array{count: int, total: float, rows: Collection<int, array{id: int, brand: ?string, amount: float, date: string, color: ?string, icon: ?string, account: ?string, direction: string}>}
      */
-    public function transactionList(Carbon $from, Carbon $to, string $type, ?Category $category, ?Brand $brand, string $sort, int $limit): array
+    public function transactionList(Carbon $from, Carbon $to, string $type, ?Category $category, ?Brand $brand, string $sort, int $limit, Account|string|null $account = null): array
     {
-        $query = $this->transactions($type, $category, $brand)->whereBetween('created_at', [$from, $to]);
+        $query = $this->transactions($type, $category, $brand)
+            ->whereBetween('created_at', [$from, $to])
+            ->when($account !== null, fn (Builder $query) => $account instanceof Account
+                ? $query->where('transactions.account_id', $account->id)
+                : $query->whereNull('transactions.account_id'));
 
         $rows = (clone $query)
-            ->with('brand.category')
+            ->with(['brand.category', 'account'])
             ->orderByDesc($sort === 'largest' ? 'amount' : 'created_at')
             ->orderByDesc('id')
             ->limit($limit)
@@ -276,6 +312,9 @@ class LookupService
                 'date' => $transaction->created_at->format('Y-m-d'),
                 'color' => $transaction->brand?->category?->color,
                 'icon' => $transaction->brand?->category?->icon,
+                // The account's name only, never its numbers
+                'account' => $transaction->account?->name,
+                'direction' => $transaction->direction,
             ]);
 
         return [
@@ -314,6 +353,24 @@ class LookupService
     public function findCategory(string $name, ?Collection $categories = null): array
     {
         return $this->closest($name, $categories ?? Category::query()->get());
+    }
+
+    /**
+     * The account meant by $name (closed ones too), or the closest names when it isn't clear; an id (digits only)
+     * finds that account first.
+     *
+     * @return array{0: ?Account, 1: array<int, string>}
+     */
+    public function findAccount(string $name): array
+    {
+        $accounts = Account::query()->orderBy('id')->get();
+        $trimmed = trim($name);
+
+        if (ctype_digit($trimmed) && $account = $accounts->firstWhere('id', (int) $trimmed)) {
+            return [$account, []];
+        }
+
+        return $this->closest($trimmed, $accounts);
     }
 
     /**

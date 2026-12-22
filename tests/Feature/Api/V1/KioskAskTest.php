@@ -2,6 +2,8 @@
 
 namespace Tests\Feature\Api\V1;
 
+use App\Domains\Account\Models\Account;
+use App\Domains\Account\Models\BalanceCheck;
 use App\Domains\AI\Agents\FinanceAssistant;
 use App\Domains\Brand\Models\Brand;
 use App\Domains\Category\Models\Category;
@@ -105,6 +107,69 @@ class KioskAskTest extends TestCase
             $prompt->agent->instructions(),
             'c3: savings balance now 1,500 (the same as at the start of November)'
         ));
+    }
+
+    public function test_the_accounts_are_ready_by_name_and_amount_once_one_counts(): void
+    {
+        $everyday = Account::factory()->create(['name' => 'Everyday', 'kind' => Account::CURRENT, 'numbers' => ['4821']]);
+        BalanceCheck::create(['account_id' => $everyday->id, 'at' => '2026-11-01 23:59:59', 'balance' => 2500, 'source' => BalanceCheck::TYPED]);
+        $visa = Account::factory()->create(['name' => 'Visa', 'kind' => Account::CREDIT_CARD, 'numbers' => ['7070']]);
+        Transaction::factory()->create(['brand_id' => Brand::query()->value('id'), 'account_id' => $visa->id, 'amount' => 120, 'created_at' => '2026-11-12 10:00:00']);
+
+        FinanceAssistant::fake([
+            // Spending (c1) and categories (c2) are prepared ahead; no savings or investment accounts, so the accounts are c3
+            ['title' => 'Your accounts', 'say' => 'Everyday has 2,500 and 120 is owed on Visa.', 'cards' => ['c3']],
+        ])->preventStrayPrompts();
+
+        $this->actingAs($this->user)
+            ->postJson('/api/v1/kiosk/ask', ['question' => 'How are my accounts?'])
+            ->assertOk()
+            ->assertJsonPath('data.cards.0.type', 'bars')
+            ->assertJsonPath('data.cards.0.label', 'Accounts')
+            ->assertJsonPath('data.cards.0.rows', [
+                ['name' => 'Everyday', 'total' => 2500, 'color' => 'gray', 'icon' => 'bank'],
+                ['name' => 'Visa (owed)', 'total' => 120, 'color' => 'gray', 'icon' => 'credit-card'],
+            ]);
+
+        FinanceAssistant::assertPrompted(fn (AgentPrompt $prompt) => str_contains(
+            $prompt->agent->instructions(),
+            "c3: accounts now (what each holds, or what's owed on a card or loan): Everyday 2,500, Visa 120 owed"
+        )
+            // Names and amounts only: never a card or account number
+            && ! str_contains($prompt->agent->instructions(), '4821')
+            && ! str_contains($prompt->agent->instructions(), '7070'));
+    }
+
+    public function test_no_accounts_are_staged_until_one_counts(): void
+    {
+        Account::factory()->create(['name' => 'Left out', 'exclude_from_totals' => true]);
+
+        FinanceAssistant::fake([['title' => 'Hello', 'say' => 'Hi.', 'cards' => []]])->preventStrayPrompts();
+
+        $this->actingAs($this->user)->postJson('/api/v1/kiosk/ask', ['question' => 'Hi'])->assertOk();
+
+        FinanceAssistant::assertPrompted(fn (AgentPrompt $prompt) => ! str_contains($prompt->agent->instructions(), 'accounts now'));
+    }
+
+    public function test_an_accounts_balance_comes_back_as_a_line(): void
+    {
+        $visa = Account::factory()->create(['name' => 'Visa', 'kind' => Account::CREDIT_CARD]);
+        Transaction::factory()->create(['brand_id' => Brand::query()->value('id'), 'account_id' => $visa->id, 'amount' => 120, 'created_at' => '2026-11-12 10:00:00']);
+
+        FinanceAssistant::fake([
+            // Spending (c1), categories (c2) and the accounts (c3) are prepared ahead; the balance is c4
+            new ToolCall('call-1', 'Balance', ['account' => 'visa']),
+            ['title' => 'Owed on Visa', 'say' => '120 is owed on Visa.', 'cards' => ['c4']],
+        ])->preventStrayPrompts();
+
+        $this->actingAs($this->user)
+            ->postJson('/api/v1/kiosk/ask', ['question' => 'How much do I owe on Visa?'])
+            ->assertOk()
+            ->assertJsonPath('data.cards.0.type', 'trend')
+            ->assertJsonPath('data.cards.0.label', 'Owed on Visa')
+            ->assertJsonPath('data.cards.0.total', 120)
+            ->assertJsonPath('data.cards.0.running', true)
+            ->assertJsonPath('data.cards.0.points.11', ['label' => 'Nov', 'value' => 120]);
     }
 
     public function test_an_answer_without_cards_shows_its_sentence(): void

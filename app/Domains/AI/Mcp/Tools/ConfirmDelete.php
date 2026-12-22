@@ -37,6 +37,7 @@ class ConfirmDelete extends WriteTool
         DeleteBrand::KIND => DeleteBrand::class,
         MergeBrands::KIND => MergeBrands::class,
         DeleteCategory::KIND => DeleteCategory::class,
+        DeleteAccount::KIND => DeleteAccount::class,
     ];
 
     public function __construct(ChangeLog $changes, private readonly PendingDeletes $deletes)

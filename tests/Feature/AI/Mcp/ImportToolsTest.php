@@ -154,6 +154,21 @@ class ImportToolsTest extends TestCase
             ->assertStructuredContentPaths(['lines.0.status' => 'matched', 'lines.0.transaction.id' => $shop->id]);
     }
 
+    public function test_a_hand_added_refund_is_matched_to_the_lines_positive_amount_not_added_again(): void
+    {
+        // A refund is stored negative on the shop's own brand (B8); the statement line for it is always positive
+        $refund = $this->transaction($this->cornerShop, -120, '2026-12-03 12:00:00');
+
+        $this->preview([$this->line('2026-12-03', 120, 'CORNER SHOP DXB')])
+            ->assertOk()
+            ->assertStructuredContentPaths([
+                'counts.matched' => 1,
+                'counts.new' => 0,
+                'lines.0.status' => 'matched',
+                'lines.0.transaction.id' => $refund->id,
+            ]);
+    }
+
     public function test_a_line_with_two_equally_good_candidates_is_unclear(): void
     {
         $first = $this->fromSms($this->cornerShop, 45, '2026-12-03 10:00:00');

@@ -2,6 +2,7 @@
 
 namespace App\Domains\Home\Services;
 
+use App\Domains\Account\Models\Account;
 use App\Domains\Account\Services\AccountService;
 use App\Domains\Brand\Models\Brand;
 use App\Domains\Budget\Models\Budget;
@@ -50,11 +51,15 @@ class HomeService
     }
 
     /**
-     * What the sidebar and dock need on every page: the stage, the counts of things waiting, and the open
-     * accounts with their balances (three queries for those, however many accounts).
+     * What the sidebar and dock need on every page: the stage, the counts of things waiting, the open accounts
+     * with their balances (three queries for those, however many accounts), and the account Add by hand starts
+     * on ($user's last one, while it's open).
      */
-    public function getNavigation(): array
+    public function getNavigation(?User $user = null): array
     {
+        $accounts = $this->accountService->navigation();
+        $lastAccountId = $user?->lastAccountId();
+
         return [
             'stage' => $this->getStage(),
             // Goals live on the Budgets page too
@@ -63,7 +68,9 @@ class HomeService
                 'budgets' => $this->budgetService->getCurrent()->filter(fn (Budget $budget) => $budget->needsAttention())->count(),
                 'brands' => $this->uncategorizedBrands()->count(),
             ],
-            'accounts' => $this->accountService->navigation(),
+            'accounts' => $accounts,
+            // Open accounts only are listed, so a closed or deleted one gives none
+            'last_account_id' => $lastAccountId !== null && in_array($lastAccountId, array_column($accounts, 'id'), true) ? $lastAccountId : null,
         ];
     }
 
@@ -89,7 +96,7 @@ class HomeService
             // goals stay off the home (they'd otherwise push running goals out of the limited rings)
             'goals' => $this->goalService->getCurrent(),
             'recent' => Transaction::query()
-                ->with('brand.category')
+                ->with(['brand.category', 'account'])
                 ->orderByDesc('created_at')
                 ->orderByDesc('id')
                 ->limit(self::RECENT_TRANSACTIONS)
@@ -100,11 +107,14 @@ class HomeService
 
     /**
      * What's waiting for the user, as Needs you lists it: brands without a category, current budgets over or
-     * ahead of pace, SMS that made no transaction, and transactions whose brand was deleted.
+     * ahead of pace, SMS that made no transaction, transactions whose brand was deleted, and once an open account
+     * exists, card and account numbers SMS name that no account has, and transactions on no account.
      * $budgets are the current ones (BudgetService::getCurrent()).
      */
     public function getNeedsYou(SupportCollection $budgets): array
     {
+        $hasOpenAccount = Account::query()->open()->exists();
+
         return [
             'brands' => [
                 'count' => $this->uncategorizedBrands()->count(),
@@ -135,6 +145,12 @@ class HomeService
             'unparsed_sms' => Sms::query()->whereNull('transaction_id')->count(),
             // Their brand was deleted, so they count in no category until one is picked
             'no_brand' => Transaction::query()->whereNull('brand_id')->count(),
+            // Numbers in SMS no account has: choosing an account adds the number to it and moves their transactions
+            'new_numbers' => $hasOpenAccount ? $this->accountService->newNumbers() : ['count' => 0, 'items' => []],
+            // Once accounts exist, net worth counts only what's on one
+            'no_account' => $hasOpenAccount
+                ? Transaction::query()->whereNull('account_id')->where('kind', Transaction::STANDARD)->count()
+                : 0,
         ];
     }
 
@@ -183,7 +199,7 @@ class HomeService
                     'count' => (int) $row->count,
                 ]),
             'transactions' => $inWindow()
-                ->with('brand.category')
+                ->with(['brand.category', 'account'])
                 ->orderByDesc('created_at')
                 ->orderByDesc('id')
                 ->limit(50)

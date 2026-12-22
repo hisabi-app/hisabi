@@ -83,3 +83,11 @@ export const getPastTransactions = (numbers, accountId = null) => {
 
 // Puts those transactions on the account: { moved, account }
 export const assignPastTransactions = (id) => request(`/api/v1/accounts/${id}/past`, 'POST');
+
+/**
+ * A number SMS name (a new card) joins the account, and every transaction without an account from it moves there: { account, moved }.
+ * A 422 carries errors.number when it isn't 3 to 6 digits or another account has it.
+ * @param {number} id
+ * @param {string} number
+ */
+export const addAccountNumber = (id, number) => request(`/api/v1/accounts/${id}/numbers`, 'POST', { number });

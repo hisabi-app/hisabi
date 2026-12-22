@@ -15,9 +15,12 @@ use App\Http\Commands\Transaction\DeleteTransactionCommand\DeleteTransactionComm
 use App\Http\Commands\Transaction\DeleteTransactionCommand\DeleteTransactionCommandHandler;
 use App\Http\Commands\Transaction\ChangeTransactionsBrandCommand\ChangeTransactionsBrandCommand;
 use App\Http\Commands\Transaction\ChangeTransactionsBrandCommand\ChangeTransactionsBrandCommandHandler;
+use App\Http\Commands\Transaction\ChangeTransactionsAccountCommand\ChangeTransactionsAccountCommand;
+use App\Http\Commands\Transaction\ChangeTransactionsAccountCommand\ChangeTransactionsAccountCommandHandler;
 use App\Http\Requests\Api\V1\CreateTransactionRequest;
 use App\Http\Requests\Api\V1\UpdateTransactionRequest;
 use App\Http\Requests\Api\V1\ChangeTransactionsBrandRequest;
+use App\Http\Requests\Api\V1\ChangeTransactionsAccountRequest;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\StreamedResponse;
@@ -30,7 +33,8 @@ class TransactionController extends Controller
         private readonly CreateTransactionCommandHandler $createTransactionCommandHandler,
         private readonly UpdateTransactionCommandHandler $updateTransactionCommandHandler,
         private readonly DeleteTransactionCommandHandler $deleteTransactionCommandHandler,
-        private readonly ChangeTransactionsBrandCommandHandler $changeTransactionsBrandCommandHandler
+        private readonly ChangeTransactionsBrandCommandHandler $changeTransactionsBrandCommandHandler,
+        private readonly ChangeTransactionsAccountCommandHandler $changeTransactionsAccountCommandHandler
     ) {}
 
     public function index(Request $request): JsonResponse
@@ -52,7 +56,8 @@ class TransactionController extends Controller
     public function store(CreateTransactionRequest $request): JsonResponse
     {
         $command = new CreateTransactionCommand(
-            data: $request->validated()
+            data: $request->validated(),
+            user: $request->user()
         );
 
         return $this->createTransactionCommandHandler->handle($command)->toResponse();
@@ -76,6 +81,18 @@ class TransactionController extends Controller
         );
 
         return $this->changeTransactionsBrandCommandHandler->handle($command)->toResponse();
+    }
+
+    public function changeAccount(ChangeTransactionsAccountRequest $request): JsonResponse
+    {
+        $accountId = $request->validated('account_id');
+
+        $command = new ChangeTransactionsAccountCommand(
+            ids: array_map('intval', $request->validated('ids')),
+            accountId: $accountId !== null ? (int) $accountId : null
+        );
+
+        return $this->changeTransactionsAccountCommandHandler->handle($command)->toResponse();
     }
 
     public function destroy(int $id): JsonResponse
