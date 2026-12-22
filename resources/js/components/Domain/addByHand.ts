@@ -8,11 +8,72 @@ export interface PickerBrand {
     category?: { id: number; name: string; type?: string } | null;
 }
 
-// Expense | Income at the top of Add by hand and Edit (PR 3 adds Transfer)
+// Expense | Income at the top of Add by hand and Edit
 export const DIRECTION_OPTIONS: { value: Direction; label: string }[] = [
     { value: 'out', label: 'Expense' },
     { value: 'in', label: 'Income' },
 ];
+
+// What Add by hand adds: money out, money in, or money moved between two of your accounts
+export type AddType = Direction | 'transfer';
+
+// A transfer needs two open accounts to move between
+export const canTransfer = (accounts: unknown[]): boolean => accounts.length >= 2;
+
+// Expense | Income | Transfer, with Transfer only once there are two open accounts
+export const addTypeOptions = (accounts: unknown[]): { value: AddType; label: string }[] =>
+    canTransfer(accounts) ? [...DIRECTION_OPTIONS, { value: 'transfer', label: 'Transfer' }] : DIRECTION_OPTIONS;
+
+// The accounts To can pick: never the one it comes from
+export const toChoices = <T extends { id: number }>(accounts: T[], fromId: number | null | undefined): T[] =>
+    accounts.filter((account) => account.id !== fromId);
+
+// "Received" only when the money changes currency on the way (PR 6); an account without one is in the app's
+export const needsReceived = (
+    accounts: { id: number; currency?: string }[],
+    fromId: number | null | undefined,
+    toId: number | null | undefined,
+    appCurrency?: string | null,
+): boolean => {
+    const from = accounts.find((account) => account.id === fromId);
+    const to = accounts.find((account) => account.id === toId);
+    if (!from || !to) return false;
+
+    const fromCurrency = from.currency ?? appCurrency ?? null;
+    const toCurrency = to.currency ?? appCurrency ?? null;
+
+    return fromCurrency !== null && toCurrency !== null && fromCurrency !== toCurrency;
+};
+
+export interface TransferDraft {
+    fromId: number | null | undefined;
+    toId: number | null | undefined;
+    amount: string;
+    // Only asked when the currencies differ
+    received?: string | null;
+    createdAt: string;
+    note: string;
+}
+
+// Two different accounts, an amount above zero (and what arrived, when asked) and a day
+export const transferReady = (draft: TransferDraft, askReceived = false): boolean =>
+    draft.fromId != null &&
+    draft.toId != null &&
+    draft.fromId !== draft.toId &&
+    Number(draft.amount) > 0 &&
+    draft.createdAt !== '' &&
+    (!askReceived || Number(draft.received) > 0);
+
+// What POST /api/v1/transfers takes. Today sits at this moment (`time`), so a balance checked earlier today still counts it (B6).
+export const transferPayload = (draft: TransferDraft, today: string, now: string, askReceived = false) => ({
+    from_account_id: draft.fromId ?? null,
+    to_account_id: draft.toId ?? null,
+    amount: Number(draft.amount),
+    ...(askReceived ? { received_amount: Number(draft.received) } : {}),
+    created_at: draft.createdAt,
+    ...(draft.createdAt === today ? { time: now } : {}),
+    note: draft.note,
+});
 
 // What a brand's category says on its own: Income brands bring money in, the rest take it out
 export const naturalDirection = (type?: string | null): Direction => (type === 'INCOME' ? 'in' : 'out');

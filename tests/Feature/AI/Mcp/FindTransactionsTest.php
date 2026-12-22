@@ -99,6 +99,16 @@ class FindTransactionsTest extends TestCase
             ->assertStructuredContentPaths(['count' => 1, 'transactions.0.id' => 6]);
     }
 
+    public function test_no_brand_leaves_transfer_legs_out(): void
+    {
+        // A leg has no brand by design: it's a move between two accounts, not a transaction missing its brand
+        Transaction::query()->create(['amount' => 700, 'direction' => Transaction::OUT, 'kind' => Transaction::TRANSFER, 'created_at' => '2026-12-06 10:00:00']);
+
+        HisabiServer::tool(FindTransactions::class, ['brand' => 'No brand'])
+            ->assertOk()
+            ->assertStructuredContentPaths(['count' => 1, 'transactions.0.id' => 6]);
+    }
+
     public function test_by_amount_exactly_or_in_a_range(): void
     {
         HisabiServer::tool(FindTransactions::class, ['amount' => 12.5])

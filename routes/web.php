@@ -35,6 +35,14 @@ Route::middleware(['auth'])->group(function () {
         Route::put('/transactions/account', [\App\Http\Controllers\Api\V1\TransactionController::class, 'changeAccount']);
         Route::apiResource('transactions', \App\Http\Controllers\Api\V1\TransactionController::class)
             ->except(['show']);
+        // A leg waiting for its other side: the other account, an account not tracked, or the brand it really was
+        Route::post('/transactions/{id}/settle', [\App\Http\Controllers\Api\V1\TransferController::class, 'settle'])->whereNumber('id');
+        Route::post('/transfers', [\App\Http\Controllers\Api\V1\TransferController::class, 'store']);
+        Route::post('/transfers/link', [\App\Http\Controllers\Api\V1\TransferController::class, 'link']);
+        Route::post('/transfers/dismiss', [\App\Http\Controllers\Api\V1\TransferController::class, 'dismiss']);
+        Route::put('/transfers/{id}', [\App\Http\Controllers\Api\V1\TransferController::class, 'update'])->whereNumber('id');
+        Route::delete('/transfers/{id}', [\App\Http\Controllers\Api\V1\TransferController::class, 'destroy'])->whereNumber('id');
+        Route::post('/transfers/{id}/unlink', [\App\Http\Controllers\Api\V1\TransferController::class, 'unlink'])->whereNumber('id');
         Route::get('/brands', [\App\Http\Controllers\Api\V1\BrandController::class, 'index']);
         Route::get('/brands/all', [\App\Http\Controllers\Api\V1\BrandController::class, 'all']);
         Route::post('/brands', [\App\Http\Controllers\Api\V1\BrandController::class, 'store']);

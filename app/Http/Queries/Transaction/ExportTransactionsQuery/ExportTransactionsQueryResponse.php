@@ -30,7 +30,7 @@ readonly class ExportTransactionsQueryResponse
             // A byte order mark, so Excel reads Arabic and other non-Latin names as UTF-8
             fwrite($output, "\u{FEFF}");
             // New columns go last, so the ones before keep their places in a spreadsheet built on an older export
-            fputcsv($output, ['Date', "Amount ({$this->currency})", 'Brand', 'Category', 'Type', 'Note', 'Account', 'Direction'], escape: '');
+            fputcsv($output, ['Date', "Amount ({$this->currency})", 'Brand', 'Category', 'Type', 'Note', 'Account', 'Direction', 'Transfer'], escape: '');
 
             foreach ($this->transactions as $transaction) {
                 fputcsv($output, $this->row($transaction), escape: '');
@@ -57,7 +57,32 @@ readonly class ExportTransactionsQueryResponse
             $this->text($transaction->account?->name),
             // out or in: which way the money moved on its account
             $transaction->direction,
+            $this->transfer($transaction),
         ];
+    }
+
+    // A leg's other side: "to Travel card", "from Everyday", "to an account you don't track"; empty for the rest
+    private function transfer(Transaction $transaction): string
+    {
+        if (! $transaction->isLeg()) {
+            return '';
+        }
+
+        $transfer = $transaction->linkedTransfer();
+        $isOut = $transaction->direction === Transaction::OUT;
+        $way = $isOut ? 'to' : 'from';
+
+        if ($transfer === null) {
+            return "{$way} an account not chosen yet";
+        }
+
+        $other = $isOut ? $transfer->inTransaction : $transfer->outTransaction;
+
+        if ($other === null) {
+            return "{$way} an account you don't track";
+        }
+
+        return $this->text($other->account ? "{$way} {$other->account->name}" : "{$way} no account");
     }
 
     // Two decimals, or three when there is a third (KWD, BHD): 12.5 is 12.50, 12.345 stays 12.345

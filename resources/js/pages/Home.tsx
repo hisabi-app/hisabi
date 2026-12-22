@@ -16,8 +16,12 @@ import MonthCard from '@/components/Home/MonthCard';
 import NeedsYou, { type NeedsYouItem } from '@/components/Home/NeedsYou';
 import Recent from '@/components/Home/Recent';
 import { newNumberItems, noAccountItem } from '@/components/Home/accountItems';
+import { transferSuggestionItems, waitingLegItems } from '@/components/Home/transferItems';
 import { monthName } from '@/components/Home/dates';
 import type { Detail, HomeData, NewNumber } from '@/components/Home/types';
+import TransferSheet from '@/components/Transfers/TransferSheet';
+import TransferSuggestions from '@/components/Transfers/TransferSuggestions';
+import type { TransferLeg, TransferPair } from '@/components/Transfers/types';
 import EmptyState from '@/components/Wallet/EmptyState';
 import AddButton from '@/components/Shell/AddButton';
 import PageHeader from '@/components/Wallet/PageHeader';
@@ -33,6 +37,10 @@ export default function Home({ auth }: { auth: any }) {
     const [detail, setDetail] = useState<Detail>(null);
     // A new card number whose account is being chosen
     const [choosing, setChoosing] = useState<NewNumber | null>(null);
+    // A transfer opened from Recent, or a waiting leg from Needs you
+    const [leg, setLeg] = useState<TransferLeg | null>(null);
+    // The suggested pairs being checked
+    const [checking, setChecking] = useState<TransferPair[] | null>(null);
     const { accounts } = useOpenAccounts();
 
     const load = useCallback(() => {
@@ -55,7 +63,16 @@ export default function Home({ auth }: { auth: any }) {
     const needsYou = useMemo<NeedsYouItem[]>(() => {
         if (!data) return [];
 
-        const { brands, budgets, unparsed_sms: unparsedSms, no_brand: noBrand, new_numbers: newNumbers, no_account: noAccount } = data.needs_you;
+        const {
+            brands,
+            budgets,
+            unparsed_sms: unparsedSms,
+            no_brand: noBrand,
+            new_numbers: newNumbers,
+            no_account: noAccount,
+            transfers,
+            waiting_legs: waitingLegs,
+        } = data.needs_you;
         const budgetLook = (id: number) => data.budgets.find((budget) => budget.id === id);
         const items: NeedsYouItem[] = [];
 
@@ -87,6 +104,10 @@ export default function Home({ auth }: { auth: any }) {
 
         // A card number SMS name that no account has: which account is it?
         items.push(...newNumberItems(newNumbers, setChoosing));
+
+        // Money that left one account and reached another: link them? And legs still waiting for their other side
+        items.push(...transferSuggestionItems(transfers, setChecking));
+        items.push(...waitingLegItems(waitingLegs, setLeg));
 
         if (noBrand > 0) {
             items.push({
@@ -175,7 +196,9 @@ export default function Home({ auth }: { auth: any }) {
                     ) : (
                         showInsights && suggestion
                     )}
-                    {data.recent.length > 0 && <Recent transactions={data.recent} index={5} onChooseCategory={() => setDetail({ kind: 'brands' })} />}
+                    {data.recent.length > 0 && (
+                        <Recent transactions={data.recent} index={5} onChooseCategory={() => setDetail({ kind: 'brands' })} onOpenTransfer={setLeg} />
+                    )}
                 </div>
             </>
         );
@@ -198,6 +221,9 @@ export default function Home({ auth }: { auth: any }) {
                     accountsChanged();
                 }}
             />
+            {/* Both reload the home (and the sidebar's balances) when something changes, so the items check off */}
+            <TransferSheet leg={leg} onClose={() => setLeg(null)} />
+            <TransferSuggestions pairs={checking} onClose={() => setChecking(null)} />
         </Authenticated>
     );
 }

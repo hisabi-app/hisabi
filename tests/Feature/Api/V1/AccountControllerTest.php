@@ -311,6 +311,7 @@ class AccountControllerTest extends TestCase
         $response->assertJsonPath('items.0.transaction', [
             'id' => $payment->id, 'amount' => 80, 'direction' => 'in', 'created_at' => '2026-12-03', 'note' => $payment->note,
             'brand' => ['id' => $payment->brand_id, 'name' => 'Card payment', 'category' => null],
+            'transfer' => null,
         ])
             ->assertJsonPath('items.0.at', '2026-12-03T10:00:00+00:00')
             ->assertJsonPath('items.1.transaction.brand', ['id' => null, 'name' => 'No brand', 'category' => null])

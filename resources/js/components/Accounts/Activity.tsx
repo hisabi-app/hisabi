@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { CheckIcon, XIcon } from '@phosphor-icons/react';
 
+import { isLeg, legAmount, legDirection, legTitle, settleQuestion } from '@/components/Transfers/format';
+import TransferTile from '@/components/Transfers/TransferTile';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import EmptyState from '@/components/Wallet/EmptyState';
@@ -23,8 +25,30 @@ interface ActivityProps {
     index: number;
     // Opens the usual transaction edit; rows aren't buttons without it
     onOpenTransaction?: (transaction: ActivityTransaction) => void;
+    // Opens a transfer leg's transfer (or, while it waits, where it went); a leg's row isn't a button without it
+    onOpenTransfer?: (transaction: ActivityTransaction) => void;
     // After a typed balance is removed; without it there's no remove button
     onCheckRemoved?: () => void;
+}
+
+// A transfer leg, from this account's side: "To Rainy day", "Payment from Everyday", with the transfer's label and the day under it.
+// One still waiting for its other side asks where it went.
+function legParts(transaction: ActivityTransaction & { transfer: NonNullable<ActivityTransaction['transfer']> }, interactive: boolean) {
+    const waiting = transaction.transfer.waiting;
+    const question = waiting ? settleQuestion(legDirection(transaction)) : null;
+    const rest = [waiting ? null : transaction.transfer.label, dayLabel(transaction.created_at), transaction.note].filter(Boolean).join(' · ');
+
+    return {
+        tile: <TransferTile className="row-span-2" />,
+        title: legTitle(transaction),
+        line: (
+            <>
+                {question && <span className={cn('font-semibold', interactive ? 'text-info' : 'text-foreground')}>{question}</span>}
+                {question ? ` · ${rest}` : rest}
+            </>
+        ),
+        amount: legAmount(transaction),
+    };
 }
 
 function TransactionRow({ item, isDebt, onOpen }: { item: TransactionItem; isDebt: boolean; onOpen?: (transaction: ActivityTransaction) => void }) {
@@ -32,15 +56,22 @@ function TransactionRow({ item, isDebt, onOpen }: { item: TransactionItem; isDeb
     const category = transaction.brand.category;
     const incoming = transaction.direction === 'in';
     const value = toAmount(transaction.amount);
-    const line = [category?.name, dayLabel(transaction.created_at), transaction.note].filter(Boolean).join(' · ');
+    const leg = isLeg(transaction) ? legParts(transaction, Boolean(onOpen)) : null;
+    const line = leg ? leg.line : [category?.name, dayLabel(transaction.created_at), transaction.note].filter(Boolean).join(' · ');
     const content = (
         <>
-            <Tile color={category?.color} icon={category?.icon} className="row-span-2" label={category?.name ?? 'No category'} />
-            <span className="block truncate font-semibold">{transaction.brand.name}</span>
+            {leg ? leg.tile : <Tile color={category?.color} icon={category?.icon} className="row-span-2" label={category?.name ?? 'No category'} />}
+            <span className="block truncate font-semibold">{leg ? leg.title : transaction.brand.name}</span>
             <span className="col-start-2 block truncate text-[12.5px] text-muted-foreground">{line}</span>
             <span className={cn('col-start-3 row-start-1 block text-right text-sm font-semibold font-rounded tabular', incoming && 'text-success')}>
-                {incoming && value >= 0 ? '+' : ''}
-                {amount(value, 2)}
+                {leg ? (
+                    leg.amount
+                ) : (
+                    <>
+                        {incoming && value >= 0 ? '+' : ''}
+                        {amount(value, 2)}
+                    </>
+                )}
             </span>
             <span className="col-start-3 row-start-2 block text-right text-[11.5px] text-muted-foreground font-rounded tabular">
                 <span className="sr-only">{isDebt ? 'Owed after: ' : 'Balance after: '}</span>
@@ -137,7 +168,7 @@ function RowsSkeleton({ rows = 4 }: { rows?: number }) {
 }
 
 // Everything on the account, newest first, with the balance after each transaction; the next page loads as the end comes into view
-export default function Activity({ accountId, version, isDebt, index, onOpenTransaction, onCheckRemoved }: ActivityProps) {
+export default function Activity({ accountId, version, isDebt, index, onOpenTransaction, onOpenTransfer, onCheckRemoved }: ActivityProps) {
     const [items, setItems] = useState<ActivityItem[] | null>(null);
     const [next, setNext] = useState<string | null>(null);
     const [error, setError] = useState(false);
@@ -230,7 +261,13 @@ export default function Activity({ accountId, version, isDebt, index, onOpenTran
             <div className="divide-y">
                 {items.map((item) =>
                     item.type === 'transaction' ? (
-                        <TransactionRow key={item.key} item={item} isDebt={isDebt} onOpen={onOpenTransaction} />
+                        <TransactionRow
+                            key={item.key}
+                            item={item}
+                            isDebt={isDebt}
+                            // A transfer leg opens its transfer, not the usual edit
+                            onOpen={isLeg(item.transaction) ? onOpenTransfer : onOpenTransaction}
+                        />
                     ) : (
                         <CheckRow key={item.key} item={item} onRemoved={onCheckRemoved} />
                     ),

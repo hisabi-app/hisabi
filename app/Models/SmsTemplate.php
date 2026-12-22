@@ -9,17 +9,19 @@ class SmsTemplate
     protected $body;
     protected $data;
     protected $direction;
+    protected $transfer;
 
-    public function __construct(String $body, array $data, string $direction = SmsTemplates::OUT)
+    public function __construct(String $body, array $data, string $direction = SmsTemplates::OUT, ?string $transfer = null)
     {
         $this->body = $body;
         $this->data = $data;
         $this->direction = $direction;
+        $this->transfer = $transfer;
     }
 
-    public static function make(String $body, array $data, string $direction = SmsTemplates::OUT): SmsTemplate
+    public static function make(String $body, array $data, string $direction = SmsTemplates::OUT, ?string $transfer = null): SmsTemplate
     {
-        return new static($body, $data, $direction);
+        return new static($body, $data, $direction, $transfer);
     }
 
     public function body()
@@ -36,6 +38,12 @@ class SmsTemplate
     public function direction(): string
     {
         return $this->direction;
+    }
+
+    // out or in when the message is a move between the owner's own accounts (a transfer leg), else null
+    public function transfer(): ?string
+    {
+        return $this->transfer;
     }
 
     public function toArray(): array

@@ -4,6 +4,7 @@ namespace App\Http\Queries\Account\GetAccountActivityQuery;
 
 use App\Http\Resources\BalanceCheckResource;
 use App\Http\Resources\TransactionResource;
+use App\Http\Resources\TransferSummary;
 use Illuminate\Http\JsonResponse;
 
 readonly class GetAccountActivityQueryResponse
@@ -29,6 +30,8 @@ readonly class GetAccountActivityQueryResponse
                         'created_at' => $item['transaction']->created_at->format('Y-m-d'),
                         'note' => $item['transaction']->note,
                         'brand' => (new TransactionResource($item['transaction']))->resolve()['brand'],
+                        // Null for a standard transaction; a leg's transfer, as the lists send it
+                        'transfer' => TransferSummary::of($item['transaction']),
                     ],
                 ]
                 : [

@@ -85,7 +85,8 @@ export interface SavedAccount {
     past: PastTransactions;
 }
 
-export type ActivityTransaction = Pick<Transaction, 'id' | 'amount' | 'note' | 'created_at' | 'brand'> & { direction: 'in' | 'out' };
+// A transfer leg carries its transfer, as in lists
+export type ActivityTransaction = Pick<Transaction, 'id' | 'amount' | 'note' | 'created_at' | 'brand' | 'transfer'> & { direction: 'in' | 'out' };
 
 export type ActivityItem =
     | { type: 'transaction'; key: string; at: string; balance_after: number; transaction: ActivityTransaction }

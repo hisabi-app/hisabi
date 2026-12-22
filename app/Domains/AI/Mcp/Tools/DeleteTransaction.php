@@ -54,6 +54,11 @@ class DeleteTransaction extends WriteTool implements ConfirmsDelete
         $transaction = Transaction::query()->with(['brand.category', 'account'])->find($id)
             ?? throw ValidationException::withMessages(['id' => "No transaction has id {$id}. find_transactions gives the ids."]);
 
+        // A leg has no delete of its own: deleting it one-sided here would desync the transfer undo can't fully reverse
+        if ($transaction->isLeg()) {
+            throw ValidationException::withMessages(['id' => 'This is one side of a transfer between your accounts; change or delete the transfer in Hisabi.']);
+        }
+
         $what = $this->describe($transaction);
         $pending = $this->deletes->hold(self::KIND, $transaction->id, $what, $request->user()->getAuthIdentifier(), $this->clientId($request));
 
@@ -76,6 +81,11 @@ class DeleteTransaction extends WriteTool implements ConfirmsDelete
     {
         $transaction = Transaction::query()->with('brand')->find($id)
             ?? throw ValidationException::withMessages(['confirmation_id' => 'That transaction has been deleted already.']);
+
+        // It may have become a leg since the preview (linked into a transfer): refused here too, not just at preview
+        if ($transaction->isLeg()) {
+            throw ValidationException::withMessages(['confirmation_id' => 'This is one side of a transfer between your accounts; change or delete the transfer in Hisabi.']);
+        }
 
         if (($now = $this->describe($transaction)) !== $what) {
             throw ValidationException::withMessages(['confirmation_id' => "That transaction has changed since: it's now {$now}. "

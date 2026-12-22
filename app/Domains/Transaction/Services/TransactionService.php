@@ -5,6 +5,7 @@ namespace App\Domains\Transaction\Services;
 use App\Domains\Account\Services\AccountService;
 use App\Domains\Brand\Models\Brand;
 use App\Domains\Transaction\Models\Transaction;
+use App\Domains\Transfer\Models\Transfer;
 use DateTimeInterface;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Eloquent\Collection;
@@ -15,9 +16,15 @@ use Spatie\QueryBuilder\AllowedFilter;
 
 class TransactionService
 {
+    /**
+     * A page of transactions, newest first. A transfer is one row (its out-leg; Transaction::scopeOneRowPerTransfer())
+     * unless the list is filtered to an account, which shows each of its legs.
+     */
     public function getPaginated(int $perPage = 50): LengthAwarePaginator
     {
-        return QueryBuilder::for(Transaction::class)
+        $byAccount = false;
+
+        $transactions = QueryBuilder::for(Transaction::class)
             ->allowedFilters([
                 AllowedFilter::callback('search', function ($query, $value) {
                     $query->where(function($q) use ($value) {
@@ -28,12 +35,15 @@ class TransactionService
                             });
                     });
                 }),
-                // "none" lists the transactions whose brand was deleted
+                // "none" lists the transactions whose brand was deleted (transfer legs have none, and aren't listed)
                 AllowedFilter::callback('brand_id', function ($query, $value) {
-                    $value === 'none' ? $query->whereNull('brand_id') : $query->whereIn('brand_id', (array) $value);
+                    $value === 'none'
+                        ? $query->whereNull('brand_id')->where('kind', Transaction::STANDARD)
+                        : $query->whereIn('brand_id', (array) $value);
                 }),
                 // "none" lists the transactions on no account
-                AllowedFilter::callback('account_id', function ($query, $value) {
+                AllowedFilter::callback('account_id', function ($query, $value) use (&$byAccount) {
+                    $byAccount = true;
                     $value === 'none' ? $query->whereNull('account_id') : $query->whereIn('account_id', (array) $value);
                 }),
                 AllowedFilter::callback('category_id', function ($query, $value) {
@@ -51,15 +61,24 @@ class TransactionService
             ->allowedIncludes(['brand.category'])
             ->allowedSorts(['id', 'amount', 'created_at'])
             ->defaultSort('-id')
-            ->with(['brand.category', 'account'])
-            ->paginate($perPage);
+            ->with(['brand.category', 'account']);
+
+        // The filters ran above; an account's own list shows every leg on it
+        if (! $byAccount) {
+            $transactions->oneRowPerTransfer();
+        }
+
+        $page = $transactions->paginate($perPage);
+        Transaction::loadTransfers($page->getCollection());
+
+        return $page;
     }
 
     // Every transaction, oldest first, read a chunk at a time (each chunk with its brands and accounts)
     public function getAllForExport(): LazyCollection
     {
         return Transaction::query()
-            ->with(['brand.category', 'account'])
+            ->with(['brand.category', 'account', ...Transaction::TRANSFER_RELATIONS])
             ->orderBy('created_at')
             ->orderBy('id')
             ->lazy(500);
@@ -111,6 +130,11 @@ class TransactionService
         bool $changeAccount = false,
     ): Transaction {
         $transaction = Transaction::query()->findOrFail($id);
+
+        // A leg has no brand to give it, and its other side moves with it: it's changed as a transfer
+        if ($transaction->isLeg()) {
+            throw ValidationException::withMessages(['id' => 'This is one side of a transfer. Change it as a transfer.']);
+        }
 
         // The Edit form always sends a date-only value; keeping it on the same day it's already on keeps the
         // time too (an SMS's), which setting the date alone would move to midnight, silently dropping it off a
@@ -190,6 +214,11 @@ class TransactionService
             throw ValidationException::withMessages(['ids' => 'Some of these transactions no longer exist. Reload and try again.']);
         }
 
+        // A transfer has no brand: unlinking it (or "it wasn't a transfer") gives its legs one
+        if (Transaction::query()->whereIn('id', $ids)->where('kind', Transaction::TRANSFER)->exists()) {
+            throw ValidationException::withMessages(['ids' => 'Transfers have no brand. Leave them out, or unlink them first.']);
+        }
+
         Transaction::query()->whereIn('id', $ids)->update(['brand_id' => $brandId]);
 
         return Transaction::query()->with(['brand.category', 'account'])->whereIn('id', $ids)->get();
@@ -205,6 +234,8 @@ class TransactionService
         }
 
         if ($accountId !== null) {
+            $this->refuseOneAccountTransfers($ids, $accountId);
+
             // Rows moving off no account take the direction their SMS template says now, like assignPast(): the
             // migration's backfill could only guess it from the brand, so a past credit shouldn't count as money
             // out. One already on another account keeps its direction untouched.
@@ -222,13 +253,63 @@ class TransactionService
 
         Transaction::query()->whereIn('id', $ids)->update(['account_id' => $accountId]);
 
-        return Transaction::query()->with(['brand.category', 'account'])->whereIn('id', $ids)->get();
+        $moved = Transaction::query()->with(['brand.category', 'account'])->whereIn('id', $ids)->get();
+        Transaction::loadTransfers($moved);
+
+        return $moved;
     }
 
+    /**
+     * A transfer's two legs stay on two accounts: moving legs onto $accountId mustn't leave both sides of one there.
+     *
+     * @param  array<int, int>  $ids
+     */
+    private function refuseOneAccountTransfers(array $ids, int $accountId): void
+    {
+        $moving = array_flip($ids);
+
+        $transfers = Transfer::query()
+            ->whereNotNull('out_transaction_id')
+            ->whereNotNull('in_transaction_id')
+            ->where(fn ($query) => $query->whereIn('out_transaction_id', $ids)->orWhereIn('in_transaction_id', $ids))
+            ->with(['outTransaction:id,account_id', 'inTransaction:id,account_id'])
+            ->get();
+
+        foreach ($transfers as $transfer) {
+            $sides = array_map(
+                fn (Transaction $leg) => isset($moving[$leg->id]) ? $accountId : $leg->account_id,
+                [$transfer->outTransaction, $transfer->inTransaction],
+            );
+
+            if ($sides[0] === $sides[1]) {
+                throw ValidationException::withMessages(['account_id' => 'That would put both sides of a transfer on one account.']);
+            }
+        }
+    }
+
+    /**
+     * Deletes one transaction. A transfer leg's other side stays, one-sided (the foreign key empties its side), and a
+     * transfer left with neither side goes.
+     */
     public function delete(int $id): Transaction
     {
         $transaction = Transaction::query()->findOrFail($id);
+
+        $transferIds = Transfer::query()
+            ->where('out_transaction_id', $id)
+            ->orWhere('in_transaction_id', $id)
+            ->pluck('id')
+            ->all();
+
         $transaction->delete();
+
+        if ($transferIds !== []) {
+            // What the foreign keys do, said here too, so it holds wherever they aren't enforced
+            Transfer::query()->whereKey($transferIds)->where('out_transaction_id', $id)->update(['out_transaction_id' => null]);
+            Transfer::query()->whereKey($transferIds)->where('in_transaction_id', $id)->update(['in_transaction_id' => null]);
+            Transfer::query()->whereKey($transferIds)->whereNull('out_transaction_id')->whereNull('in_transaction_id')->delete();
+        }
+
         return $transaction;
     }
 }

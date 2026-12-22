@@ -22,8 +22,9 @@ class ChangeLog
     public const LOG = 'mcp';
 
     // What points at each table: undo never leaves a row pointing at nothing
+    // (a leg's transfer too: deleting it would null the FK and leave the other leg one-sided or paid down for nothing)
     private const REFERENCES = [
-        'transactions' => [['sms', 'transaction_id'], ['balance_checks', 'transaction_id']],
+        'transactions' => [['sms', 'transaction_id'], ['balance_checks', 'transaction_id'], ['transfers', 'out_transaction_id'], ['transfers', 'in_transaction_id']],
         'brands' => [['transactions', 'brand_id']],
         'categories' => [['brands', 'category_id'], ['budget_category', 'category_id'], ['goal_category', 'category_id']],
         'budgets' => [['budget_category', 'budget_id']],

@@ -8,6 +8,7 @@ use App\Domains\Brand\Models\Brand;
 use App\Domains\Category\Models\Category;
 use App\Domains\Transaction\Models\Transaction;
 use App\Domains\Transaction\Services\Ledger;
+use App\Domains\Transfer\Services\TransferService;
 use Carbon\Carbon;
 use Illuminate\Database\Seeder;
 
@@ -25,6 +26,9 @@ class DemoAccountSeeder extends Seeder
         'home' => ['name' => 'Home', 'kind' => Account::PROPERTY, 'start' => 1350000],
         'loan' => ['name' => 'Home loan', 'kind' => Account::LOAN, 'due_day' => 1, 'start' => 980000],
     ];
+
+    // Moved from the current account into savings each month, the day after the salary lands
+    private const MONTHLY_SAVING = 1000;
 
     // Which account each category's spending is on; income and bills on the current account, most spending on the cards
     private const CATEGORY_ACCOUNTS = [
@@ -106,7 +110,9 @@ class DemoAccountSeeder extends Seeder
         Transaction::query()->where('created_at', '>', now())->delete();
 
         $this->payCards($start);
+        $this->moveToSavings($start);
         $this->valueByHand($start);
+        $this->leaveSomethingToCheck();
     }
 
     private function createAccounts(Carbon $startedOn): void
@@ -144,12 +150,13 @@ class DemoAccountSeeder extends Seeder
     }
 
     /**
-     * Until transfers arrive, a card payment is two checks on its due day: what was owed on the statement day leaves
-     * the current account and comes off the card. Taken in date order, so each check sees the ones before it.
+     * Each card is paid from the current account on its due day: a transfer of what was owed on the statement day.
+     * Taken in date order, so each statement sees the payments before it.
      */
     private function payCards(Carbon $start): void
     {
         $ledger = app(Ledger::class);
+        $transfers = app(TransferService::class);
         $payments = [];
 
         foreach (['travel', 'cashback'] as $key) {
@@ -161,7 +168,7 @@ class DemoAccountSeeder extends Seeder
                 $due = $due->lte($statement) ? $due->addMonthNoOverflow() : $due;
 
                 if ($due->lte(now())) {
-                    $payments[] = [$key, $statement->copy()->endOfDay(), $due->copy()->endOfDay()];
+                    $payments[] = [$key, $statement->copy()->endOfDay(), $due->copy()->setTime(9, 0)];
                 }
             }
         }
@@ -176,19 +183,62 @@ class DemoAccountSeeder extends Seeder
                 continue;
             }
 
-            $this->check($key, $card->toShown($ledger->balanceAt($card, $due)) - $owed, $due);
-            $this->check('everyday', $ledger->balanceAt($this->accounts['everyday'], $due) - $owed, $due);
+            $transfers->create($this->accounts['everyday']->id, $card->id, round($owed, 2), null, $due->format('Y-m-d H:i:s'));
         }
     }
 
     /**
-     * The savings account grows by what goes to the Savings category each month; the fund by what's invested, and a
-     * little market movement each quarter; the home and its loan are valued twice a year.
+     * A move from the current account into savings every month, the day after the salary.
+     */
+    private function moveToSavings(Carbon $start): void
+    {
+        $transfers = app(TransferService::class);
+
+        for ($day = $start->copy()->day(2)->setTime(9, 30); $day->lte(now()); $day->addMonthNoOverflow()) {
+            $transfers->create($this->accounts['everyday']->id, $this->accounts['rainy']->id, self::MONTHLY_SAVING, null, $day->format('Y-m-d H:i:s'), 'Monthly saving');
+        }
+    }
+
+    /**
+     * Something for Needs you to ask about: a move into savings whose money-out side was recorded at a savings
+     * brand ("Looks like a transfer"), and money that left the current account days ago with no other side yet
+     * ("Where did it go?").
+     */
+    private function leaveSomethingToCheck(): void
+    {
+        $carFund = Brand::query()->where('name', 'Car Fund')->first();
+        $sentAt = now()->subDays(2)->setTime(10, 5);
+
+        if ($carFund) {
+            $this->createTransaction($carFund, 750, $sentAt, 'Car fund top-up');
+        }
+
+        Transaction::create([
+            'amount' => 750,
+            'created_at' => $sentAt->copy()->addMinute(),
+            'account_id' => $this->accounts['rainy']->id,
+            'direction' => Transaction::IN,
+            'kind' => Transaction::TRANSFER,
+        ]);
+
+        Transaction::create([
+            'amount' => 2000,
+            'created_at' => now()->subDays(6)->setTime(11, 20),
+            'account_id' => $this->accounts['everyday']->id,
+            'direction' => Transaction::OUT,
+            'kind' => Transaction::TRANSFER,
+        ]);
+    }
+
+    /**
+     * The savings account grows by what goes to the Savings category each month and what's moved into it; the fund
+     * by what's invested, and a little market movement each quarter; the home and its loan are valued twice a year.
      */
     private function valueByHand(Carbon $start): void
     {
         $ledger = app(Ledger::class);
-        $saved = fn (Carbon $day) => $ledger->sum($ledger->ofType(Category::SAVINGS)->where('created_at', '<=', $day));
+        $saved = fn (Carbon $day) => $ledger->sum($ledger->ofType(Category::SAVINGS)->where('created_at', '<=', $day))
+            + $ledger->sum($ledger->ofAccount($this->accounts['rainy']->id)->where('kind', Transaction::TRANSFER)->where('created_at', '<=', $day));
         $invested = fn (Carbon $day) => $ledger->sum($ledger->ofType(Category::INVESTMENT)->where('created_at', '<=', $day));
 
         for ($day = $start->copy()->day(8)->endOfDay(), $month = 0; $day->lte(now()); $day->addMonthNoOverflow(), $month++) {
