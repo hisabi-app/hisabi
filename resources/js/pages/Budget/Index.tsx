@@ -11,6 +11,7 @@ import { useBudgetsHistory } from '@/hooks/useBudgetsHistory';
 import { useDataChanged } from '@/hooks/useDataChanged';
 import GoalsPanel from '@/components/Goals/GoalsPanel';
 import GoalForm from '@/components/Goals/GoalForm';
+import { useOpenAccounts } from '@/components/Accounts/useOpenAccounts';
 import type { Goal } from '@/Utils/goals';
 import { getGoals } from '@/Api/goals';
 import Create from './Create';
@@ -41,6 +42,8 @@ export default function Index({ auth, hasHistory }: { auth: any; hasHistory: boo
     const [goalsError, setGoalsError] = useState(false);
     // The goal form: open for a new goal (null) or to change one
     const [goalForm, setGoalForm] = useState<{ goal: Goal | null } | null>(null);
+    // A goal can add up accounts instead of categories
+    const { accounts } = useOpenAccounts();
 
     const loadGoals = useCallback(() => {
         getGoals()
@@ -128,6 +131,7 @@ export default function Index({ auth, hasHistory }: { auth: any; hasHistory: boo
             <GoalForm
                 open={goalForm !== null}
                 goal={goalForm?.goal ?? null}
+                accounts={accounts}
                 onClose={() => setGoalForm(null)}
                 onSaved={() => {
                     setGoalForm(null);

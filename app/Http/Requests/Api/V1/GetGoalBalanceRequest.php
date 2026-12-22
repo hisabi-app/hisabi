@@ -14,8 +14,11 @@ class GetGoalBalanceRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'category_ids' => 'required|array|min:1|max:100',
+            // What categories hold, or what accounts hold: one of the two
+            'category_ids' => 'required_without:account_ids|prohibits:account_ids|array|min:1|max:100',
             'category_ids.*' => 'integer|distinct',
+            'account_ids' => 'required_without:category_ids|array|min:1|max:100',
+            'account_ids.*' => 'integer|distinct',
         ];
     }
 }

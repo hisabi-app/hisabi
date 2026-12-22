@@ -79,3 +79,21 @@ it('opens a goal in a sheet with its line and what counted since it started', as
     fireEvent.click(screen.getByRole('button', { name: 'Edit goal' }));
     expect(onEdit).toHaveBeenCalledWith(expect.objectContaining({ id: 1 }));
 });
+
+it('names the accounts a goal adds up in its sheet', async () => {
+    const overAccounts = goal({
+        color: null,
+        categories: [],
+        accounts: [
+            { id: 6, name: 'Rainy day', kind: 'savings' },
+            { id: 8, name: 'Index fund', kind: 'investment' },
+        ],
+    });
+    mockedGetGoalDetail.mockResolvedValue({ goal: overAccounts, running: { from: '2027-01-01', totals: [5000, 6500] }, transactions: [] });
+
+    render(<Goals goals={[overAccounts]} onEdit={jest.fn()} onChange={jest.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Rainy day' }));
+
+    await waitFor(() => expect(screen.getByText(/^Rainy day, Index fund · by/)).toBeVisible());
+    expect(screen.getByText('Nothing on these accounts since the goal started.')).toBeVisible();
+});

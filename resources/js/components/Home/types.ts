@@ -100,7 +100,14 @@ export interface NoRate {
 export type Insight =
     | { kind: 'top_brand'; brand: { id: number; name: string }; category: CategorySummary | null; total: number; count: number }
     | { kind: 'category_up'; category: CategorySummary | null; difference: number; total: number }
-    | { kind: 'saved'; category: CategorySummary | null; total: number; last_at: string | null };
+    | {
+          kind: 'saved';
+          category: CategorySummary | null;
+          // The savings account the latest saving moved into, when it was a transfer (category null then); missing from older servers
+          account?: { id: number; name: string } | null;
+          total: number;
+          last_at: string | null;
+      };
 
 export interface HomeData {
     stage: Stage;

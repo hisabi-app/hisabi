@@ -36,26 +36,38 @@ export interface GoalInput {
     name: string;
     amount: number;
     dueOn: string;
-    categoryIds: number[];
+    // What it adds up: categories or accounts, one kind only (the server refuses both)
+    categoryIds?: number[];
+    accountIds?: number[];
 }
+
+// account_ids for a goal over accounts, else category_ids
+const tracked = ({ categoryIds, accountIds }: GoalInput) => (accountIds ? { account_ids: accountIds } : { category_ids: categoryIds ?? [] });
 
 export const getGoals = async () => (await request<{ data: Goal[] }>('/api/v1/goals')).data;
 
 export const getGoalDetail = async (id: number) => (await request<{ data: GoalDetail }>(`/api/v1/goals/${id}/detail`)).data;
 
-// What the categories hold now, all time: where a goal over them starts
-export const getGoalBalance = async (categoryIds: number[]) => {
+// What the categories (or accounts) hold now, all time: where a goal over them starts. Accounts are worked out like a
+// goal's progress, in the app's currency with debts as what's owed below zero.
+export const getGoalBalance = async (ids: number[], of: 'categories' | 'accounts' = 'categories') => {
     const params = new URLSearchParams();
-    categoryIds.forEach((id) => params.append('category_ids[]', String(id)));
+    ids.forEach((id) => params.append(of === 'accounts' ? 'account_ids[]' : 'category_ids[]', String(id)));
 
     return (await request<{ data: { total: number } }>(`/api/v1/goals/balance?${params}`)).data.total;
 };
 
 // startsOn is the owner's own today, which the server's clock may not agree with
-export const createGoal = async ({ name, amount, dueOn, categoryIds }: GoalInput, startsOn: string) =>
-    (await request<{ goal: Goal }>('/api/v1/goals', 'POST', { name, amount, starts_on: startsOn, due_on: dueOn, category_ids: categoryIds })).goal;
+export const createGoal = async (input: GoalInput, startsOn: string) => {
+    const body = { name: input.name, amount: input.amount, starts_on: startsOn, due_on: input.dueOn, ...tracked(input) };
 
-export const updateGoal = async (id: number, { name, amount, dueOn, categoryIds }: GoalInput) =>
-    (await request<{ goal: Goal }>(`/api/v1/goals/${id}`, 'PUT', { name, amount, due_on: dueOn, category_ids: categoryIds })).goal;
+    return (await request<{ goal: Goal }>('/api/v1/goals', 'POST', body)).goal;
+};
+
+export const updateGoal = async (id: number, input: GoalInput) => {
+    const body = { name: input.name, amount: input.amount, due_on: input.dueOn, ...tracked(input) };
+
+    return (await request<{ goal: Goal }>(`/api/v1/goals/${id}`, 'PUT', body)).goal;
+};
 
 export const deleteGoal = async (id: number) => (await request<{ goal: { id: number; name: string } }>(`/api/v1/goals/${id}`, 'DELETE')).goal;

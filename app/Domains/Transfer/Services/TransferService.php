@@ -6,12 +6,18 @@ use App\Domains\Account\Models\Account;
 use App\Domains\Account\Services\AccountMatcher;
 use App\Domains\Account\Services\BalanceReader;
 use App\Domains\Brand\Models\Brand;
+use App\Domains\Category\Models\Category;
 use App\Domains\Currency\Services\ExchangeRates;
 use App\Domains\Transaction\Models\Transaction;
 use App\Domains\Transfer\Models\Transfer;
 use App\Domains\Transfer\Models\TransferDismissal;
 use App\Models\SmsTemplate;
+use Closure;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Collection as EloquentCollection;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
 /**
@@ -23,6 +29,20 @@ use Illuminate\Validation\ValidationException;
  */
 class TransferService
 {
+    // Where the other side of a brand's transactions moved into an account is (moveBrand()): left waiting for "Where
+    // did it come from?", or an account the owner doesn't track; else another account
+    public const WAITING = 'waiting';
+    public const UNTRACKED = 'untracked';
+
+    // The category types whose brands' transactions can move into an account: money put aside
+    public const MOVABLE_TYPES = [Category::SAVINGS, Category::INVESTMENT];
+
+    // How many of a brand's transactions moveBrand() reads and writes at a time
+    public const MOVE_CHUNK = 500;
+
+    // Legs are stored positive; an amount this close is the same amount (as TransferMatcher compares them)
+    private const SAME_AMOUNT = 0.0005;
+
     public function __construct(
         private readonly TransferMatcher $matcher,
         private readonly AccountMatcher $accounts,
@@ -363,6 +383,86 @@ class TransferService
     }
 
     /**
+     * What moveBrand() would do, changing nothing (one query): how many transactions move, how many go into the
+     * account and how many out of it, each with its total in the main currency, the first and last day, and how many
+     * are on another account already (their other side is that account, whatever $other says).
+     *
+     * @return array{count: int, into: array{count: int, total: float}, out_of: array{count: int, total: float}, earliest: ?string, latest: ?string, already_on_accounts: int}
+     */
+    public function previewMove(int $brandId, int $accountId, string|int|null $other): array
+    {
+        [$brand, $account] = $this->moveParts($brandId, $accountId, $other);
+
+        $into = $this->movesIntoSql($account->id);
+        $elsewhere = "transactions.account_id IS NOT NULL AND transactions.account_id <> {$account->id}";
+        $main = 'ABS(COALESCE(transactions.base_amount, 0))';
+
+        $row = DB::table('transactions')
+            ->where('transactions.brand_id', $brand->id)
+            ->selectRaw('COUNT(*) as count')
+            ->selectRaw("SUM(CASE WHEN {$into} THEN 1 ELSE 0 END) as into_count")
+            ->selectRaw("SUM(CASE WHEN {$into} THEN {$main} ELSE 0 END) as into_total")
+            ->selectRaw("SUM(CASE WHEN {$into} THEN 0 ELSE {$main} END) as out_total")
+            ->selectRaw("SUM(CASE WHEN {$elsewhere} THEN 1 ELSE 0 END) as elsewhere")
+            ->selectRaw('MIN(transactions.created_at) as earliest, MAX(transactions.created_at) as latest')
+            ->first();
+
+        $count = (int) $row->count;
+        $intoCount = (int) $row->into_count;
+
+        return [
+            'count' => $count,
+            'into' => ['count' => $intoCount, 'total' => round((float) $row->into_total, 3) + 0.0],
+            'out_of' => ['count' => $count - $intoCount, 'total' => round((float) $row->out_total, 3) + 0.0],
+            'earliest' => $row->earliest ? substr((string) $row->earliest, 0, 10) : null,
+            'latest' => $row->latest ? substr((string) $row->latest, 0, 10) : null,
+            'already_on_accounts' => (int) $row->elsewhere,
+        ];
+    }
+
+    /**
+     * A savings or investment brand's history becomes transfers on $accountId: money put aside is money moved into an
+     * account, not a category's total. Every one of the brand's transactions becomes a leg there, its brand kept on
+     * its transfer (Unlink gives it back), in its amount converted to the account's currency at its day's rate:
+     *
+     * - On no account, or on $accountId itself: the transaction becomes the leg on $accountId, money in for a positive
+     *   amount (put aside) and out for a negative one (taken back), or, for one there read from a bank SMS, the way the
+     *   bank says the money moved. Its other side is $other: WAITING leaves it waiting for "Where did it come from?"
+     *   (no transfer yet, so no brand kept); UNTRACKED makes it one-sided; another account's id links it to the one
+     *   leg waiting there, or the one transaction without a category, that fits it (the other direction, the same
+     *   amount in one currency, within 4 days, never a pair dismissed before), or makes that side there.
+     * - On another account X: the money moved between X and $accountId, so it stays on X as X's leg, the way it really
+     *   moved there (X's balance doesn't change, and an SMS's balance check stays right), and the other side is made on
+     *   $accountId, whatever $other says.
+     *
+     * Totals: spending and income don't change (a savings or investment brand is neither, and a candidate with a
+     * category is never taken), and $accountId's balance moves by the net. A fixed number of queries per MOVE_CHUNK
+     * transactions, and one INSERT for each side made; the caller holds the database transaction. Returns how many
+     * moved and what changed: each transaction written (its changed columns before and after), and the transactions
+     * and transfers made, so a caller can record it for undo.
+     *
+     * @return array{moved: int, made: int, linked: int, changed: array<int, array{old: array<string, mixed>, new: array<string, mixed>}>, created_transactions: array<int, int>, created_transfers: array<int, int>}
+     */
+    public function moveBrand(int $brandId, int $accountId, string|int|null $other): array
+    {
+        [$brand, $account, $otherSide] = $this->moveParts($brandId, $accountId, $other);
+
+        $rate = $this->rates->lookup(DB::table('accounts')->pluck('currency')->push(ExchangeRates::main()));
+        $stamp = now()->format('Y-m-d H:i:s');
+        $result = ['moved' => 0, 'made' => 0, 'linked' => 0, 'changed' => [], 'created_transactions' => [], 'created_transfers' => []];
+        $used = [];
+
+        Transaction::query()
+            ->where('brand_id', $brand->id)
+            ->lockForUpdate()
+            ->chunkById(self::MOVE_CHUNK, function (EloquentCollection $rows) use ($brand, $account, $otherSide, $rate, $stamp, &$used, &$result) {
+                $this->moveChunk($rows, $brand, $account, $otherSide, $rate, $stamp, $used, $result);
+            });
+
+        return $result;
+    }
+
+    /**
      * Back to a standard transaction: at $brand (shaped against its category), or without a brand when there's none.
      */
     private function standard(Transaction $leg, ?Brand $brand): void
@@ -459,5 +559,408 @@ class TransferService
     private function withLegs(Transfer $transfer): Transfer
     {
         return $transfer->load(['outTransaction', 'inTransaction']);
+    }
+
+    /**
+     * The brand (a savings or investment one), the account its transactions move into (an open one) and their other
+     * side: WAITING, UNTRACKED or another open account ("account:12", or its id). 422 otherwise.
+     *
+     * @return array{0: Brand, 1: Account, 2: string|Account}
+     */
+    private function moveParts(int $brandId, int $accountId, string|int|null $other): array
+    {
+        $brand = Brand::query()->with('category')->findOrFail($brandId);
+
+        if (! in_array($brand->category?->type, self::MOVABLE_TYPES, true)) {
+            throw ValidationException::withMessages(['brand' => "Only a savings or investment brand's transactions move into an account; "
+                . $brand->name . ($brand->category ? " is in {$brand->category->name}." : ' has no category.')]);
+        }
+
+        $account = Account::query()->find($accountId)
+            ?? throw ValidationException::withMessages(['account_id' => 'Pick the account they move into.']);
+
+        if ($account->isClosed()) {
+            throw ValidationException::withMessages(['account_id' => "{$account->name} is closed; pick an open account."]);
+        }
+
+        $other = is_string($other) ? trim($other) : $other;
+
+        if ($other === null || $other === '' || $other === self::WAITING) {
+            return [$brand, $account, self::WAITING];
+        }
+
+        if ($other === self::UNTRACKED) {
+            return [$brand, $account, self::UNTRACKED];
+        }
+
+        $id = is_int($other) ? $other : (preg_match('/^(?:account:)?(\d+)$/', $other, $match) ? (int) $match[1] : null);
+        $from = $id === null ? null : Account::query()->find($id);
+
+        if ($from === null) {
+            throw ValidationException::withMessages(['other' => 'Say where the money came from: another account, an account you don\'t track, or later.']);
+        }
+
+        if ($from->id === $account->id) {
+            throw ValidationException::withMessages(['other' => "That's the account they move into. Pick the account the money came from."]);
+        }
+
+        if ($from->isClosed()) {
+            throw ValidationException::withMessages(['other' => "{$from->name} is closed; pick an open account."]);
+        }
+
+        return [$brand, $account, $from];
+    }
+
+    /**
+     * Whether a transaction's leg on account $accountId would bring money in, in SQL (moveDirection(), for a preview):
+     * on another account, the other way from how it moved there; on the account and read from an SMS, the way it moved;
+     * else by its sign.
+     */
+    private function movesIntoSql(int $accountId): string
+    {
+        $movesIn = "((transactions.direction = 'in' AND transactions.amount >= 0) OR (transactions.direction = 'out' AND transactions.amount < 0))";
+        $fromSms = 'EXISTS (SELECT 1 FROM sms WHERE sms.transaction_id = transactions.id)';
+
+        return "(CASE WHEN transactions.account_id IS NOT NULL AND transactions.account_id <> {$accountId} THEN (CASE WHEN {$movesIn} THEN 0 ELSE 1 END)"
+            . " WHEN transactions.account_id = {$accountId} AND {$fromSms} THEN (CASE WHEN {$movesIn} THEN 1 ELSE 0 END)"
+            . ' WHEN transactions.amount >= 0 THEN 1 ELSE 0 END) = 1';
+    }
+
+    /**
+     * The way a brand's transaction moves money on $account once it's a leg there: in for a positive amount (put aside),
+     * out for a negative one (taken back); for one on that account read from a bank SMS, the way the bank says it moved;
+     * for one on another account, the other way from how it moved there.
+     */
+    private function moveDirection(Transaction $transaction, Account $account, bool $fromSms): string
+    {
+        $on = $transaction->account_id === null ? null : (int) $transaction->account_id;
+
+        return match (true) {
+            $on !== null && $on !== $account->id => $transaction->movesIn() ? Transaction::OUT : Transaction::IN,
+            $on === $account->id && $fromSms => $transaction->movesIn() ? Transaction::IN : Transaction::OUT,
+            default => $transaction->amount >= 0 ? Transaction::IN : Transaction::OUT,
+        };
+    }
+
+    /**
+     * One chunk of moveBrand(): reads what it needs once (the SMS behind the transactions, the dismissals, and the
+     * candidates on the other account), then writes the transactions in one UPDATE, each side it makes, the
+     * candidates it takes, and the transfers in one INSERT.
+     *
+     * @param  EloquentCollection<int, Transaction>  $rows
+     * @param  Closure(string, string): ?float  $rate
+     * @param  array<int, true>  $used  candidates already taken, by id
+     */
+    private function moveChunk(EloquentCollection $rows, Brand $brand, Account $account, string|Account $other, Closure $rate, string $stamp, array &$used, array &$result): void
+    {
+        $ids = $rows->modelKeys();
+        $fromSms = DB::table('sms')->whereIn('transaction_id', $ids)->pluck('transaction_id')->mapWithKeys(fn ($id) => [(int) $id => true]);
+        $currency = $this->rates->currencyOf($account->id);
+        $plans = [];
+
+        foreach ($rows as $row) {
+            $on = $row->account_id === null ? null : (int) $row->account_id;
+            $onOther = $on !== null && $on !== $account->id;
+            $origin = $this->rates->currencyOf($on);
+            $day = $row->created_at->format('Y-m-d');
+            $amount = abs((float) $row->amount);
+            $direction = $this->moveDirection($row, $account, $fromSms->has($row->id));
+            $here = self::convertWith($rate, $amount, $origin, $currency, $day)
+                ?? throw ValidationException::withMessages(['account_id' => "There's no rate between {$origin} and {$currency} for {$day} yet. Type one in Settings, then move them."]);
+
+            $plans[$row->id] = [
+                'row' => $row,
+                'on_other' => $onOther,
+                'direction' => $direction,
+                'amount' => $here,
+                'origin' => $origin,
+                // What the transaction itself becomes: the leg on the account, or on another account its leg there
+                'leg' => $onOther
+                    ? ['account_id' => $on, 'amount' => round($amount, 3) + 0.0, 'direction' => self::other($direction), 'currency' => $origin]
+                    : ['account_id' => $account->id, 'amount' => $here, 'direction' => $direction, 'currency' => $currency],
+                'candidate' => null,
+            ];
+        }
+
+        if ($other instanceof Account) {
+            $this->pickCandidates($plans, $other, $used);
+        }
+
+        // The transactions themselves, in one UPDATE
+        $legs = [];
+        foreach ($plans as $id => $plan) {
+            $leg = $plan['leg'];
+            $legs[$id] = [...$leg, 'base' => self::mainWith($rate, $leg['amount'], $leg['currency'], $plan['row']->created_at->format('Y-m-d'))];
+            $result['changed'][$id] = self::changeOf($plan['row'], $leg, $stamp);
+        }
+
+        $this->writeLegs($legs, $stamp);
+
+        // The candidates taken on the other account: a transaction without a category becomes its leg too
+        $standard = collect($plans)->pluck('candidate')->filter(fn (?Transaction $candidate) => $candidate !== null && ! $candidate->isLeg());
+        if ($standard->isNotEmpty()) {
+            $otherCurrency = $this->rates->currencyOf($other->id);
+            $candidateLegs = [];
+
+            foreach ($standard as $candidate) {
+                $leg = [
+                    'account_id' => (int) $candidate->account_id,
+                    'amount' => round(abs((float) $candidate->amount), 3) + 0.0,
+                    'direction' => $candidate->movesIn() ? Transaction::IN : Transaction::OUT,
+                    'currency' => $otherCurrency,
+                ];
+                $candidateLegs[$candidate->id] = [...$leg, 'base' => self::mainWith($rate, $leg['amount'], $otherCurrency, $candidate->created_at->format('Y-m-d'))];
+                $result['changed'][$candidate->id] = self::changeOf($candidate, $leg, $stamp);
+            }
+
+            $this->writeLegs($candidateLegs, $stamp);
+        }
+
+        // Each transfer: its two sides (or one), with the brands they had
+        $transfers = [];
+        $onTransfers = [];
+        foreach ($plans as $id => $plan) {
+            $row = $plan['row'];
+            $leg = $plan['leg'];
+            $sides = [$leg['direction'] => [$id, $brand->id]];
+
+            if ($plan['on_other']) {
+                // Made on the account they move into, in its currency
+                $made = $this->insertLeg($account->id, $plan['direction'], $plan['amount'], $row, $currency, $rate, $stamp);
+                $sides[$plan['direction']] = [$made, null];
+                $result['created_transactions'][] = $made;
+                $result['made']++;
+            } elseif ($other === self::WAITING) {
+                continue;
+            } elseif ($other instanceof Account) {
+                $candidate = $plan['candidate'];
+
+                if ($candidate !== null) {
+                    $sides[$plan['direction'] === Transaction::OUT ? Transaction::IN : Transaction::OUT] = [$candidate->id, $candidate->isLeg() ? null : $candidate->brand_id];
+                    $result['linked']++;
+                } else {
+                    $otherCurrency = $this->rates->currencyOf($other->id);
+                    $day = $row->created_at->format('Y-m-d');
+                    $amount = self::convertWith($rate, abs((float) $row->amount), $plan['origin'], $otherCurrency, $day)
+                        ?? throw ValidationException::withMessages(['other' => "There's no rate between {$plan['origin']} and {$otherCurrency} for {$day} yet. Type one in Settings, then move them."]);
+                    $made = $this->insertLeg($other->id, self::other($plan['direction']), $amount, $row, $otherCurrency, $rate, $stamp);
+                    $sides[self::other($plan['direction'])] = [$made, null];
+                    $result['created_transactions'][] = $made;
+                    $result['made']++;
+                }
+            }
+
+            $transfers[] = [
+                'out_transaction_id' => $sides[Transaction::OUT][0] ?? null,
+                'in_transaction_id' => $sides[Transaction::IN][0] ?? null,
+                'out_brand_id' => $sides[Transaction::OUT][1] ?? null,
+                'in_brand_id' => $sides[Transaction::IN][1] ?? null,
+                'created_at' => $stamp,
+                'updated_at' => $stamp,
+            ];
+            array_push($onTransfers, ...array_filter([$sides[Transaction::OUT][0] ?? null, $sides[Transaction::IN][0] ?? null]));
+        }
+
+        if ($transfers !== []) {
+            try {
+                DB::table('transfers')->insert($transfers);
+            } catch (UniqueConstraintViolationException) {
+                // A leg waiting on the other account was linked by something else in the meantime
+                throw ValidationException::withMessages(['other' => 'That changed in the meantime. Reload and try again.']);
+            }
+
+            array_push($result['created_transfers'], ...DB::table('transfers')
+                ->where(fn ($query) => $query->whereIn('out_transaction_id', $onTransfers)->orWhereIn('in_transaction_id', $onTransfers))
+                ->orderBy('id')
+                ->pluck('id')
+                ->map(fn ($id) => (int) $id)
+                ->all());
+        }
+
+        $result['moved'] += count($plans);
+    }
+
+    /**
+     * For each transaction moving with its other side on $other (not on another account already, and in $other's
+     * currency), the one leg waiting there, or the one transaction there without a category, that fits it: the other
+     * direction, the same amount, within 4 days either way, not taken yet, and never dismissed as a pair with it. None,
+     * or several, and that side is made instead. Two queries per chunk.
+     *
+     * @param  array<int, array<string, mixed>>  $plans
+     * @param  array<int, true>  $used
+     */
+    private function pickCandidates(array &$plans, Account $other, array &$used): void
+    {
+        $otherCurrency = $this->rates->currencyOf($other->id);
+        $wanted = array_filter($plans, fn (array $plan) => ! $plan['on_other'] && $plan['origin'] === $otherCurrency);
+
+        if ($wanted === []) {
+            return;
+        }
+
+        $days = array_map(fn (array $plan) => $plan['row']->created_at->copy()->startOfDay(), $wanted);
+        $from = min($days)->copy()->subDays(TransferMatcher::DAYS);
+        $to = max($days)->copy()->addDays(TransferMatcher::DAYS)->endOfDay();
+
+        $candidates = Transaction::query()
+            ->where('transactions.account_id', $other->id)
+            ->whereBetween('transactions.created_at', [$from->format('Y-m-d H:i:s'), $to->format('Y-m-d H:i:s')])
+            ->where(fn (Builder $query) => $this->matcher->waiting($query)
+                ->orWhere(fn (Builder $standard) => $standard
+                    ->where('transactions.kind', Transaction::STANDARD)
+                    ->where(fn (Builder $uncategorized) => $uncategorized
+                        ->whereNull('transactions.brand_id')
+                        ->orWhereHas('brand', fn (Builder $brand) => $brand->whereNull('category_id')))))
+            ->orderBy('transactions.created_at')
+            ->orderBy('transactions.id')
+            ->lockForUpdate()
+            ->get();
+
+        if ($candidates->isEmpty()) {
+            return;
+        }
+
+        $dismissed = DB::table('transfer_dismissals')
+            ->where(fn ($query) => $query->whereIn('out_transaction_id', array_keys($wanted))->orWhereIn('in_transaction_id', array_keys($wanted)))
+            ->get(['out_transaction_id', 'in_transaction_id'])
+            ->mapWithKeys(fn ($pair) => [$pair->out_transaction_id . '|' . $pair->in_transaction_id => true]);
+
+        foreach ($wanted as $id => $plan) {
+            $side = self::other($plan['direction']);
+            $amount = abs((float) $plan['row']->amount);
+            $day = self::dayNumber($plan['row']->created_at->format('Y-m-d'));
+
+            $fits = $candidates->filter(function (Transaction $candidate) use ($used, $side, $amount, $day, $dismissed, $id) {
+                $movesIn = $candidate->isLeg() ? $candidate->direction === Transaction::IN : $candidate->movesIn();
+                [$out, $in] = $side === Transaction::OUT ? [$candidate->id, $id] : [$id, $candidate->id];
+
+                return ! isset($used[$candidate->id])
+                    && $movesIn === ($side === Transaction::IN)
+                    && abs(abs((float) $candidate->amount) - $amount) < self::SAME_AMOUNT
+                    && abs(self::dayNumber($candidate->created_at->format('Y-m-d')) - $day) <= TransferMatcher::DAYS
+                    && ! isset($dismissed["{$out}|{$in}"]);
+            });
+
+            if ($fits->count() === 1) {
+                $plans[$id]['candidate'] = $fits->first();
+                $used[$fits->first()->id] = true;
+            }
+        }
+    }
+
+    /**
+     * Writes legs in one UPDATE: each its own account, amount, direction and amount in the main currency (numbers and
+     * fixed words only, written as literals), all of them kind transfer with no brand.
+     *
+     * @param  array<int, array{account_id: int, amount: float, direction: string, base: ?float}>  $legs
+     */
+    private function writeLegs(array $legs, string $stamp): void
+    {
+        if ($legs === []) {
+            return;
+        }
+
+        $case = fn (Closure $literal) => DB::raw('CASE id ' . implode(' ', array_map(
+            fn (int $id, array $leg) => 'WHEN ' . $id . ' THEN ' . $literal($leg),
+            array_keys($legs),
+            $legs,
+        )) . ' END');
+
+        DB::table('transactions')->whereIn('id', array_keys($legs))->update([
+            'kind' => Transaction::TRANSFER,
+            'brand_id' => null,
+            'account_id' => $case(fn (array $leg) => (string) (int) $leg['account_id']),
+            'amount' => $case(fn (array $leg) => sprintf('%.3F', $leg['amount'])),
+            'direction' => $case(fn (array $leg) => $leg['direction'] === Transaction::IN ? "'in'" : "'out'"),
+            'base_amount' => $case(fn (array $leg) => $leg['base'] === null ? 'NULL' : sprintf('%.3F', $leg['base'])),
+            'updated_at' => $stamp,
+        ]);
+    }
+
+    /**
+     * A leg made for a brand's transaction moving into an account: at its moment, with its note, waiting to be linked
+     * (the caller writes the transfer). Returns its id.
+     */
+    private function insertLeg(int $accountId, string $direction, float $amount, Transaction $for, string $currency, Closure $rate, string $stamp): int
+    {
+        return (int) DB::table('transactions')->insertGetId([
+            'amount' => $amount,
+            'brand_id' => null,
+            'note' => $for->note,
+            'created_at' => $for->created_at->format('Y-m-d H:i:s'),
+            'updated_at' => $stamp,
+            'account_id' => $accountId,
+            'direction' => $direction,
+            'kind' => Transaction::TRANSFER,
+            'base_amount' => self::mainWith($rate, $amount, $currency, $for->created_at->format('Y-m-d')),
+        ]);
+    }
+
+    /**
+     * The columns a transaction becoming $leg changes, before and after (as the database held them, and as written),
+     * for a caller recording it.
+     *
+     * @param  array{account_id: int, amount: float, direction: string}  $leg
+     * @return array{old: array<string, mixed>, new: array<string, mixed>}
+     */
+    private static function changeOf(Transaction $transaction, array $leg, string $stamp): array
+    {
+        $new = [
+            'kind' => Transaction::TRANSFER,
+            'brand_id' => null,
+            'account_id' => $leg['account_id'],
+            'amount' => $leg['amount'],
+            'direction' => $leg['direction'],
+            'updated_at' => $stamp,
+        ];
+        $old = array_intersect_key($transaction->getRawOriginal(), $new);
+        $changed = array_keys(array_filter($new, fn ($value, $column) => ! self::sameValue($old[$column] ?? null, $value), ARRAY_FILTER_USE_BOTH));
+
+        return [
+            'old' => array_intersect_key($old, array_flip($changed)) + array_fill_keys($changed, null),
+            'new' => array_intersect_key($new, array_flip($changed)),
+        ];
+    }
+
+    // 45.5 and "45.500" are the same amount; null only equals null
+    private static function sameValue(mixed $a, mixed $b): bool
+    {
+        if ($a === null || $b === null) {
+            return $a === $b;
+        }
+
+        return is_numeric($a) && is_numeric($b) ? abs((float) $a - (float) $b) < 0.000001 : (string) $a === (string) $b;
+    }
+
+    // $amount in $from as it comes to in $to on $day, from a rates lookup; null when either has no rate
+    private static function convertWith(Closure $rate, float $amount, string $from, string $to, string $day): ?float
+    {
+        if ($from === $to) {
+            return round($amount, 3) + 0.0;
+        }
+
+        $fromRate = $rate($from, $day);
+        $toRate = $rate($to, $day);
+
+        return $fromRate === null || ! $toRate ? null : round($amount * $fromRate / $toRate, 3) + 0.0;
+    }
+
+    // $amount in $currency on $day, in the main currency; null with no rate
+    private static function mainWith(Closure $rate, float $amount, string $currency, string $day): ?float
+    {
+        $dayRate = $rate($currency, $day);
+
+        return $dayRate === null ? null : round($amount * $dayRate, 3) + 0.0;
+    }
+
+    private static function other(string $direction): string
+    {
+        return $direction === Transaction::OUT ? Transaction::IN : Transaction::OUT;
+    }
+
+    // A day as a whole number, so days apart is a subtraction
+    private static function dayNumber(string $day): int
+    {
+        return intdiv((int) strtotime($day . ' 00:00:00 UTC'), 86400);
     }
 }

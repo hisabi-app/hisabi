@@ -12,6 +12,8 @@ class GetGoalBalanceQueryHandler
 
     public function handle(GetGoalBalanceQuery $query): GetGoalBalanceQueryResponse
     {
-        return new GetGoalBalanceQueryResponse($this->goalService->balance($query->categoryIds));
+        return new GetGoalBalanceQueryResponse($query->accountIds !== []
+            ? $this->goalService->accountBalance($query->accountIds)
+            : $this->goalService->balance($query->categoryIds));
     }
 }

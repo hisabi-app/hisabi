@@ -48,8 +48,8 @@ interface Form {
     currency: string;
 }
 
-const formFor = (account: Account | null, numbers: string[] = []): Form => ({
-    kind: account?.kind ?? null,
+const formFor = (account: Account | null, numbers: string[] = [], kind: AccountKind | null = null): Form => ({
+    kind: account?.kind ?? kind,
     name: account?.name ?? '',
     numbers: account?.numbers ?? numbers,
     pending: '',
@@ -73,6 +73,8 @@ interface AccountSheetProps {
     account: Account | null;
     // A new account's numbers to start with, e.g. a new card from Needs you
     numbers?: string[];
+    // A new account's kind to start with (still changeable), e.g. savings for a Savings brand moving onto one
+    kind?: AccountKind;
     // Its currency can't change once it has transactions (the server refuses too, with a 422 on currency)
     hasTransactions?: boolean;
     onClose: () => void;
@@ -81,10 +83,18 @@ interface AccountSheetProps {
 }
 
 // Add an account (pick the kind, then only its fields) or edit one; afterwards, offer the earlier transactions its numbers name
-export default function AccountSheet({ open, account, numbers: startNumbers, hasTransactions = false, onClose, onSaved }: AccountSheetProps) {
+export default function AccountSheet({
+    open,
+    account,
+    numbers: startNumbers,
+    kind: startKind,
+    hasTransactions = false,
+    onClose,
+    onSaved,
+}: AccountSheetProps) {
     const [wasOpen, setWasOpen] = useState(false);
     const [step, setStep] = useState<Step>('kind');
-    const [form, setForm] = useState<Form>(() => formFor(account, startNumbers));
+    const [form, setForm] = useState<Form>(() => formFor(account, startNumbers, startKind));
     const [more, setMore] = useState(false);
     const [numberHint, setNumberHint] = useState<string | null>(null);
     const [errors, setErrors] = useState<Record<string, string[]>>({});
@@ -100,8 +110,8 @@ export default function AccountSheet({ open, account, numbers: startNumbers, has
     if (open !== wasOpen) {
         setWasOpen(open);
         if (open) {
-            setStep(account ? 'fields' : 'kind');
-            setForm(formFor(account, startNumbers));
+            setStep(account || startKind ? 'fields' : 'kind');
+            setForm(formFor(account, startNumbers, startKind));
             // Open when there's something set in it: left out of net worth, or another currency than the app's
             setMore(Boolean(account?.exclude_from_totals) || isForeign(account?.currency));
             setNumberHint(null);

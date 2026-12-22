@@ -50,7 +50,8 @@ class LookupService
 
     /**
      * The total from $from to $to (both days in full) and the span before it. This month also gets
-     * the running totals the kiosk's month chart draws, against the whole of last month.
+     * the running totals the kiosk's month chart draws, against the whole of last month. Savings and investment, with
+     * no category or brand, also count the money moved into accounts of their kind (Ledger::putAside()).
      *
      * @return array{total: float, previous: float, comparison: ?array{difference: float, direction: string, label: string}, daily: array<int, float>, previous_daily: array<int, float>}
      */
@@ -59,18 +60,46 @@ class LookupService
         [$from, $to, $previousFrom, $previousTo, $label] = $this->withSpanBefore($from, $to);
         $transactions = fn () => $this->transactions($type, $category, $brand);
         $chart = $from->isSameDay(now()->startOfMonth());
-        $total = round($this->ledger->sum($transactions()->whereBetween('transactions.created_at', [$from, $to])), 2);
-        $previous = round($this->ledger->sum($transactions()->whereBetween('transactions.created_at', [$previousFrom, $previousTo])), 2);
+        // Money put aside moved into an account of its kind counts too, for the type as a whole
+        $kind = $category === null && $brand === null ? (Ledger::PUT_ASIDE[self::TYPES[$type]] ?? null) : null;
+        $sum = fn (Carbon $start, Carbon $end) => $kind === null
+            ? $this->ledger->sum($transactions()->whereBetween('transactions.created_at', [$start, $end]))
+            : $this->ledger->putAside(self::TYPES[$type], [$start, $end]);
+        $running = fn (Carbon $start, Carbon $end) => $kind === null
+            ? $this->ledger->runningDaily($start, $end, $transactions())
+            : $this->withMovedInto($this->ledger->runningDaily($start, $end, $transactions()), $kind, $start, $end);
+        $total = round($sum($from, $to), 2);
+        $previous = round($sum($previousFrom, $previousTo), 2);
 
         return [
             'total' => $total,
             'previous' => $previous,
             'comparison' => $this->comparison($total, $previous, $label),
-            'daily' => $chart ? $this->ledger->runningDaily($from, $to, $transactions()) : [],
-            'previous_daily' => $chart
-                ? $this->ledger->runningDaily($previousFrom->copy()->startOfMonth(), $previousFrom->copy()->endOfMonth(), $transactions())
-                : [],
+            'daily' => $chart ? $running($from, $to) : [],
+            'previous_daily' => $chart ? $running($previousFrom->copy()->startOfMonth(), $previousFrom->copy()->endOfMonth()) : [],
         ];
+    }
+
+    /**
+     * A running total per day from $from (Ledger::runningDaily()) with the money moved into accounts of $kind added in,
+     * running too.
+     *
+     * @param  array<int, float>  $series
+     * @return array<int, float>
+     */
+    private function withMovedInto(array $series, string $kind, Carbon $from, Carbon $to): array
+    {
+        $moved = $this->ledger->movedIntoByDay($kind, $from->copy()->startOfDay(), $to);
+        $running = 0.0;
+        $day = $from->copy()->startOfDay();
+
+        foreach ($series as $i => $total) {
+            $running += $moved[$day->format('Y-m-d')] ?? 0;
+            $series[$i] = round($total + $running, 2);
+            $day->addDay();
+        }
+
+        return $series;
     }
 
     /**

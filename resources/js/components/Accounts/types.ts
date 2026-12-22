@@ -180,3 +180,19 @@ export interface AccountInput {
     balance?: number;
     on?: string;
 }
+
+// The other side of a Savings or Investment brand's transactions moved onto an account: left waiting (Needs you asks
+// about each), an account the owner doesn't track (one-sided), or one of their accounts, by id
+export type MoveOther = 'waiting' | 'untracked' | number;
+
+// What a move would do, in the app's currency
+export interface MoveBrandPreview {
+    count: number;
+    // Money put into the account (the brand's positive amounts) and taken out of it
+    into: { count: number; total: number };
+    out_of: { count: number; total: number };
+    earliest: string | null;
+    latest: string | null;
+    // Ones on another account already: that account becomes their other side, whatever's picked
+    already_on_accounts: number;
+}

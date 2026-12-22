@@ -14,6 +14,7 @@ import EmptyState from '@/components/Wallet/EmptyState';
 import PageHeader from '@/components/Wallet/PageHeader';
 import Panel from '@/components/Wallet/Panel';
 import Tile from '@/components/Wallet/Tile';
+import { useOpenAccounts } from '@/components/Accounts/useOpenAccounts';
 
 interface Category {
     id: number;
@@ -36,6 +37,8 @@ export default function Index({ auth }: { auth: any }) {
     const [searchQuery, setSearchQuery] = useState('');
     const [editCategory, setEditCategory] = useState<Category | null>(null);
     const [showCreate, setShowCreate] = useState(false);
+    // Savings and investments are accounts once there's one
+    const hasAccounts = useOpenAccounts().accounts.length > 0;
 
     useEffect(() => {
         getAllCategories()
@@ -115,9 +118,9 @@ export default function Index({ auth }: { auth: any }) {
         <Authenticated auth={auth}>
             <Head title="Categories" />
 
-            <Create showCreate={showCreate} onCreate={onCreate} onClose={() => setShowCreate(false)} />
+            <Create showCreate={showCreate} onCreate={onCreate} onClose={() => setShowCreate(false)} hasAccounts={hasAccounts} />
 
-            <Edit category={editCategory} onUpdate={onUpdate} onDelete={onDelete} onClose={() => setEditCategory(null)} />
+            <Edit category={editCategory} onUpdate={onUpdate} onDelete={onDelete} onClose={() => setEditCategory(null)} hasAccounts={hasAccounts} />
 
             <div className="mx-auto grid w-full max-w-[1100px] gap-3.5 px-4 pt-6 md:px-6 md:pt-7">
                 <PageHeader

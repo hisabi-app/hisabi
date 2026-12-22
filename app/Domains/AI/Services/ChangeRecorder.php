@@ -13,6 +13,9 @@ use InvalidArgumentException;
  */
 class ChangeRecorder
 {
+    // How many rows one activity holds at most, for the changes that write many (rowsChanged())
+    private const ROWS_PER_ACTIVITY = 500;
+
     private int $count = 0;
 
     public function __construct(
@@ -94,6 +97,26 @@ class ChangeRecorder
             ->event('column-changed')
             ->withProperties(['group' => $this->group, 'model' => $model, 'column' => $column, 'from' => $from, 'to' => $to])
             ->log('column-changed');
+    }
+
+    /**
+     * Rows of one model written with a query, each with its own values: what it held before ('old') and what the write
+     * left ('new'), only the columns that changed. Undo writes each row's old values back, unless one of the new ones
+     * has changed since. Logged 500 rows to an activity.
+     *
+     * @param  class-string<Model>  $model
+     * @param  array<int, array{old: array<string, mixed>, new: array<string, mixed>}>  $rows  id => its change
+     */
+    public function rowsChanged(string $model, array $rows): void
+    {
+        foreach (array_chunk($rows, self::ROWS_PER_ACTIVITY, true) as $chunk) {
+            $this->count++;
+
+            activity(ChangeLog::LOG)
+                ->event('rows-changed')
+                ->withProperties(['group' => $this->group, 'model' => $model, 'rows' => $chunk])
+                ->log('rows-changed');
+        }
     }
 
     public function hasChanges(): bool

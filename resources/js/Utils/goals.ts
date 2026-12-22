@@ -1,6 +1,7 @@
 import { format, parseISO } from 'date-fns';
 
 import { amount, toAmount } from '@/components/Wallet/format';
+import type { AccountKind } from '@/components/Accounts/types';
 import type { Transaction } from '@/components/Home/types';
 
 export type GoalStatus = 'reached' | 'on_track' | 'behind' | 'ended';
@@ -13,6 +14,12 @@ export interface GoalCategory {
     icon: string | null;
 }
 
+export interface GoalAccount {
+    id: number;
+    name: string;
+    kind: AccountKind;
+}
+
 export interface Goal {
     id: number;
     name: string;
@@ -20,7 +27,7 @@ export interface Goal {
     starts_on: string;
     // The goal's last day, which counts in full
     due_on: string;
-    // What its categories hold now, all time, including what was there before it started
+    // What its categories (or accounts) hold now, all time, including what was there before it started
     progress: number;
     start_balance: number;
     // Where a steady pace would have it by now
@@ -30,7 +37,9 @@ export interface Goal {
     short_by: number;
     color: string | null;
     icon: string | null;
+    // A goal adds up categories or accounts, never both; accounts is missing from older servers
     categories: GoalCategory[];
+    accounts?: GoalAccount[];
 }
 
 export interface GoalDetail {
@@ -39,6 +48,12 @@ export interface GoalDetail {
     running: { from: string; totals: number[] };
     transactions: Transaction[];
 }
+
+export const tracksAccounts = (goal: Pick<Goal, 'accounts'>): boolean => (goal.accounts?.length ?? 0) > 0;
+
+// What a goal adds up, by name: "Rainy day, Index fund" or "Savings"
+export const goalSources = (goal: Pick<Goal, 'categories' | 'accounts'>): string =>
+    (tracksAccounts(goal) ? (goal.accounts ?? []) : goal.categories).map((source) => source.name).join(', ');
 
 // Bars and rings: how much of the amount is there, 0 to 100
 export const goalPercentage = (goal: Pick<Goal, 'amount' | 'progress'>) => {

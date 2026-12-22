@@ -17,7 +17,8 @@ use Tests\TestCase;
 
 /**
  * Legs have no brand, so no total by category ever sees them: spending, income, budgets, insights and the kiosk
- * read the same with transfers as without. Balances move on both accounts. Invented data.
+ * read the same with transfers as without, but for the income split, where money moved into a savings account is
+ * saved. Balances move on both accounts. Invented data.
  */
 class TransferTotalsTest extends TestCase
 {
@@ -73,7 +74,12 @@ class TransferTotalsTest extends TestCase
         Transaction::query()->create(['amount' => 333, 'account_id' => $this->everyday->id, 'direction' => Transaction::OUT, 'kind' => Transaction::TRANSFER, 'created_at' => '2026-12-10 10:00:00']);
         Transaction::query()->create(['amount' => 444, 'account_id' => $this->savings->id, 'direction' => Transaction::IN, 'kind' => Transaction::TRANSFER, 'created_at' => '2026-12-11 10:00:00']);
 
-        $this->assertSame($before, $this->totals());
+        // Money moved into a savings account is saved, in the income split only: 1,000 − 250 + 444
+        $after = $this->totals();
+        $this->assertEquals($before['metrics']['income-allocation']['data']['saved'] + 1194, $after['metrics']['income-allocation']['data']['saved']);
+        $after['metrics']['income-allocation']['data']['saved'] = $before['metrics']['income-allocation']['data']['saved'];
+
+        $this->assertSame($before, $after);
     }
 
     public function test_balances_move_on_both_accounts(): void

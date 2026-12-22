@@ -48,6 +48,9 @@ Route::middleware(['auth'])->group(function () {
         Route::post('/brands', [\App\Http\Controllers\Api\V1\BrandController::class, 'store']);
         Route::put('/brands/{id}', [\App\Http\Controllers\Api\V1\BrandController::class, 'update']);
         Route::delete('/brands/{id}', [\App\Http\Controllers\Api\V1\BrandController::class, 'destroy']);
+        // A savings or investment brand's history becomes transfers on an account
+        Route::get('/brands/{id}/move-to-account/preview', [\App\Http\Controllers\Api\V1\BrandController::class, 'moveToAccountPreview'])->whereNumber('id');
+        Route::post('/brands/{id}/move-to-account', [\App\Http\Controllers\Api\V1\BrandController::class, 'moveToAccount'])->whereNumber('id');
         Route::get('/sms', [\App\Http\Controllers\Api\V1\SmsController::class, 'index']);
         Route::post('/sms', [\App\Http\Controllers\Api\V1\SmsController::class, 'store']);
         Route::put('/sms/{id}', [\App\Http\Controllers\Api\V1\SmsController::class, 'update']);

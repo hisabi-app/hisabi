@@ -15,6 +15,7 @@ use App\Domains\AI\Mcp\Tools\UndoChange;
 use App\Domains\AI\Mcp\Tools\UpdateAccount;
 use App\Domains\Brand\Models\Brand;
 use App\Domains\Category\Models\Category;
+use App\Domains\Goal\Models\Goal;
 use App\Domains\Sms\Models\Sms;
 use App\Domains\Transaction\Models\Transaction;
 use Carbon\Carbon;
@@ -423,6 +424,22 @@ class AccountToolsTest extends TestCase
         $this->assertEquals($before, $this->snapshot());
         $this->assertSame($this->everyday->id, $second->fresh()->account_id);
         HisabiServer::tool(ListAccounts::class, [])->assertStructuredContentPath('accounts.0.balance', 4800);
+    }
+
+    public function test_deleting_an_account_takes_it_off_its_goals_and_undo_puts_it_back_on_them(): void
+    {
+        $goal = Goal::factory()->create(['name' => 'Rainy day', 'amount' => 10000, 'starts_on' => '2026-12-01', 'due_on' => '2027-06-30']);
+        $goal->accounts()->attach($this->everyday->id);
+        $before = $this->snapshot();
+
+        $confirmed = HisabiServer::tool(ConfirmDelete::class, ['confirmation_id' => $this->askToDelete($this->everyday)])->assertOk();
+
+        $this->assertSame(0, DB::table('goal_account')->count());
+
+        HisabiServer::tool(UndoChange::class, ['group' => $this->value($confirmed, 'change.group')])->assertOk();
+
+        $this->assertEquals($before, $this->snapshot());
+        $this->assertSame([$this->everyday->id], $goal->accounts()->pluck('accounts.id')->all());
     }
 
     public function test_undoing_a_deleted_account_is_refused_once_another_account_has_taken_its_number(): void

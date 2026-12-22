@@ -289,7 +289,7 @@ class AssistantService
 
         if ($goals->isNotEmpty()) {
             $id = $cards->add(AnswerCards::GOALS, ['goals' => GoalResource::collection($goals)->resolve()]);
-            $lines[] = "{$id}: goals (what their categories hold now, all time, against the amount to reach by the day): "
+            $lines[] = "{$id}: goals (what their categories hold now, all time, or their accounts now, against the amount to reach by the day): "
                 . $goals->map(fn (Goal $goal) => sprintf(
                     '%s %s of %s by %s, %s',
                     $goal->name,

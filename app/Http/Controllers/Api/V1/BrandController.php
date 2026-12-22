@@ -9,11 +9,17 @@ use App\Http\Commands\Brand\UpdateBrandCommand\UpdateBrandCommand;
 use App\Http\Commands\Brand\UpdateBrandCommand\UpdateBrandCommandHandler;
 use App\Http\Commands\Brand\DeleteBrandCommand\DeleteBrandCommand;
 use App\Http\Commands\Brand\DeleteBrandCommand\DeleteBrandCommandHandler;
+use App\Http\Commands\Brand\MoveBrandToAccountCommand\MoveBrandToAccountCommand;
+use App\Http\Commands\Brand\MoveBrandToAccountCommand\MoveBrandToAccountCommandHandler;
 use App\Http\Queries\Brand\GetBrandsQuery\GetBrandsQuery;
 use App\Http\Queries\Brand\GetBrandsQuery\GetBrandsQueryHandler;
 use App\Http\Queries\Brand\GetAllBrandsQuery\GetAllBrandsQuery;
 use App\Http\Queries\Brand\GetAllBrandsQuery\GetAllBrandsQueryHandler;
+use App\Http\Queries\Brand\GetMoveToAccountPreviewQuery\GetMoveToAccountPreviewQuery;
+use App\Http\Queries\Brand\GetMoveToAccountPreviewQuery\GetMoveToAccountPreviewQueryHandler;
 use App\Http\Requests\Api\V1\CreateBrandRequest;
+use App\Http\Requests\Api\V1\GetMoveToAccountPreviewRequest;
+use App\Http\Requests\Api\V1\MoveBrandToAccountRequest;
 use App\Http\Requests\Api\V1\UpdateBrandRequest;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -25,7 +31,9 @@ class BrandController extends Controller
         private readonly GetAllBrandsQueryHandler $getAllBrandsQueryHandler,
         private readonly CreateBrandCommandHandler $createBrandCommandHandler,
         private readonly UpdateBrandCommandHandler $updateBrandCommandHandler,
-        private readonly DeleteBrandCommandHandler $deleteBrandCommandHandler
+        private readonly DeleteBrandCommandHandler $deleteBrandCommandHandler,
+        private readonly GetMoveToAccountPreviewQueryHandler $getMoveToAccountPreviewQueryHandler,
+        private readonly MoveBrandToAccountCommandHandler $moveBrandToAccountCommandHandler
     ) {}
 
     public function index(Request $request): JsonResponse
@@ -70,5 +78,28 @@ class BrandController extends Controller
         );
 
         return $this->deleteBrandCommandHandler->handle($command)->toResponse();
+    }
+
+    // What moving a savings or investment brand's transactions into an account would do
+    public function moveToAccountPreview(GetMoveToAccountPreviewRequest $request, int $id): JsonResponse
+    {
+        $query = new GetMoveToAccountPreviewQuery(
+            brandId: $id,
+            accountId: (int) $request->validated('account_id'),
+            other: $request->validated('other'),
+        );
+
+        return $this->getMoveToAccountPreviewQueryHandler->handle($query)->toResponse();
+    }
+
+    public function moveToAccount(MoveBrandToAccountRequest $request, int $id): JsonResponse
+    {
+        $command = new MoveBrandToAccountCommand(
+            brandId: $id,
+            accountId: (int) $request->validated('account_id'),
+            other: $request->validated('other'),
+        );
+
+        return $this->moveBrandToAccountCommandHandler->handle($command)->toResponse();
     }
 }

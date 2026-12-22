@@ -398,9 +398,10 @@ class AccountService
     }
 
     /**
-     * Never cascades: the account's transactions stay, without an account, and its checks go. Returns what changed.
+     * Never cascades: the account's transactions stay, without an account, its checks go, and goals that track it
+     * stop tracking it. Returns what changed (the goal_account rows whole, so an undo can put them back).
      *
-     * @return array{account: Account, transaction_ids: array<int, int>, checks: array<int, array<string, mixed>>}
+     * @return array{account: Account, transaction_ids: array<int, int>, checks: array<int, array<string, mixed>>, goal_account: array<int, array<string, mixed>>}
      */
     public function delete(int $id): array
     {
@@ -413,6 +414,9 @@ class AccountService
         $checks = DB::table('balance_checks')->where('account_id', $id)->orderBy('id')->get()->map(fn ($row) => (array) $row)->all();
         BalanceCheck::query()->where('account_id', $id)->delete();
 
+        $goalAccounts = DB::table('goal_account')->where('account_id', $id)->orderBy('id')->get()->map(fn ($row) => (array) $row)->all();
+        DB::table('goal_account')->where('account_id', $id)->delete();
+
         // Through Eloquent, so the matcher drops the account from its list
         $account->delete();
 
@@ -420,6 +424,7 @@ class AccountService
             'account' => $account,
             'transaction_ids' => $transactionIds,
             'checks' => $checks,
+            'goal_account' => $goalAccounts,
         ];
     }
 

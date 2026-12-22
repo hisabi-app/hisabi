@@ -19,7 +19,8 @@ class CreateGoalCommandHandler
                 amount: (float) $command->data['amount'],
                 startsOn: $command->data['starts_on'],
                 dueOn: $command->data['due_on'],
-                categoryIds: $command->data['category_ids'],
+                categoryIds: $command->data['category_ids'] ?? [],
+                accountIds: $command->data['account_ids'] ?? [],
             );
 
             return new CreateGoalCommandResponse($goal);

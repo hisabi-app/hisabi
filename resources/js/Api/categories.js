@@ -1,5 +1,16 @@
 import { getCsrfToken } from './common.js';
 
+// A refused save, in the server's words when it gave a reason (a 422's first error), e.g. a Savings category once accounts exist
+const refusal = async (response) => {
+    const result = await response.json().catch(() => ({}));
+    const first = Object.values(result.errors ?? {})[0];
+    const reason = response.status === 422 ? ((Array.isArray(first) ? first[0] : null) ?? result.message) : null;
+    const error = new Error(reason || `HTTP error! status: ${response.status}`);
+    error.reason = reason ?? null;
+
+    return error;
+};
+
 export const getAllCategories = async () => {
     const response = await fetch('/api/v1/categories/all', {
         method: 'GET',
@@ -31,7 +42,7 @@ export const createCategory = async ({name, type, color, icon}) => {
     });
 
     if (!response.ok) {
-        throw new Error(`HTTP error! status: ${response.status}`);
+        throw await refusal(response);
     }
 
     const result = await response.json();
@@ -59,7 +70,7 @@ export const updateCategory = async ({id, name, type, color, icon}) => {
     });
 
     if (!response.ok) {
-        throw new Error(`HTTP error! status: ${response.status}`);
+        throw await refusal(response);
     }
 
     const result = await response.json();

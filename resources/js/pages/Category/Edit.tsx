@@ -1,31 +1,37 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState } from 'react';
 
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Button } from '@/components/ui/button';
 import { LongPressButton } from '@/components/ui/long-press-button';
-import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { updateCategory, deleteCategory } from "../../Api";
-import {
-    Dialog,
-    DialogContent,
-    DialogHeader,
-    DialogTitle,
-} from '@/components/ui/dialog';
+import { updateCategory, deleteCategory } from '../../Api';
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { getCategoryIcon } from '@/Utils/categoryIcons';
 import { IconColorSelector } from '@/components/ui/icon-color-selector';
 import { PencilSimple } from '@phosphor-icons/react';
+import CategoryTypeField from './CategoryType';
 
-export default function Edit({ category, onUpdate, onDelete, onClose }) {
+interface EditProps {
+    category: any;
+    onUpdate: (category: any) => void;
+    onDelete: (category: any) => void;
+    onClose: () => void;
+    // An open account exists: a Savings or Investment category keeps its type, or becomes Expenses or Income
+    hasAccounts?: boolean;
+}
+
+export default function Edit({ category, onUpdate, onDelete, onClose, hasAccounts = false }: EditProps) {
     const [name, setName] = useState('');
     const [type, setType] = useState('');
     const [color, setColor] = useState('gray');
     const [icon, setIcon] = useState('wallet');
+    const [error, setError] = useState<string | null>(null);
     const [showIconColorSelector, setShowIconColorSelector] = useState(false);
 
     useEffect(() => {
         if (!category) return;
 
+        setError(null);
         setName(category.name);
         setType(category.type);
         setColor(category.color);
@@ -36,18 +42,19 @@ export default function Edit({ category, onUpdate, onDelete, onClose }) {
         if (!category) return;
 
         const categoryId = category.id;
+        setError(null);
         updateCategory({
             id: categoryId,
             name,
             type,
             color,
-            icon
+            icon,
         })
             .then(({ data }) => {
                 onUpdate(data.updateCategory);
                 onClose();
             })
-            .catch(console.error);
+            .catch((reason: { reason?: string | null }) => setError(reason?.reason ?? "Couldn't save the category. Try again."));
     };
 
     const brandCount = category?.brandsCount ?? 0;
@@ -95,9 +102,7 @@ export default function Edit({ category, onUpdate, onDelete, onClose }) {
                             </div>
 
                             <div>
-                                <Label htmlFor="category-name">
-                                    Name
-                                </Label>
+                                <Label htmlFor="category-name">Name</Label>
                                 <div className="relative mt-1">
                                     <Input
                                         id="category-name"
@@ -110,29 +115,15 @@ export default function Edit({ category, onUpdate, onDelete, onClose }) {
                                 </div>
                             </div>
 
-                            <div>
-                                <Label htmlFor="type">
-                                    Type
-                                </Label>
-                                <Tabs value={type} onValueChange={setType} className="mt-1">
-                                    <TabsList className="grid w-full grid-cols-4">
-                                        <TabsTrigger value="EXPENSES">Expenses</TabsTrigger>
-                                        <TabsTrigger value="INCOME">Income</TabsTrigger>
-                                        <TabsTrigger value="SAVINGS">Savings</TabsTrigger>
-                                        <TabsTrigger value="INVESTMENT">Investment</TabsTrigger>
-                                    </TabsList>
-                                </Tabs>
-                            </div>
+                            <CategoryTypeField value={type} onChange={setType} hasAccounts={hasAccounts} current={category.type} />
+
+                            {error && <p className="text-sm text-destructive">{error}</p>}
 
                             {deleteNote && <p className="text-[12.5px] text-muted-foreground">{deleteNote}</p>}
 
                             <div className="flex items-center justify-end pt-2 gap-2">
-                                <LongPressButton onLongPress={handleDelete}>
-                                    Hold to Delete
-                                </LongPressButton>
-                                <Button onClick={handleUpdate}>
-                                    Update
-                                </Button>
+                                <LongPressButton onLongPress={handleDelete}>Hold to Delete</LongPressButton>
+                                <Button onClick={handleUpdate}>Update</Button>
                             </div>
                         </div>
                     )}
@@ -146,7 +137,7 @@ export default function Edit({ category, onUpdate, onDelete, onClose }) {
                 selectedColor={color}
                 onIconChange={setIcon}
                 onColorChange={setColor}
-                onSave={() => { }}
+                onSave={() => {}}
             />
         </>
     );

@@ -345,8 +345,8 @@ class HomeService
             ];
         }
 
-        // Money put aside this month
-        $savedTotal = $this->ledger->total(Category::SAVINGS, [$monthStart, $now]);
+        // Money put aside this month: at Savings categories, and moved into savings accounts (net, in the main currency)
+        $savedTotal = $this->ledger->putAside(Category::SAVINGS, [$monthStart, $now]);
 
         if ($savedTotal > 0) {
             $latest = $this->ledger->ofType(Category::SAVINGS)
@@ -354,11 +354,16 @@ class HomeService
                 ->with('brand.category')
                 ->orderByDesc('created_at')
                 ->first();
+            $moved = $this->ledger->lastMovedInto(Account::SAVINGS, [$monthStart, $now]);
+            // Last put aside: the later of the two; account is where, when that was a move into a savings account
+            $intoAccount = $moved !== null && ($latest === null || $moved['at'] > $latest->created_at->format('Y-m-d H:i:s'));
+
             $insights[] = [
                 'kind' => 'saved',
                 'category' => $this->categorySummary($latest?->brand?->category),
+                'account' => $intoAccount ? $moved['account'] : null,
                 'total' => $savedTotal,
-                'last_at' => $latest?->created_at?->format('Y-m-d'),
+                'last_at' => $intoAccount ? substr($moved['at'], 0, 10) : $latest?->created_at?->format('Y-m-d'),
             ];
         }
 

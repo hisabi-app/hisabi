@@ -31,6 +31,7 @@ use App\Domains\AI\Mcp\Tools\ListChanges;
 use App\Domains\AI\Mcp\Tools\LinkTransfer;
 use App\Domains\AI\Mcp\Tools\ListSms;
 use App\Domains\AI\Mcp\Tools\MergeBrands;
+use App\Domains\AI\Mcp\Tools\MoveBrandToAccount;
 use App\Domains\AI\Mcp\Tools\Overview;
 use App\Domains\AI\Mcp\Tools\PreviewImport;
 use App\Domains\AI\Mcp\Tools\SettleTransfer;
@@ -51,10 +52,11 @@ use Laravel\Mcp\Server\Attributes\Version;
 /**
  * Hisabi for AI apps (Claude, ChatGPT and others) at /mcp. Ask (reading) for every connection; Record (adding,
  * changing and deleting transactions, adding SMS, undoing a change), Plan (creating, changing and deleting
- * budgets), Tidy (sorting, renaming, merging and deleting brands and categories), Accounts (adding, changing,
- * closing and deleting accounts, and setting their balances), Transfers (adding, linking, unlinking, settling,
- * dismissing and deleting money moved between accounts) and Import (adding a statement's lines that aren't in
- * Hisabi yet, on its account) only for one approved for "See and change".
+ * budgets), Tidy (sorting, renaming, merging and deleting brands and categories, and moving a savings or investment
+ * brand's history into an account), Accounts (adding, changing, closing and deleting accounts, and setting their
+ * balances), Transfers (adding, linking, unlinking, settling, dismissing and deleting money moved between accounts)
+ * and Import (adding a statement's lines that aren't in Hisabi yet, on its account) only for one approved for "See
+ * and change".
  */
 #[Name('Hisabi')]
 #[Version('1.0.0')]
@@ -96,6 +98,7 @@ class HisabiServer extends Server
         CreateCategory::class,
         UpdateCategory::class,
         DeleteCategory::class,
+        MoveBrandToAccount::class,
         // Accounts: mcp:write
         CreateAccount::class,
         UpdateAccount::class,
@@ -126,7 +129,7 @@ class HisabiServer extends Server
         Start with overview for a question like "how am I doing?": it gives what Hisabi's home shows, this month's spending against the same point last month and what's waiting for the owner (Needs you).
 
         - Amounts are plain numbers in {$currency}, the owner's currency, and always positive: whether money is spent or earned comes from the brand's category. A refund (money in at a spending brand) or its mirror (money out at an income, savings or investment brand) is stored negative on that brand instead, so its category's total nets it rather than counting it twice; the account itself still moves by the full amount either way.
-        - Only expenses count as spending. Savings and investment are money put aside: neither spending nor income.
+        - Only expenses count as spending. Savings and investment are money put aside: neither spending nor income. Once the owner has accounts, money put aside is a transfer into a savings or investment account, and new categories are expenses or income only; move_brand_to_account turns an older savings or investment brand's transactions into transfers on an account.
         - An account's balance is as its bank shows it: what it holds, or for a card or a loan what's owed. Once an account counts toward net worth, net worth, cash, savings and investments come from the accounts' balances.
         - An account can be in another currency than {$currency} (list_accounts says each one's): its balance, and the amounts of transactions on it, are in that currency (such a row says account_currency, with amount_main in {$currency}). Every total, net worth included, is in {$currency}, each at its day's rate; an account whose currency has no rate yet is left out until the owner types one in Settings.
         - Money moved between two of the owner's accounts is a transfer: two transactions, one leaving an account and one arriving on the other (its sides, or legs), with no brand ("Transfer"), never spending or income. Paying a credit card or a loan is a transfer into it (a card payment: the spending was counted when the card was used). find_transactions with kind transfer lists them, each with its transfer: the accounts it went from and to, its other side, and whether it's still waiting for that side or to an account the owner doesn't track.
