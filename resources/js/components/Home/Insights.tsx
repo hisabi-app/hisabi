@@ -7,6 +7,14 @@ import { money } from '@/components/Wallet/format';
 import { shortDate } from './dates';
 import type { Insight } from './types';
 
+// Where an insight leads: its brand's or category's transactions, or for savings moved into an account, that account
+export const insightHref = (insight: Insight): string => {
+    if (insight.kind === 'top_brand') return `/transactions?brand=${insight.brand.id}`;
+    if (insight.kind === 'saved' && !insight.category && insight.account) return `/accounts/${insight.account.id}`;
+
+    return `/transactions?category=${insight.category?.id}`;
+};
+
 function describe(insight: Insight): { title: React.ReactNode; detail: string; href: string } {
     switch (insight.kind) {
         case 'top_brand':
@@ -17,7 +25,7 @@ function describe(insight: Insight): { title: React.ReactNode; detail: string; h
                     </>
                 ),
                 detail: `${money(insight.total)} across ${insight.count} purchases`,
-                href: `/transactions?brand=${insight.brand.id}`,
+                href: insightHref(insight),
             };
         case 'category_up':
             return {
@@ -27,7 +35,7 @@ function describe(insight: Insight): { title: React.ReactNode; detail: string; h
                     </>
                 ),
                 detail: `${money(insight.difference)} more than this time last month`,
-                href: `/transactions?category=${insight.category?.id}`,
+                href: insightHref(insight),
             };
         case 'saved':
             return {
@@ -37,7 +45,7 @@ function describe(insight: Insight): { title: React.ReactNode; detail: string; h
                     </>
                 ),
                 detail: insight.last_at ? `Last put aside on ${shortDate(insight.last_at)}` : 'Put aside this month',
-                href: `/transactions?category=${insight.category?.id}`,
+                href: insightHref(insight),
             };
     }
 }

@@ -2,6 +2,7 @@
 
 namespace App\Domains\Goal\Models;
 
+use App\Domains\Account\Models\Account;
 use App\Domains\Category\Models\Category;
 use Carbon\Carbon;
 use Database\Factories\GoalFactory;
@@ -14,6 +15,10 @@ use LogicException;
  * A total to reach in some categories by a day: "50,000 in Savings by 31 Mar", "20,000 paid toward the car loan by June".
  * What the categories held before the goal started counts too, so progress is their all-time total, and the pace runs
  * from what they held on the first day to the goal's amount on its last.
+ *
+ * Or in some accounts instead (never both): "50,000 in Rainy day by 31 Mar". Progress is then what they hold now, in
+ * the main currency (a debt counts as its negative, so paying it down is progress), and the pace runs from what they
+ * held at the end of the first day.
  */
 class Goal extends Model
 {
@@ -37,7 +42,7 @@ class Goal extends Model
         'due_on' => 'date',
     ];
 
-    // Set by GoalService, which adds up every goal's categories at once
+    // Set by GoalService, which adds up every goal's categories (or accounts) at once
     private ?float $progress = null;
     private ?float $startBalance = null;
 
@@ -51,6 +56,17 @@ class Goal extends Model
         return $this->belongsToMany(Category::class, 'goal_category')->withTimestamps();
     }
 
+    public function accounts(): BelongsToMany
+    {
+        return $this->belongsToMany(Account::class, 'goal_account')->withTimestamps();
+    }
+
+    // Whether it tracks accounts rather than categories (load accounts first)
+    public function tracksAccounts(): bool
+    {
+        return $this->accounts->isNotEmpty();
+    }
+
     public function setProgress(float $progress, float $startBalance): void
     {
         $this->progress = $progress;
@@ -58,7 +74,7 @@ class Goal extends Model
     }
 
     /**
-     * What the goal's categories hold now, all time.
+     * What the goal's categories hold now, all time (or its accounts now, in the main currency).
      */
     public function progress(): float
     {
@@ -66,7 +82,7 @@ class Goal extends Model
     }
 
     /**
-     * What they held before the goal's first day.
+     * What they held before the goal's first day (accounts: at the end of it).
      */
     public function startBalance(): float
     {

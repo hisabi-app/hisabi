@@ -18,8 +18,10 @@ use Laravel\Mcp\Server\Tools\Annotations\IsDestructive;
 #[Description(
     'Creates a category, as the app\'s category dialog does: a name no other category has, its type (expenses, income, savings or '
     . 'investment: what the money of its brands counts as; only expenses count as spending), and a color and icon from the dialog\'s '
-    . '(gray and wallet when not given). It starts with no brands: categorize_brands puts brands in it. The change is logged and can '
-    . 'be undone with undo_change.'
+    . '(gray and wallet when not given). It starts with no brands: categorize_brands puts brands in it. Once the owner has an open '
+    . 'account, a new category is expenses or income only: money put aside goes to a savings or investment account then (a transfer '
+    . 'into it; move_brand_to_account moves a savings or investment brand\'s history there). The change is logged and can be undone '
+    . 'with undo_change.'
 )]
 #[IsDestructive(false)]
 class CreateCategory extends TidyTool

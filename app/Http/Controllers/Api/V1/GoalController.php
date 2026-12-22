@@ -44,7 +44,8 @@ class GoalController extends Controller
     public function balance(GetGoalBalanceRequest $request): JsonResponse
     {
         $query = new GetGoalBalanceQuery(
-            categoryIds: array_map('intval', $request->validated('category_ids'))
+            categoryIds: array_map('intval', $request->validated('category_ids') ?? []),
+            accountIds: array_map('intval', $request->validated('account_ids') ?? []),
         );
 
         return $this->getGoalBalanceQueryHandler->handle($query)->toResponse();

@@ -20,6 +20,7 @@ class UpdateGoalCommandHandler
                 amount: isset($command->data['amount']) ? (float) $command->data['amount'] : null,
                 dueOn: $command->data['due_on'] ?? null,
                 categoryIds: $command->data['category_ids'] ?? null,
+                accountIds: $command->data['account_ids'] ?? null,
             );
 
             return new UpdateGoalCommandResponse($goal);

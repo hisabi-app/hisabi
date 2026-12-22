@@ -19,8 +19,18 @@ class UpdateGoalRequest extends FormRequest
             'name' => 'sometimes|required|string|max:255',
             'amount' => 'sometimes|required|numeric|gt:0|lt:1000000000000|decimal:0,3',
             'due_on' => 'sometimes|required|date_format:Y-m-d',
-            'category_ids' => 'sometimes|required|array|min:1',
+            // Either replaces what the goal tracks: categories, or accounts, never both
+            'category_ids' => 'sometimes|required|prohibits:account_ids|array|min:1',
             'category_ids.*' => 'integer|distinct|exists:categories,id',
+            'account_ids' => 'sometimes|required|array|min:1',
+            'account_ids.*' => 'integer|distinct|exists:accounts,id',
+        ];
+    }
+
+    public function messages(): array
+    {
+        return [
+            'category_ids.prohibits' => 'A goal tracks categories or accounts, not both.',
         ];
     }
 

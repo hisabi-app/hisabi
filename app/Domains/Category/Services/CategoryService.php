@@ -2,15 +2,20 @@
 
 namespace App\Domains\Category\Services;
 
+use App\Domains\Account\Models\Account;
 use App\Domains\Brand\Models\Brand;
 use App\Domains\Category\Models\Category;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 use Spatie\QueryBuilder\QueryBuilder;
 use Spatie\QueryBuilder\AllowedFilter;
 
 class CategoryService
 {
+    // Money put aside is an account once accounts exist (a transfer into it), so these types take no new categories then
+    public const ACCOUNT_TYPES = [Category::SAVINGS, Category::INVESTMENT];
+
     public function getAll(): Collection
     {
         return QueryBuilder::for(Category::class)
@@ -26,8 +31,16 @@ class CategoryService
             ->get();
     }
 
+    /**
+     * A new category. Once an open account exists, never a Savings or Investment one (422 on type): money put aside is
+     * a transfer into a savings or investment account then.
+     */
     public function create(string $name, string $type, string $color, string $icon): Category
     {
+        if (in_array($type, self::ACCOUNT_TYPES, true) && $this->hasOpenAccount()) {
+            throw ValidationException::withMessages(['type' => 'Use a savings or investment account instead.']);
+        }
+
         return Category::create([
             'name' => $name,
             'type' => $type,
@@ -37,11 +50,17 @@ class CategoryService
     }
 
     /**
-     * Changes only what's given: null leaves a field as it is.
+     * Changes only what's given: null leaves a field as it is. Once an open account exists, a category becomes Savings
+     * or Investment only if it's that already (422 on type): an existing one keeps working, and can become Income or
+     * Expenses.
      */
     public function update(int $id, ?string $name = null, ?string $type = null, ?string $color = null, ?string $icon = null): Category
     {
         $category = Category::findOrFail($id);
+
+        if ($type !== null && $type !== $category->type && in_array($type, self::ACCOUNT_TYPES, true) && $this->hasOpenAccount()) {
+            throw ValidationException::withMessages(['type' => 'Savings and investments are accounts now: this category can become income or expenses only.']);
+        }
 
         $category->update(array_filter([
             'name' => $name,
@@ -51,6 +70,12 @@ class CategoryService
         ], fn ($value) => $value !== null));
 
         return $category;
+    }
+
+    // Whether new Savings and Investment categories are off: an open account exists
+    public function hasOpenAccount(): bool
+    {
+        return Account::query()->open()->exists();
     }
 
     /**

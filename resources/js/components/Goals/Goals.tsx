@@ -11,7 +11,7 @@ import { categoryColor } from '@/components/Wallet/categoryColor';
 import { amount } from '@/components/Wallet/format';
 import { deleteGoal } from '@/Api/goals';
 import GoalDetail from './GoalDetail';
-import { type Goal, dueLabel, goalPercentage, goalStatusClass, goalStatusText, pacePercentage } from '@/Utils/goals';
+import { type Goal, dueLabel, goalPercentage, goalStatusClass, goalStatusText, pacePercentage, tracksAccounts } from '@/Utils/goals';
 
 interface GoalsProps {
     goals: Goal[];
@@ -170,7 +170,9 @@ function DeleteGoalDialog({ goal, onClose, onDeleted }: { goal: Goal | null; onC
             <DialogContent>
                 <DialogHeader>
                     <DialogTitle>Delete {shown?.name}?</DialogTitle>
-                    <DialogDescription>Your categories and transactions stay as they are.</DialogDescription>
+                    <DialogDescription>
+                        Your {shown && tracksAccounts(shown) ? 'accounts' : 'categories'} and transactions stay as they are.
+                    </DialogDescription>
                 </DialogHeader>
 
                 {error && <p className="text-sm text-destructive">Couldn't delete the goal. Try again.</p>}

@@ -12,9 +12,16 @@ import TransactionRow from '@/components/Home/TransactionRow';
 import { getGoalDetail } from '@/Api/goals';
 import { getAppCurrency } from '@/Utils';
 import GoalChart from './GoalChart';
-import { type Goal, type GoalDetail as Detail, goalStatusClass, goalStatusText } from '@/Utils/goals';
+import { type Goal, type GoalDetail as Detail, goalSources, goalStatusClass, goalStatusText, tracksAccounts } from '@/Utils/goals';
 
-// A goal in full: what its categories hold against its amount, the line they've climbed, and what counted since it started
+// "Nothing on this account since the goal started."
+const nothingSince = (goal: Goal): string => {
+    if (tracksAccounts(goal)) return `Nothing on ${goal.accounts?.length === 1 ? 'this account' : 'these accounts'} since the goal started.`;
+
+    return `Nothing in ${goal.categories.length === 1 ? 'this category' : 'these categories'} since the goal started.`;
+};
+
+// A goal in full: what its categories (or accounts) hold against its amount, the line they've climbed, and what counted since it started
 // Without onEdit (opened from the home) it links to the Budgets page, where goals are changed
 export default function GoalDetail({ id, onEdit }: { id: number; onEdit?: (goal: Goal) => void }) {
     const [data, setData] = useState<Detail | null>(null);
@@ -59,13 +66,14 @@ export default function GoalDetail({ id, onEdit }: { id: number; onEdit?: (goal:
     return (
         <div className="grid gap-6 p-5 pt-[18px]">
             <SheetTitle className="flex items-center gap-2.5 pr-10 text-xl font-bold tracking-[-0.02em]">
-                <Tile color={goal.color} icon={goal.icon} />
+                {/* A goal over accounts has no category look: the wallet on grey, as in the goals list */}
+                <Tile color={goal.color} icon={goal.icon ?? 'wallet'} />
                 {goal.name}
             </SheetTitle>
 
             <div className="rise">
                 <p className="font-medium text-muted-foreground">
-                    {goal.categories.map((category) => category.name).join(', ')} · by {format(parseISO(goal.due_on), 'd MMM yyyy')}
+                    {goalSources(goal)} · by {format(parseISO(goal.due_on), 'd MMM yyyy')}
                 </p>
                 <p className="mt-0.5 text-[34px] leading-[1.1] font-bold tracking-[-0.03em] font-rounded">
                     <CountUp value={toAmount(goal.progress)} format={(value) => amount(value)} />
@@ -83,7 +91,7 @@ export default function GoalDetail({ id, onEdit }: { id: number; onEdit?: (goal:
             <section className="rise" style={{ '--i': 2 } as React.CSSProperties}>
                 <h3 className="mb-1 text-[13px] font-bold">Since {format(parseISO(goal.starts_on), 'd MMM yyyy')}</h3>
                 {transactions.length === 0 ? (
-                    <p className="py-2 text-muted-foreground">Nothing in {goal.categories.length === 1 ? 'this category' : 'these categories'} since the goal started.</p>
+                    <p className="py-2 text-muted-foreground">{nothingSince(goal)}</p>
                 ) : (
                     <div className="divide-y">
                         {transactions.map((transaction) => (

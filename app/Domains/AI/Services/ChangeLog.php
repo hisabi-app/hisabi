@@ -30,14 +30,14 @@ class ChangeLog
         'brands' => [['transactions', 'brand_id']],
         'categories' => [['brands', 'category_id'], ['budget_category', 'category_id'], ['goal_category', 'category_id']],
         'budgets' => [['budget_category', 'budget_id']],
-        'accounts' => [['transactions', 'account_id'], ['balance_checks', 'account_id']],
+        'accounts' => [['transactions', 'account_id'], ['balance_checks', 'account_id'], ['goal_account', 'account_id']],
         // A balance check read from an SMS since points at it
         'sms' => [['balance_checks', 'sms_id']],
     ];
 
     // Rows a change created are removed children first, so their parents are free to go (a check read from an SMS
     // before the SMS, whose delete would empty its sms_id)
-    private const REMOVAL_ORDER = ['balance_checks', 'sms', 'transfers', 'transfer_dismissals', 'budget_category', 'goal_category', 'transactions', 'budgets', 'brands', 'categories', 'accounts'];
+    private const REMOVAL_ORDER = ['balance_checks', 'sms', 'transfers', 'transfer_dismissals', 'budget_category', 'goal_category', 'goal_account', 'transactions', 'budgets', 'brands', 'categories', 'accounts'];
 
     // What each table's rows point at: undo refuses rather than bring a row back, or leave one,
     // pointing at a parent that's gone (no foreign key enforces this at the database level)
@@ -47,6 +47,7 @@ class ChangeLog
         'sms' => ['transaction_id' => 'transactions'],
         'budget_category' => ['budget_id' => 'budgets', 'category_id' => 'categories'],
         'goal_category' => ['goal_id' => 'goals', 'category_id' => 'categories'],
+        'goal_account' => ['goal_id' => 'goals', 'account_id' => 'accounts'],
         'balance_checks' => ['account_id' => 'accounts', 'transaction_id' => 'transactions', 'sms_id' => 'sms'],
         'transfers' => ['out_transaction_id' => 'transactions', 'in_transaction_id' => 'transactions'],
         'transfer_dismissals' => ['out_transaction_id' => 'transactions', 'in_transaction_id' => 'transactions'],
@@ -78,6 +79,7 @@ class ChangeLog
     private const SAME_ROW = [
         'budget_category' => ['budget_id', 'category_id'],
         'goal_category' => ['goal_id', 'category_id'],
+        'goal_account' => ['goal_id', 'account_id'],
     ];
 
     /**
@@ -142,6 +144,10 @@ class ChangeLog
                 ->orderByDesc('id')
                 ->get();
 
+            // The transfers this change made, which go when it's undone: a transaction it turned into a leg of one of
+            // them may go back to being an ordinary one, but not a leg of a transfer made since
+            $transfers = $this->createdIds($rows, 'transfers');
+
             // Updates, deletes and column changes go back in reverse order, then deleted plain rows come back
             // (after the models, so the parents they point at, like a budget, are back first), then created rows are removed
             $written = [];
@@ -150,6 +156,7 @@ class ChangeLog
                     'updated' => $this->undoUpdate($row),
                     'deleted' => $this->undoDelete($row),
                     'column-changed' => $this->undoColumnChange($row),
+                    'rows-changed' => $this->undoRowsChanged($row, $transfers),
                 });
             }
 
@@ -310,6 +317,115 @@ class ChangeLog
         }
 
         return array_map(fn ($id) => ['table' => $model->getTable(), 'id' => $id], array_keys($from));
+    }
+
+    /**
+     * Rows of one model a change wrote with a query (ChangeRecorder::rowsChanged()), each back to what it was, unless one
+     * has changed since (or gone), would point at a parent that's gone, or, for a transaction going back to an ordinary
+     * one, is a leg of a transfer this change didn't make (one linked since), or has a balance check on another account
+     * than the one it goes back to (read since). Rows with the same old values go back in one UPDATE.
+     *
+     * @param  array<int, int>  $transfers  the transfers this change made, which go too
+     */
+    private function undoRowsChanged(Activity $row, array $transfers): array
+    {
+        $model = $this->model($row->getProperty('model'));
+        $table = $model->getTable();
+        $key = $model->getKeyName();
+        $changes = collect($row->getProperty('rows'))->mapWithKeys(fn (array $change, $id) => [(int) $id => $change]);
+        $current = DB::table($table)->whereIn($key, $changes->keys()->all())->get()->keyBy(fn ($found) => (int) $found->{$key});
+
+        foreach ($changes as $id => $change) {
+            $now = $current->get($id) ?? throw new CannotUndoChange($this->name($model, $id).' has been deleted since.');
+            $this->assertUnchanged($this->name($model, $id), $now, $change['new']);
+        }
+
+        $old = $changes->map(fn (array $change, int $id) => [...$change['old'], 'id' => $id])->values()->all();
+        $this->assertHaveParents($table, $old, self::FOREIGN_KEYS[$table] ?? []);
+
+        if ($table === 'transactions') {
+            $this->assertOffNewTransfers($model, $changes, $transfers);
+            $this->assertNoChecksElsewhere($model, $changes);
+        }
+
+        $idsByOld = [];
+        foreach ($changes as $id => $change) {
+            $idsByOld[json_encode($change['old'])][] = $id;
+        }
+
+        foreach ($idsByOld as $values => $ids) {
+            DB::table($table)->whereIn($key, $ids)->update(json_decode($values, true));
+        }
+
+        return $changes->keys()->map(fn (int $id) => ['table' => $table, 'id' => $id])->all();
+    }
+
+    /**
+     * Refuses when a transaction going back to an ordinary one is a leg of a transfer other than one in $transfers
+     * (which this change made, and which goes too).
+     *
+     * @param  Collection<int, array{old: array<string, mixed>, new: array<string, mixed>}>  $changes
+     * @param  array<int, int>  $transfers
+     */
+    private function assertOffNewTransfers(Model $model, Collection $changes, array $transfers): void
+    {
+        $ids = $changes->filter(fn (array $change) => ($change['old']['kind'] ?? null) === 'standard')->keys()->all();
+
+        if ($ids === []) {
+            return;
+        }
+
+        $other = DB::table('transfers')
+            ->where(fn ($query) => $query->whereIn('out_transaction_id', $ids)->orWhereIn('in_transaction_id', $ids))
+            ->whereNotIn('id', $transfers)
+            ->first();
+
+        if ($other) {
+            $id = in_array((int) $other->out_transaction_id, $ids, true) ? (int) $other->out_transaction_id : (int) $other->in_transaction_id;
+
+            throw new CannotUndoChange($this->name($model, $id).' is part of a transfer made since.');
+        }
+    }
+
+    /**
+     * Refuses when a transaction going back to another account (or to none) has a balance check on an account other
+     * than that one: read from its SMS since it moved, it would be left pointing at a transaction that isn't there.
+     *
+     * @param  Collection<int, array{old: array<string, mixed>, new: array<string, mixed>}>  $changes
+     */
+    private function assertNoChecksElsewhere(Model $model, Collection $changes): void
+    {
+        $moved = $changes->filter(fn (array $change) => array_key_exists('account_id', $change['old']));
+
+        if ($moved->isEmpty()) {
+            return;
+        }
+
+        $checks = DB::table('balance_checks')->whereIn('transaction_id', $moved->keys()->all())->get(['transaction_id', 'account_id']);
+
+        foreach ($checks as $check) {
+            $back = $moved[(int) $check->transaction_id]['old']['account_id'];
+
+            if ($back === null || (int) $back !== (int) $check->account_id) {
+                throw new CannotUndoChange($this->name($model, $check->transaction_id).' has a balance check read since.');
+            }
+        }
+    }
+
+    /**
+     * The ids of the rows of $table a change created, as models (created) or plain rows (rows-created).
+     *
+     * @return array<int, int>
+     */
+    private function createdIds(Collection $rows, string $table): array
+    {
+        return $rows->whereIn('event', ['created', 'rows-created'])->flatMap(function (Activity $row) use ($table) {
+            if ($row->event === 'rows-created') {
+                return $row->getProperty('table') === $table ? array_column($row->getProperty('rows'), 'id') : [];
+            }
+
+            return $this->model($row->subject_type)->getTable() === $table ? [$row->subject_id] : [];
+        })->map(fn ($id) => (int) $id)->values()->all();
     }
 
     // Model rows (created) and plain rows (rows-created) alike, children first

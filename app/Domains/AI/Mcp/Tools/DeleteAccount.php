@@ -23,7 +23,8 @@ use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 #[Description(
     'The first of two steps to delete an account, given by its id (from list_accounts) or name. It deletes nothing: it answers with what '
     . 'would go and a confirmation id. Ask the person; only if they agree, call confirm_delete with that id. Its transactions stay, on no '
-    . 'account (Needs you lists them, and they count in spending and income as before), and its balance checks go. To stop using an '
+    . 'account (Needs you lists them, and they count in spending and income as before), its balance checks go, and goals that track it '
+    . 'stop tracking it. To stop using an '
     . 'account but keep its history, use close_account instead. The id works once, within ' . PendingDeletes::MINUTES . ' minutes.'
 )]
 // Nothing changes until confirm_delete, which is the step an app should ask about
@@ -66,8 +67,8 @@ class DeleteAccount extends AccountTool implements ConfirmsDelete
 
     /**
      * Deletes the account, if it's still what the person agreed to delete. Its row is read whole first; AccountService::delete()
-     * leaves its transactions on no account and returns its checks whole, so undo brings the account back with its id, puts
-     * every transaction back on it and its checks back with theirs.
+     * leaves its transactions on no account and returns its checks and goal_account rows whole, so undo brings the account back
+     * with its id, puts every transaction back on it, its checks back with theirs and it back on its goals.
      */
     public function confirm(int $id, string $what, ChangeRecorder $change): array
     {
@@ -87,6 +88,7 @@ class DeleteAccount extends AccountTool implements ConfirmsDelete
         $this->recordStamps($change, Transaction::class, array_intersect_key($stamps, array_flip($deleted['transaction_ids'])));
         // Back after the account, which they belong to
         $change->rowsDeleted('balance_checks', $deleted['checks']);
+        $change->rowsDeleted('goal_account', $deleted['goal_account']);
         // Last, so undo brings the account back before it puts its transactions on it again
         $change->deleted($row);
 

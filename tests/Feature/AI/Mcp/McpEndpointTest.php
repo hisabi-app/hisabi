@@ -32,6 +32,7 @@ use App\Domains\AI\Mcp\Tools\ListCategories;
 use App\Domains\AI\Mcp\Tools\ListChanges;
 use App\Domains\AI\Mcp\Tools\ListSms;
 use App\Domains\AI\Mcp\Tools\MergeBrands;
+use App\Domains\AI\Mcp\Tools\MoveBrandToAccount;
 use App\Domains\AI\Mcp\Tools\Overview;
 use App\Domains\AI\Mcp\Tools\PreviewImport;
 use App\Domains\AI\Mcp\Tools\SettleTransfer;
@@ -76,6 +77,7 @@ class McpEndpointTest extends TestCase
         'add_transaction', 'update_transaction', 'delete_transaction', 'confirm_delete', 'add_sms',
         'create_budget', 'update_budget', 'delete_budget',
         'categorize_brands', 'update_brand', 'merge_brands', 'delete_brand', 'create_category', 'update_category', 'delete_category',
+        'move_brand_to_account',
         'create_account', 'update_account', 'close_account', 'add_balance_check', 'delete_account',
         'add_transfer', 'link_transfer', 'unlink_transfer', 'settle_transfer', 'dismiss_transfer', 'delete_transfer',
         'preview_import', 'apply_import',
@@ -111,7 +113,7 @@ class McpEndpointTest extends TestCase
             AddTransaction::class, UpdateTransaction::class, DeleteTransaction::class, ConfirmDelete::class, AddSms::class,
             CreateBudget::class, UpdateBudget::class, DeleteBudget::class, UndoChange::class,
             CategorizeBrands::class, UpdateBrand::class, MergeBrands::class, DeleteBrand::class,
-            CreateCategory::class, UpdateCategory::class, DeleteCategory::class,
+            CreateCategory::class, UpdateCategory::class, DeleteCategory::class, MoveBrandToAccount::class,
             CreateAccount::class, UpdateAccount::class, CloseAccount::class, AddBalanceCheck::class, DeleteAccount::class,
             AddTransfer::class, LinkTransfer::class, UnlinkTransfer::class, SettleTransfer::class, DismissTransfer::class, DeleteTransfer::class,
             PreviewImport::class, ApplyImport::class,
@@ -228,6 +230,7 @@ class McpEndpointTest extends TestCase
         $this->assertSame(['destructiveHint' => false], $annotations['update_brand']);
         $this->assertSame(['destructiveHint' => false], $annotations['create_category']);
         $this->assertSame(['destructiveHint' => false], $annotations['update_category']);
+        $this->assertSame(['destructiveHint' => false], $annotations['move_brand_to_account']);
         // Merges and deletes only happen once confirmed
         $this->assertSame(['readOnlyHint' => true], $annotations['merge_brands']);
         $this->assertSame(['readOnlyHint' => true], $annotations['delete_brand']);

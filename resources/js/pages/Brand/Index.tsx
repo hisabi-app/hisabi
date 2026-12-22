@@ -1,11 +1,14 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Head, Link } from '@inertiajs/react';
+import { Head, Link, router } from '@inertiajs/react';
 import { debounce } from 'lodash';
 import { CaretRightIcon, MagnifyingGlassIcon, PlusIcon } from '@phosphor-icons/react';
 
 import Authenticated from '@/Layouts/Authenticated';
 import Edit from './Edit';
 import Create from './Create';
+import MoveBrandSheet, { canMoveToAccount, type MovableBrand } from '@/components/Accounts/MoveBrandSheet';
+import { accountsChanged } from '@/components/Accounts/refresh';
+import { useOpenAccounts } from '@/components/Accounts/useOpenAccounts';
 import DetailSheet from '@/components/Home/DetailSheet';
 import type { Detail, UncategorizedBrand } from '@/components/Home/types';
 import EmptyState from '@/components/Wallet/EmptyState';
@@ -32,6 +35,9 @@ export default function Index({ auth }: { auth: any }) {
     const [uncategorized, setUncategorized] = useState<UncategorizedBrand[]>([]);
     const [uncategorizedCount, setUncategorizedCount] = useState(0);
     const [detail, setDetail] = useState<Detail>(null);
+    // A Savings or Investment brand whose transactions are moving onto an account
+    const [moving, setMoving] = useState<MovableBrand | null>(null);
+    const { accounts } = useOpenAccounts();
 
     useEffect(() => {
         getAllCategories()
@@ -95,6 +101,16 @@ export default function Index({ auth }: { auth: any }) {
 
             <Create showCreate={showCreate} categories={allCategories} onCreate={onCreate} onClose={() => setShowCreate(false)} />
             <Edit brand={editItem} categories={allCategories} onUpdate={onUpdate} onDelete={onDelete} onClose={() => setEditItem(null)} />
+            <MoveBrandSheet
+                brand={moving}
+                accounts={accounts}
+                onClose={() => setMoving(null)}
+                onMoved={() => {
+                    setMoving(null);
+                    accountsChanged();
+                }}
+                onAccountAdded={() => router.reload({ only: ['nav'] })}
+            />
             <DetailSheet
                 detail={detail}
                 brands={uncategorized}
@@ -158,7 +174,22 @@ export default function Index({ auth }: { auth: any }) {
                                     </button>
                                     <p className="col-start-2 truncate text-[12.5px] text-muted-foreground">
                                         {brand.category ? (
-                                            brand.category.name
+                                            <>
+                                                {brand.category.name}
+                                                {/* Savings and investments are accounts once there's one */}
+                                                {accounts.length > 0 && canMoveToAccount(brand) && (
+                                                    <>
+                                                        {' · '}
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => setMoving(brand)}
+                                                            className="font-semibold text-info hover:underline"
+                                                        >
+                                                            Move to an account
+                                                        </button>
+                                                    </>
+                                                )}
+                                            </>
                                         ) : (
                                             <button type="button" onClick={() => setEditItem(brand)} className="font-semibold text-info hover:underline">
                                                 Choose a category

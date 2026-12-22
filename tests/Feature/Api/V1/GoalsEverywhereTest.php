@@ -109,7 +109,7 @@ class GoalsEverywhereTest extends TestCase
 
         FinanceAssistant::assertPrompted(fn (AgentPrompt $prompt) => str_contains(
             $prompt->agent->instructions(),
-            'c2: goals (what their categories hold now, all time, against the amount to reach by the day): Rainy day 6,500 of 10,000 by 31 Mar 2027, behind by 1,778'
+            'c2: goals (what their categories hold now, all time, or their accounts now, against the amount to reach by the day): Rainy day 6,500 of 10,000 by 31 Mar 2027, behind by 1,778'
         ));
     }
 }

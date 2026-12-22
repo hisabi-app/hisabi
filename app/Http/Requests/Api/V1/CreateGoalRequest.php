@@ -20,8 +20,20 @@ class CreateGoalRequest extends FormRequest
             // The owner's own today, from the form: the server's day can be another one
             'starts_on' => 'required|date_format:Y-m-d',
             'due_on' => 'required|date_format:Y-m-d|after_or_equal:starts_on',
-            'category_ids' => 'required|array|min:1',
+            // A goal tracks categories or accounts, exactly one of the two
+            'category_ids' => 'required_without:account_ids|prohibits:account_ids|array|min:1',
             'category_ids.*' => 'integer|distinct|exists:categories,id',
+            'account_ids' => 'required_without:category_ids|array|min:1',
+            'account_ids.*' => 'integer|distinct|exists:accounts,id',
+        ];
+    }
+
+    public function messages(): array
+    {
+        return [
+            'category_ids.required_without' => 'Pick the categories or the accounts the goal tracks.',
+            'account_ids.required_without' => 'Pick the categories or the accounts the goal tracks.',
+            'category_ids.prohibits' => 'A goal tracks categories or accounts, not both.',
         ];
     }
 }

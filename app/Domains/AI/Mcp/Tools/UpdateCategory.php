@@ -22,8 +22,9 @@ use Laravel\Mcp\Server\Tools\Annotations\IsDestructive;
     'Renames a category, or changes its type, color or icon, as the app\'s category dialog does; give the category by id (from '
     . 'list_categories) or name, and only what changes. A new name must not be another category\'s. Changing the type moves all of its '
     . 'money between totals: from expenses to income, savings or investment, its transactions stop counting as spending, and the other '
-    . 'way they start; tell the person before changing it. A category a budget counts must leave that budget (update_budget) first. The '
-    . 'change is logged and can be undone with undo_change.'
+    . 'way they start; tell the person before changing it. Once the owner has an open account, a category becomes savings or investment '
+    . 'only if it is that already. A category a budget counts must leave that budget (update_budget) first. The change is logged and '
+    . 'can be undone with undo_change.'
 )]
 #[IsDestructive(false)]
 class UpdateCategory extends TidyTool

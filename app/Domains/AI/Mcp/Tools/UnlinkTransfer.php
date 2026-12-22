@@ -2,6 +2,7 @@
 
 namespace App\Domains\AI\Mcp\Tools;
 
+use App\Domains\AI\Mcp\Tools\Concerns\RecordsBalanceChecks;
 use App\Domains\AI\Services\ChangeRecorder;
 use App\Domains\Transaction\Models\Transaction;
 use App\Domains\Transfer\Models\TransferDismissal;
@@ -25,6 +26,8 @@ use Laravel\Mcp\Server\Tools\Annotations\IsDestructive;
 #[IsDestructive(false)]
 class UnlinkTransfer extends TransferTool
 {
+    use RecordsBalanceChecks;
+
     public function schema(JsonSchema $schema): array
     {
         return $this->whichSchema($schema, 'Either side\'s transaction id');
@@ -44,10 +47,21 @@ class UnlinkTransfer extends TransferTool
             $dismissed = $pair[0] !== null && $pair[1] !== null
                 && TransferDismissal::query()->where('out_transaction_id', $pair[0])->where('in_transaction_id', $pair[1])->exists();
 
+            // A moved row going back to its old account (TransferService::restoreMoved()) can lose the balance
+            // check its SMS carried there; updated($transaction, $before) already carries its account
+            $transactionIds = $legs->pluck('id')->all();
+            $checksBefore = $this->smsChecksOf($transactionIds);
+
             $unlinked = $this->transfers->unlink($transfer->id);
 
             $change->deleted($transfer);
             $unlinked->each(fn (Transaction $transaction) => $change->updated($transaction, $before[$transaction->id]));
+
+            $checksAfter = $this->smsChecksOf($transactionIds);
+            $removed = $checksBefore->except($checksAfter->keys()->all())->map(fn ($check) => $check->getAttributes())->values()->all();
+            if ($removed !== []) {
+                $change->rowsDeleted('balance_checks', $removed);
+            }
 
             // The pair is remembered as not a transfer, unless it was already
             if ($pair[0] !== null && $pair[1] !== null && ! $dismissed) {

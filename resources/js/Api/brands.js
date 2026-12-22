@@ -1,3 +1,4 @@
+import { AccountRequestError } from './accounts.js';
 import { getCsrfToken } from './common.js';
 
 export const getAllBrands = async () => {
@@ -131,3 +132,46 @@ export const deleteBrand = async (id) => {
         }
     };
 }
+
+// JSON in and out; a refusal carries the server's reasons (AccountRequestError), so accountError() can say the first
+const send = async (url, method = 'GET', body) => {
+    const response = await fetch(url, {
+        method,
+        credentials: 'same-origin',
+        headers: {
+            Accept: 'application/json',
+            ...(body ? { 'Content-Type': 'application/json' } : {}),
+            ...(method === 'GET' ? {} : { 'X-CSRF-TOKEN': getCsrfToken() ?? '', 'X-Requested-With': 'XMLHttpRequest' }),
+        },
+        body: body ? JSON.stringify(body) : undefined,
+    });
+    const result = await response.json().catch(() => ({}));
+
+    if (!response.ok) {
+        throw new AccountRequestError(result.message || `HTTP error! status: ${response.status}`, response.status, result.errors ?? {});
+    }
+
+    return result;
+};
+
+/**
+ * What moving a Savings or Investment brand's transactions onto an account would do, in the app's currency:
+ * { count, into: { count, total }, out_of: { count, total }, earliest, latest, already_on_accounts }
+ * @param {number} id the brand
+ * @param {number} accountId
+ * @param {import('@/components/Accounts/types').MoveOther} other their other side: "waiting", "untracked" or an account's id
+ */
+export const previewMoveBrandToAccount = (id, accountId, other) => {
+    const params = new URLSearchParams({ account_id: String(accountId), other: typeof other === 'number' ? `account:${other}` : other });
+
+    return send(`/api/v1/brands/${id}/move-to-account/preview?${params}`);
+};
+
+/**
+ * Each of the brand's transactions becomes a transfer leg on the account (in for money put in, out for money taken out),
+ * its other side as chosen: { moved, account }
+ * @param {number} id the brand
+ * @param {number} accountId
+ * @param {import('@/components/Accounts/types').MoveOther} other
+ */
+export const moveBrandToAccount = (id, accountId, other) => send(`/api/v1/brands/${id}/move-to-account`, 'POST', { account_id: accountId, other });

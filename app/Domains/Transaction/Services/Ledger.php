@@ -74,6 +74,9 @@ class Ledger
     // What totals across accounts and categories add up: each transaction's amount in the main currency
     public const AMOUNT = 'transactions.base_amount';
 
+    // What a leg moves into its account, in the main currency: in, or less out (movedInto())
+    private const MOVED = "CASE WHEN transactions.direction = 'in' THEN transactions.base_amount ELSE -transactions.base_amount END";
+
     // What a transaction adds to its account's balance, in the account's currency: the amount in, or less the amount out
     public const FLOW = "CASE WHEN transactions.direction = 'in' THEN transactions.amount ELSE -transactions.amount END";
 
@@ -307,6 +310,90 @@ class Ledger
             ->get()
             ->groupBy('category_id')
             ->map(fn (Collection $rows) => $rows->mapWithKeys(fn ($row) => [$row->day => (float) $row->total]));
+    }
+
+    // The account kind money put aside at a category type goes to once accounts exist (putAside())
+    public const PUT_ASIDE = [Category::SAVINGS => Account::SAVINGS, Category::INVESTMENT => Account::INVESTMENT];
+
+    /**
+     * Money put aside within the range, in the main currency: what's at $type's categories (SAVINGS or INVESTMENT)
+     * plus what moved into accounts of its kind, net (movedInto()). Two queries.
+     */
+    public function putAside(string $type, ?array $range = null): float
+    {
+        $kind = self::PUT_ASIDE[$type];
+
+        return round($this->total($type, $range) + $this->movedInto([$kind], $range)[$kind], 3) + 0.0;
+    }
+
+    /**
+     * Money moved into accounts of each of $kinds within the range (all time without it), net: the transfer legs
+     * arriving on them less those leaving them, in the main currency (base_amount), by kind. A leg whose other side is
+     * on an account of the same kind (savings to savings) moved nothing into the kind, so it's left out; a waiting or
+     * one-sided leg counts. Accounts left out of totals don't count. One query.
+     *
+     * @param  array<int, string>  $kinds  account kinds, like Account::SAVINGS
+     * @return array<string, float> kind => net amount moved in
+     */
+    public function movedInto(array $kinds, ?array $range = null): array
+    {
+        $totals = $this->movedLegs($kinds, $range)
+            ->groupBy('accounts.kind')
+            ->selectRaw('accounts.kind, SUM(' . self::MOVED . ') as total')
+            ->pluck('total', 'kind');
+
+        return collect($kinds)->mapWithKeys(fn (string $kind) => [$kind => round((float) ($totals[$kind] ?? 0), 3) + 0.0])->all();
+    }
+
+    /**
+     * movedInto() for one kind, per day (Y-m-d) within [from, to], days with nothing left out. One query.
+     *
+     * @return Collection<string, float>
+     */
+    public function movedIntoByDay(string $kind, Carbon $from, Carbon $to): Collection
+    {
+        return $this->movedLegs([$kind], [$from, $to])
+            ->groupBy('day')
+            ->orderBy('day')
+            ->selectRaw('DATE(transactions.created_at) as day, SUM(' . self::MOVED . ') as total')
+            ->pluck('total', 'day')
+            ->map(fn ($total) => round((float) $total, 3) + 0.0);
+    }
+
+    /**
+     * The latest moment money moved into an account of $kind within the range (an arriving leg movedInto() counts), and
+     * that account's id and name; null when none did. One query.
+     *
+     * @return ?array{at: string, account: array{id: int, name: string}}
+     */
+    public function lastMovedInto(string $kind, array $range): ?array
+    {
+        $row = $this->movedLegs([$kind], $range)
+            ->where('transactions.direction', Transaction::IN)
+            ->orderByDesc('transactions.created_at')
+            ->orderByDesc('transactions.id')
+            ->select('transactions.created_at', 'accounts.id', 'accounts.name')
+            ->first();
+
+        return $row ? ['at' => (string) $row->created_at, 'account' => ['id' => (int) $row->id, 'name' => (string) $row->name]] : null;
+    }
+
+    /**
+     * The legs on accounts of $kinds (counted ones) whose other side, if any, is on an account of another kind.
+     */
+    private function movedLegs(array $kinds, ?array $range): QueryBuilder
+    {
+        return DB::table('transactions')
+            ->join('accounts', 'accounts.id', '=', 'transactions.account_id')
+            ->leftJoin('transfers as as_out', 'as_out.out_transaction_id', '=', 'transactions.id')
+            ->leftJoin('transfers as as_in', 'as_in.in_transaction_id', '=', 'transactions.id')
+            ->leftJoin('transactions as other', 'other.id', '=', DB::raw('COALESCE(as_out.in_transaction_id, as_in.out_transaction_id)'))
+            ->leftJoin('accounts as other_account', 'other_account.id', '=', 'other.account_id')
+            ->where('transactions.kind', Transaction::TRANSFER)
+            ->whereIn('accounts.kind', $kinds)
+            ->where('accounts.exclude_from_totals', false)
+            ->where(fn (QueryBuilder $query) => $query->whereNull('other_account.kind')->orWhereColumn('other_account.kind', '<>', 'accounts.kind'))
+            ->when($range !== null, fn (QueryBuilder $query) => $query->whereBetween('transactions.created_at', $range));
     }
 
     /**
