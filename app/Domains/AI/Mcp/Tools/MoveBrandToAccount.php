@@ -6,6 +6,7 @@ use App\Domains\Account\Models\Account;
 use App\Domains\Account\Services\AccountService;
 use App\Domains\AI\Services\ChangeLog;
 use App\Domains\AI\Services\ChangeRecorder;
+use App\Domains\Brand\Models\Brand;
 use App\Domains\Brand\Services\BrandService;
 use App\Domains\Category\Services\CategoryService;
 use App\Domains\Transaction\Models\Transaction;
@@ -31,8 +32,10 @@ use Laravel\Mcp\Server\Tools\Annotations\IsDestructive;
     . 'from: "untracked" (an account the owner doesn\'t track; best for old history), "waiting" (left for the owner to say, as Needs '
     . 'you\'s "Where did it come from?", one by one), or another account by name or id (linked to the one side waiting there, or the one '
     . 'transaction there without a category, that fits it within 4 days; else that side is made there). A transaction already on another '
-    . 'account stays there as that side, whatever other says. Spending and income don\'t change. Call it first with preview: true and '
-    . 'show the person what would move; nothing changes then. The change is logged and can be undone with undo_change.'
+    . 'account stays there as that side, whatever other says. Spending and income don\'t change. A goal over the brand\'s category that '
+    . 'holds nothing else switches to tracking the account instead, so its progress carries over; one that still holds other money '
+    . 'stays over categories and simply counts less. Call it first with preview: true and show the person what would move; nothing '
+    . 'changes then. The change is logged and can be undone with undo_change.'
 )]
 #[IsDestructive(false)]
 class MoveBrandToAccount extends TidyTool
@@ -83,18 +86,20 @@ class MoveBrandToAccount extends TidyTool
         $preview = $this->transfers->previewMove($brand->id, $account->id, $other);
         $counts = $this->counts($preview);
         $where = $this->whereFrom($from, $other);
+        $goals = $this->describeGoals($preview['goals'], $account, $brand);
 
         if ($request->boolean('preview')) {
-            return $this->answer([
+            return $this->answer(array_filter([
                 'preview' => true,
                 'brand' => ['id' => $brand->id, 'name' => $brand->name, 'category' => $brand->category?->name],
                 'account' => $account->name,
                 'other' => $where,
                 'would_move' => $counts,
+                'goals' => $goals !== [] ? $goals : null,
                 'next' => $preview['count'] === 0
                     ? "{$brand->name} has no transactions; there's nothing to move."
                     : 'Nothing changed yet. Show the person what would move; call again without preview to move them.',
-            ]);
+            ], fn ($value) => $value !== null));
         }
 
         if ($preview['count'] === 0) {
@@ -107,6 +112,8 @@ class MoveBrandToAccount extends TidyTool
             $change->rowsChanged(Transaction::class, $moved['changed']);
             $this->recordCreated($change, 'transactions', $moved['created_transactions']);
             $this->recordCreated($change, 'transfers', $moved['created_transfers']);
+            $change->rowsDeleted('goal_category', $moved['goal_category_removed']);
+            $change->rowsCreated('goal_account', $moved['goal_account_created']);
 
             return [
                 'moved' => $moved,
@@ -117,7 +124,7 @@ class MoveBrandToAccount extends TidyTool
 
         $after = $this->accounts->find($account->id);
 
-        return $this->answer([
+        return $this->answer(array_filter([
             'moved' => $counts,
             'linked' => $result['moved']['linked'],
             'made' => $result['moved']['made'],
@@ -131,10 +138,11 @@ class MoveBrandToAccount extends TidyTool
                 'balance' => $after->shown(),
                 'balance_main' => $after->shownMain(),
             ],
+            'goals' => $goals !== [] ? $goals : null,
             'note' => "{$brand->name} has no transactions now; its old ones are transfers on {$account->name}, each keeping {$brand->name} "
-                . 'on its transfer, so unlink_transfer gives it back.',
+                . 'on its transfer, so unlink_transfer gives it back exactly as it was.',
             'change' => $this->change($result['group'], $result['summary']),
-        ]);
+        ], fn ($value) => $value !== null));
     }
 
     /**
@@ -169,6 +177,20 @@ class MoveBrandToAccount extends TidyTool
             $other === TransferService::UNTRACKED => TransferTool::UNTRACKED,
             default => 'waiting for the owner to say (Needs you asks, one by one)',
         };
+    }
+
+    /**
+     * "Rainy fund tracks Rainy day from now on." / "Rainy fund counts less: Saving still holds other money.": what
+     * each goal over the brand's category becomes (previewMove()'s own goals), in the owner's words.
+     *
+     * @param  array<int, array{id: int, name: string, becomes: string}>  $goals
+     * @return array<int, string>
+     */
+    private function describeGoals(array $goals, Account $account, Brand $brand): array
+    {
+        return array_map(fn (array $goal) => $goal['becomes'] === 'account'
+            ? "{$goal['name']} tracks {$account->name} from now on."
+            : "{$goal['name']} counts less: {$brand->category?->name} still holds other money.", $goals);
     }
 
     /**

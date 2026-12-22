@@ -6,6 +6,7 @@ use App\Domains\Account\Models\Account;
 use App\Domains\Account\Models\BalanceCheck;
 use App\Domains\Brand\Models\Brand;
 use App\Domains\Category\Models\Category;
+use App\Domains\Goal\Models\Goal;
 use App\Domains\Sms\Models\Sms;
 use App\Domains\Transaction\Models\Transaction;
 use App\Domains\Transaction\Services\Ledger;
@@ -77,6 +78,7 @@ class MoveBrandToAccountTest extends TestCase
                 'earliest' => '2026-11-03',
                 'latest' => '2026-12-10',
                 'already_on_accounts' => 1,
+                'goals' => [],
             ]);
 
         // Nothing changed
@@ -220,20 +222,79 @@ class MoveBrandToAccountTest extends TestCase
         $this->assertLeg($byHand, $this->rainy, Transaction::IN, 250);
     }
 
-    public function test_unlink_gives_the_brand_back(): void
+    public function test_unlink_gives_the_row_back_exactly_as_it_was(): void
     {
-        [$first] = $this->history();
+        [$first, , $back, $onEveryday] = $this->history();
+        $november = [Carbon::parse('2026-11-01'), Carbon::parse('2026-11-30')->endOfDay()];
+        $putAsideBefore = app(Ledger::class)->putAside(Category::SAVINGS, $november);
+
         DB::transaction(fn () => app(TransferService::class)->moveBrand($this->carFund->id, $this->rainy->id, 'untracked'));
-        $transfer = Transfer::query()->where('in_transaction_id', $first->id)->sole();
 
-        $this->actingAs($this->user)->postJson("/api/v1/transfers/{$transfer->id}/unlink")->assertOk();
+        foreach ([$first, $back, $onEveryday] as $leg) {
+            $transfer = Transfer::query()->where('out_transaction_id', $leg->id)->orWhere('in_transaction_id', $leg->id)->sole();
+            $this->actingAs($this->user)->postJson("/api/v1/transfers/{$transfer->id}/unlink")->assertOk();
+        }
 
+        // Back on no account, at Car Fund, exactly as it was: +1,000, direction out, not a refund
         $first->refresh();
-        $this->assertSame([Transaction::STANDARD, $this->carFund->id, $this->rainy->id], [$first->kind, $first->brand_id, $first->account_id]);
-        // Shaped against its category like any brand given back: money arriving at a savings brand reads as taken back,
-        // and the account still moves by the full amount
-        $this->assertSame([-1000.0, Transaction::OUT], [$first->amount, $first->direction]);
-        $this->assertTrue($first->movesIn());
+        $this->assertSame([Transaction::STANDARD, $this->carFund->id, null, 1000.0, Transaction::OUT], [$first->kind, $first->brand_id, $first->account_id, $first->amount, $first->direction]);
+        $this->assertFalse($first->movesIn());
+
+        // The one taken back round-trips too: still -400, direction out
+        $back->refresh();
+        $this->assertSame([Transaction::STANDARD, $this->carFund->id, null, -400.0, Transaction::OUT], [$back->kind, $back->brand_id, $back->account_id, $back->amount, $back->direction]);
+
+        // It never really left Everyday (on_other kept it there the whole time), so it's unchanged
+        $onEveryday->refresh();
+        $this->assertSame([Transaction::STANDARD, $this->carFund->id, $this->everyday->id, 700.0, Transaction::OUT], [$onEveryday->kind, $onEveryday->brand_id, $onEveryday->account_id, $onEveryday->amount, $onEveryday->direction]);
+
+        // Put aside for the first one's own month is back to what it was before any of this happened
+        $this->assertEquals($putAsideBefore, app(Ledger::class)->putAside(Category::SAVINGS, $november));
+    }
+
+    public function test_a_goal_over_saving_alone_keeps_its_progress_after_the_move(): void
+    {
+        $this->history();
+        $goal = Goal::factory()->create(['name' => 'Rainy fund', 'amount' => 10000, 'starts_on' => '2026-01-01', 'due_on' => '2027-12-31']);
+        $goal->categories()->attach($this->saving->id);
+
+        $before = $this->actingAs($this->user)->getJson('/api/v1/goals')->assertOk()->json('data.0');
+
+        $this->actingAs($this->user)
+            ->postJson("/api/v1/brands/{$this->carFund->id}/move-to-account", ['account_id' => $this->rainy->id, 'other' => 'untracked'])
+            ->assertOk();
+
+        $after = $this->actingAs($this->user)->getJson('/api/v1/goals')->assertOk()->json('data.0');
+
+        // It held Car Fund's history alone, so once that's gone it tracks Rainy day instead, picking up right where it left off
+        $this->assertSame([], $after['categories']);
+        $this->assertSame([$this->rainy->id], array_column($after['accounts'], 'id'));
+        $this->assertEquals($before['progress'], $after['progress']);
+        $this->assertSame($before['status'], $after['status']);
+        $this->assertSame(0, Goal::find($goal->id)->categories()->count());
+    }
+
+    public function test_a_goal_over_saving_and_another_category_stays_over_categories_and_is_named_less(): void
+    {
+        $this->history();
+        $goal = Goal::factory()->create(['name' => 'Big goal', 'amount' => 10000, 'starts_on' => '2026-01-01', 'due_on' => '2027-12-31']);
+        $goal->categories()->attach([$this->saving->id, $this->shop->category_id]);
+
+        // Groceries still holds Corner Shop's own transaction, so the goal would count less without Saving
+        $this->actingAs($this->user)
+            ->getJson("/api/v1/brands/{$this->carFund->id}/move-to-account/preview?account_id={$this->rainy->id}&other=untracked")
+            ->assertOk()
+            ->assertJsonPath('goals.0.id', $goal->id)
+            ->assertJsonPath('goals.0.name', 'Big goal')
+            ->assertJsonPath('goals.0.becomes', 'less');
+
+        $this->actingAs($this->user)
+            ->postJson("/api/v1/brands/{$this->carFund->id}/move-to-account", ['account_id' => $this->rainy->id, 'other' => 'untracked'])
+            ->assertOk();
+
+        $after = $this->actingAs($this->user)->getJson('/api/v1/goals')->assertOk()->json('data.0');
+        $this->assertCount(2, $after['categories']);
+        $this->assertSame([], $after['accounts']);
     }
 
     public function test_an_account_in_another_currency_takes_each_amount_at_its_days_rate(): void

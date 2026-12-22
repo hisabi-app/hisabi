@@ -255,6 +255,8 @@ class TransferService
             ->get()
             ->keyBy('id');
 
+        $movedFrom = $transfer->moved_from;
+
         $legs = collect([
             [$transfer->outTransaction, $brands->get($transfer->out_brand_id)],
             [$transfer->inTransaction, $brands->get($transfer->in_brand_id)],
@@ -266,13 +268,53 @@ class TransferService
             $this->dismiss($transfer->outTransaction->id, $transfer->inTransaction->id);
         }
 
-        return $legs->map(function (array $side) {
+        return $legs->map(function (array $side) use ($movedFrom) {
             [$leg, $brand] = $side;
 
-            $this->standard($leg, $brand);
+            // The leg moveBrand() made from the brand's own row goes back exactly as it was (B1); any other leg
+            // (made fresh, or linked to a candidate) is shaped against its old brand's category like any brand given
+            if ($movedFrom !== null && (int) $leg->id === (int) $movedFrom['transaction_id'] && (int) $leg->account_id === (int) $movedFrom['on']) {
+                $this->restoreMoved($leg, $brand, $movedFrom);
+            } else {
+                $this->standard($leg, $brand);
+            }
 
             return $leg->fresh();
         })->values();
+    }
+
+    /**
+     * A row moveBrand() turned into a leg goes back to exactly what it was: its old brand (null if it's gone), its
+     * old account (null if it's gone), its old direction, and its old amount — except in the old account's currency
+     * (or the main one, with none), where the leg's own amount (any edit made to it while it was a leg is kept)
+     * takes the old amount's sign instead, so the row round-trips. Never shaped (Transaction::shape()): unlike a
+     * brand simply given back, this one already carries its own history. When the account changes back, a balance
+     * check its SMS carries follows it, as update() does.
+     *
+     * @param  array{transaction_id: int, account_id: ?int, on: int, amount: float, direction: string}  $movedFrom
+     */
+    private function restoreMoved(Transaction $leg, ?Brand $brand, array $movedFrom): void
+    {
+        $oldAccountId = $movedFrom['account_id'] !== null && Account::query()->whereKey($movedFrom['account_id'])->exists()
+            ? (int) $movedFrom['account_id']
+            : null;
+
+        $sameCurrency = $this->rates->currencyOf((int) $movedFrom['on']) === $this->rates->currencyOf($oldAccountId);
+        $amount = $sameCurrency
+            ? abs((float) $leg->amount) * ($movedFrom['amount'] < 0 ? -1 : 1)
+            : (float) $movedFrom['amount'];
+
+        $leg->update([
+            'kind' => Transaction::STANDARD,
+            'brand_id' => $brand?->id,
+            'account_id' => $oldAccountId,
+            'direction' => $movedFrom['direction'],
+            'amount' => $amount,
+        ]);
+
+        if ($oldAccountId !== (int) $movedFrom['on']) {
+            $this->balances->follow([$leg->id]);
+        }
     }
 
     /**
@@ -383,11 +425,12 @@ class TransferService
     }
 
     /**
-     * What moveBrand() would do, changing nothing (one query): how many transactions move, how many go into the
-     * account and how many out of it, each with its total in the main currency, the first and last day, and how many
-     * are on another account already (their other side is that account, whatever $other says).
+     * What moveBrand() would do, changing nothing (one query, plus goalsOverCategory()'s own): how many transactions
+     * move, how many go into the account and how many out of it, each with its total in the main currency, the first
+     * and last day, how many are on another account already (their other side is that account, whatever $other
+     * says), and the goals over the brand's category that would switch to tracking the account instead (B2).
      *
-     * @return array{count: int, into: array{count: int, total: float}, out_of: array{count: int, total: float}, earliest: ?string, latest: ?string, already_on_accounts: int}
+     * @return array{count: int, into: array{count: int, total: float}, out_of: array{count: int, total: float}, earliest: ?string, latest: ?string, already_on_accounts: int, goals: array<int, array{id: int, name: string, becomes: string}>}
      */
     public function previewMove(int $brandId, int $accountId, string|int|null $other): array
     {
@@ -417,6 +460,7 @@ class TransferService
             'earliest' => $row->earliest ? substr((string) $row->earliest, 0, 10) : null,
             'latest' => $row->latest ? substr((string) $row->latest, 0, 10) : null,
             'already_on_accounts' => (int) $row->elsewhere,
+            'goals' => $this->goalsOverCategory((int) $brand->category_id, $brand->id)->values()->all(),
         ];
     }
 
@@ -438,10 +482,11 @@ class TransferService
      * Totals: spending and income don't change (a savings or investment brand is neither, and a candidate with a
      * category is never taken), and $accountId's balance moves by the net. A fixed number of queries per MOVE_CHUNK
      * transactions, and one INSERT for each side made; the caller holds the database transaction. Returns how many
-     * moved and what changed: each transaction written (its changed columns before and after), and the transactions
-     * and transfers made, so a caller can record it for undo.
+     * moved and what changed: each transaction written (its changed columns before and after), the transactions
+     * and transfers made, and, once every transaction has moved, any goal over the brand's category left holding
+     * nothing of its own switched to tracking $accountId instead (B2), so a caller can record it all for undo.
      *
-     * @return array{moved: int, made: int, linked: int, changed: array<int, array{old: array<string, mixed>, new: array<string, mixed>}>, created_transactions: array<int, int>, created_transfers: array<int, int>}
+     * @return array{moved: int, made: int, linked: int, changed: array<int, array{old: array<string, mixed>, new: array<string, mixed>}>, created_transactions: array<int, int>, created_transfers: array<int, int>, goal_category_removed: array<int, array<string, mixed>>, goal_account_created: array<int, array<string, mixed>>}
      */
     public function moveBrand(int $brandId, int $accountId, string|int|null $other): array
     {
@@ -459,7 +504,7 @@ class TransferService
                 $this->moveChunk($rows, $brand, $account, $otherSide, $rate, $stamp, $used, $result);
             });
 
-        return $result;
+        return [...$result, ...$this->switchGoalsToAccount((int) $brand->category_id, $brand->id, $account->id)];
     }
 
     /**
@@ -612,6 +657,82 @@ class TransferService
     }
 
     /**
+     * Once every one of the brand's transactions is a leg, a goal over its category that's left holding nothing of
+     * its own switches to tracking $accountId instead (B2): the category no longer says anything the account
+     * doesn't already. Its goal_category rows go (read whole first, so undo brings them back) and a goal_account
+     * row is added for $accountId, unless it already tracks it (read back whole too). Reuses goalsOverCategory()
+     * (at most two queries), a handful more for the goals that actually switch — rare enough this isn't chunked.
+     *
+     * @return array{goal_category_removed: array<int, array<string, mixed>>, goal_account_created: array<int, array<string, mixed>>}
+     */
+    private function switchGoalsToAccount(int $categoryId, int $brandId, int $accountId): array
+    {
+        $removed = [];
+        $created = [];
+
+        foreach ($this->goalsOverCategory($categoryId, $brandId) as $goal) {
+            if ($goal['becomes'] !== 'account') {
+                continue;
+            }
+
+            $rows = DB::table('goal_category')->where('goal_id', $goal['id'])->get()->map(fn ($row) => (array) $row)->all();
+
+            if ($rows === []) {
+                continue;
+            }
+
+            DB::table('goal_category')->where('goal_id', $goal['id'])->delete();
+            array_push($removed, ...$rows);
+
+            if (! DB::table('goal_account')->where('goal_id', $goal['id'])->where('account_id', $accountId)->exists()) {
+                $stamp = now()->format('Y-m-d H:i:s');
+                $newId = DB::table('goal_account')->insertGetId(['goal_id' => $goal['id'], 'account_id' => $accountId, 'created_at' => $stamp, 'updated_at' => $stamp]);
+                $created[] = (array) DB::table('goal_account')->find($newId);
+            }
+        }
+
+        return ['goal_category_removed' => $removed, 'goal_account_created' => $created];
+    }
+
+    /**
+     * Goals over $categoryId (the brand's own), each with whether moving $brandId's transactions out of it leaves it
+     * holding nothing of its own: "account" when none of the goal's categories (it can span more than one) has a
+     * transaction at another brand, "less" when one still does. At most two queries: the goals and their full
+     * category sets in one (a subquery), then which of those categories still hold a transaction at another brand
+     * in a second — skipped when no goal is over this category at all.
+     *
+     * @return Collection<int, array{id: int, name: string, becomes: string}>
+     */
+    private function goalsOverCategory(int $categoryId, int $brandId): Collection
+    {
+        $rows = DB::table('goal_category as gc')
+            ->join('goals', 'goals.id', '=', 'gc.goal_id')
+            ->whereIn('gc.goal_id', fn ($query) => $query->select('goal_id')->from('goal_category')->where('category_id', $categoryId))
+            ->select('gc.goal_id', 'gc.category_id', 'goals.name')
+            ->get();
+
+        if ($rows->isEmpty()) {
+            return collect();
+        }
+
+        $categoryIds = $rows->pluck('category_id')->unique()->values()->all();
+        $withOther = DB::table('transactions')
+            ->join('brands', 'brands.id', '=', 'transactions.brand_id')
+            ->whereIn('brands.category_id', $categoryIds)
+            ->where('transactions.brand_id', '<>', $brandId)
+            ->distinct()
+            ->pluck('brands.category_id')
+            ->map(fn ($id) => (int) $id)
+            ->all();
+
+        return $rows->groupBy('goal_id')->map(fn (Collection $goalRows) => [
+            'id' => (int) $goalRows->first()->goal_id,
+            'name' => $goalRows->first()->name,
+            'becomes' => array_intersect($goalRows->pluck('category_id')->map(fn ($id) => (int) $id)->all(), $withOther) === [] ? 'account' : 'less',
+        ])->values();
+    }
+
+    /**
      * Whether a transaction's leg on account $accountId would bring money in, in SQL (moveDirection(), for a preview):
      * on another account, the other way from how it moved there; on the account and read from an SMS, the way it moved;
      * else by its sign.
@@ -755,6 +876,14 @@ class TransferService
                 'in_transaction_id' => $sides[Transaction::IN][0] ?? null,
                 'out_brand_id' => $sides[Transaction::OUT][1] ?? null,
                 'in_brand_id' => $sides[Transaction::IN][1] ?? null,
+                // The row's own history, so unlink() can give it back exactly as it was (B1)
+                'moved_from' => json_encode([
+                    'transaction_id' => $id,
+                    'account_id' => $row->getRawOriginal('account_id') === null ? null : (int) $row->getRawOriginal('account_id'),
+                    'on' => (int) $leg['account_id'],
+                    'amount' => (float) $row->getRawOriginal('amount'),
+                    'direction' => $row->getRawOriginal('direction'),
+                ]),
                 'created_at' => $stamp,
                 'updated_at' => $stamp,
             ];

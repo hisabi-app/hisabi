@@ -13,7 +13,7 @@ import AccountPicker from './AccountPicker';
 import AccountSheet from './AccountSheet';
 import { countOf } from './format';
 import KindTile from './KindTile';
-import type { AccountKind, AccountSummary, MoveBrandPreview, MoveOther } from './types';
+import type { AccountKind, AccountSummary, MoveBrandGoal, MoveBrandPreview, MoveOther } from './types';
 
 // A brand as the Brands page lists it
 export interface MovableBrand {
@@ -58,6 +58,10 @@ export const alreadyOnAccountsLine = (count: number): string | null => {
         ? '1 is on another account, which becomes the other side.'
         : `${amount(count)} are on other accounts, which become the other side.`;
 };
+
+// "Rainy fund will track Rainy day." / "Rainy fund will count less.": one line per goal over the brand's category
+export const goalLines = (goals: MoveBrandGoal[], accountName: string): string[] =>
+    goals.map((goal) => (goal.becomes === 'account' ? `${goal.name} will track ${accountName}.` : `${goal.name} will count less.`));
 
 type Side = 'account' | 'untracked' | 'waiting';
 
@@ -190,6 +194,7 @@ export default function MoveBrandSheet({ brand, accounts, onClose, onMoved, onAc
     const targets = moveTargets(accounts, shown?.category?.type);
     const otherAccounts = accounts.filter((account) => account.id !== target?.id);
     const already = lines ? alreadyOnAccountsLine(lines.already_on_accounts) : null;
+    const goalMessages = lines && target ? goalLines(lines.goals, target.name) : [];
     const title = shown ? `Move ${shown.name} to an account` : 'Move to an account';
 
     return (
@@ -340,6 +345,11 @@ export default function MoveBrandSheet({ brand, accounts, onClose, onMoved, onAc
                                     <>
                                         <p className="text-[15px] font-medium tabular">{movePreviewLine(lines)}</p>
                                         {already && <p className="text-sm text-muted-foreground">{already}</p>}
+                                        {lines.goals.map((goal, index) => (
+                                            <p key={goal.id} className="text-sm text-muted-foreground">
+                                                {goalMessages[index]}
+                                            </p>
+                                        ))}
                                     </>
                                 ) : (
                                     other !== null && <Skeleton className="h-5 w-64 max-w-full" />

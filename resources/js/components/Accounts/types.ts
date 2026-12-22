@@ -185,6 +185,15 @@ export interface AccountInput {
 // about each), an account the owner doesn't track (one-sided), or one of their accounts, by id
 export type MoveOther = 'waiting' | 'untracked' | number;
 
+// A goal over the brand's category: "account" once the move leaves the category holding nothing of its own (it
+// switches to tracking the account instead, carrying its progress over); "less" when another category, or another
+// brand in this one, still holds money (it stays over categories, counting less)
+export interface MoveBrandGoal {
+    id: number;
+    name: string;
+    becomes: 'account' | 'less';
+}
+
 // What a move would do, in the app's currency
 export interface MoveBrandPreview {
     count: number;
@@ -195,4 +204,5 @@ export interface MoveBrandPreview {
     latest: string | null;
     // Ones on another account already: that account becomes their other side, whatever's picked
     already_on_accounts: number;
+    goals: MoveBrandGoal[];
 }

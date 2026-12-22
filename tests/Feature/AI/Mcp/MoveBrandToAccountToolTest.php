@@ -10,6 +10,7 @@ use App\Domains\AI\Mcp\Tools\UndoChange;
 use App\Domains\AI\Mcp\Tools\UnlinkTransfer;
 use App\Domains\Brand\Models\Brand;
 use App\Domains\Category\Models\Category;
+use App\Domains\Goal\Models\Goal;
 use App\Domains\Transaction\Models\Transaction;
 use App\Domains\Transfer\Models\Transfer;
 use Carbon\Carbon;
@@ -142,6 +143,51 @@ class MoveBrandToAccountToolTest extends TestCase
         HisabiServer::tool(UnlinkTransfer::class, ['id' => $onEveryday->id])->assertOk();
 
         HisabiServer::tool(UndoChange::class, ['group' => $group])->assertHasErrors(['has been changed since.']);
+    }
+
+    public function test_unlink_transfer_of_a_moved_row_then_undo_change_matches_the_snapshot(): void
+    {
+        $before = $this->snapshot();
+
+        $moveGroup = $this->value(
+            HisabiServer::tool(MoveBrandToAccount::class, ['brand' => 'Car Fund', 'account' => 'Rainy day', 'other' => 'untracked'])->assertOk(),
+            'change.group'
+        );
+        $leg = Transaction::query()->where('amount', 1000)->where('account_id', $this->rainy->id)->sole();
+        $transfer = $leg->linkedTransfer();
+
+        $unlinkGroup = $this->value(HisabiServer::tool(UnlinkTransfer::class, ['id' => $transfer->id])->assertOk(), 'change.group');
+        // Back on no account, exactly as it was: +1,000, direction out, at Car Fund
+        $this->assertSame([Transaction::STANDARD, $this->carFund->id, null], [$leg->fresh()->kind, $leg->fresh()->brand_id, $leg->fresh()->account_id]);
+
+        HisabiServer::tool(UndoChange::class, ['group' => $unlinkGroup])->assertOk();
+        $this->assertSame(Transaction::TRANSFER, $leg->fresh()->kind);
+
+        HisabiServer::tool(UndoChange::class, ['group' => $moveGroup])->assertOk();
+
+        $this->assertEquals($before, $this->snapshot());
+    }
+
+    public function test_undo_of_a_move_that_switched_a_goal_matches_the_snapshot(): void
+    {
+        $goal = Goal::factory()->create(['name' => 'Rainy fund', 'amount' => 10000, 'starts_on' => '2026-01-01', 'due_on' => '2027-12-31']);
+        $goal->categories()->attach($this->carFund->category_id);
+        $before = $this->snapshot();
+
+        $group = $this->value(
+            HisabiServer::tool(MoveBrandToAccount::class, ['brand' => 'Car Fund', 'account' => 'Rainy day', 'other' => 'untracked'])
+                ->assertOk()
+                ->assertStructuredContentPaths(['goals.0' => 'Rainy fund tracks Rainy day from now on.']),
+            'change.group'
+        );
+
+        // It held Car Fund's history alone, so it switched to tracking Rainy day instead
+        $this->assertSame(0, $goal->categories()->count());
+        $this->assertSame([$this->rainy->id], $goal->accounts()->pluck('accounts.id')->all());
+
+        HisabiServer::tool(UndoChange::class, ['group' => $group])->assertOk();
+
+        $this->assertEquals($before, $this->snapshot());
     }
 
     public function test_it_refuses_what_isnt_a_savings_brand_and_an_unclear_other_side(): void

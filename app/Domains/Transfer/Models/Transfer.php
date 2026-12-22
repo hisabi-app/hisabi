@@ -13,10 +13,16 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  *
  * out_brand_id and in_brand_id keep the brands two ordinary transactions had before they were linked, so
  * unlinking gives them back.
+ *
+ * moved_from (TransferService::moveBrand(), set on the leg made from one of the brand's own rows) carries what
+ * that row was before the move: {transaction_id, account_id, on, amount, direction}, so unlink() can give it back
+ * exactly as it was instead of reshaping it against its old brand's category.
  */
 class Transfer extends Model
 {
-    protected $fillable = ['out_transaction_id', 'in_transaction_id', 'out_brand_id', 'in_brand_id'];
+    protected $fillable = ['out_transaction_id', 'in_transaction_id', 'out_brand_id', 'in_brand_id', 'moved_from'];
+
+    protected $casts = ['moved_from' => 'array'];
 
     public function outTransaction(): BelongsTo
     {

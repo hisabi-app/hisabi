@@ -6,7 +6,7 @@ import * as React from 'react';
 import { AccountRequestError, createAccount } from '@/Api/accounts';
 import { moveBrandToAccount, previewMoveBrandToAccount } from '@/Api/brands';
 import type { NavAccount } from '@/components/Shell/navigation';
-import MoveBrandSheet, { alreadyOnAccountsLine, canMoveToAccount, moveTargets, movePreviewLine } from '../MoveBrandSheet';
+import MoveBrandSheet, { alreadyOnAccountsLine, canMoveToAccount, goalLines, moveTargets, movePreviewLine } from '../MoveBrandSheet';
 import type { MoveBrandPreview } from '../types';
 
 // The components are built for Vite's automatic JSX runtime; Jest's babel preset here uses the classic one
@@ -51,6 +51,7 @@ const preview = (overrides: Partial<MoveBrandPreview> = {}): MoveBrandPreview =>
     earliest: '2021-03-01',
     latest: '2026-12-01',
     already_on_accounts: 12,
+    goals: [],
     ...overrides,
 });
 
@@ -87,6 +88,19 @@ it('says what moves, in and out, in a line', () => {
     expect(alreadyOnAccountsLine(0)).toBeNull();
 });
 
+it('says what a goal over the brand’s category becomes', () => {
+    expect(
+        goalLines(
+            [
+                { id: 1, name: 'Rainy fund', becomes: 'account' },
+                { id: 2, name: 'Car fund', becomes: 'less' },
+            ],
+            'Rainy day',
+        ),
+    ).toEqual(['Rainy fund will track Rainy day.', 'Car fund will count less.']);
+    expect(goalLines([], 'Rainy day')).toEqual([]);
+});
+
 it('lists the accounts to move onto, savings first, and a new one', () => {
     render(<MoveBrandSheet brand={brand} accounts={accounts} onClose={jest.fn()} onMoved={jest.fn()} />);
 
@@ -117,6 +131,24 @@ it('previews the move to an account untracked by default, and moves them', async
 
     await waitFor(() => expect(onMoved).toHaveBeenCalledWith({ moved: 97, account: accounts[1] }));
     expect(mockedMove).toHaveBeenCalledWith(5, 6, 'untracked');
+});
+
+it('shows a muted line under the preview for each goal over the brand’s category', async () => {
+    mockedPreview.mockResolvedValue(
+        preview({
+            goals: [
+                { id: 1, name: 'Rainy fund', becomes: 'account' },
+                { id: 2, name: 'Car fund', becomes: 'less' },
+            ],
+        }),
+    );
+    mockedMove.mockResolvedValue({ moved: 97, account: accounts[1] });
+    render(<MoveBrandSheet brand={brand} accounts={accounts} onClose={jest.fn()} onMoved={jest.fn()} />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Rainy day' }));
+
+    await waitFor(() => expect(screen.getByText('Rainy fund will track Rainy day.')).toBeVisible());
+    expect(screen.getByText('Car fund will count less.')).toBeVisible();
 });
 
 it('leaves them waiting to find later', async () => {
