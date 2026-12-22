@@ -35,8 +35,10 @@ type Busy = 'save' | 'unlink' | 'delete' | null;
 export default function EditTransfer({ leg, onDone }: { leg: TransferLeg; onDone: () => void }) {
     const { accounts } = useOpenAccounts();
     const { transfer } = leg;
-    const hasFrom = transfer.from !== null;
-    const hasTo = transfer.to !== null;
+    // A side with a leg needs a picker (even one with no account yet, e.g. a pasted card payment); only a side
+    // with no leg at all is untracked by design
+    const hasFrom = transfer.out_transaction_id !== null;
+    const hasTo = transfer.in_transaction_id !== null;
     const startDay = leg.created_at.slice(0, 10);
     const [fromId, setFromId] = useState<number | undefined>(transfer.from?.id);
     const [toId, setToId] = useState<number | undefined>(transfer.to?.id);

@@ -3,6 +3,7 @@
 namespace Tests\Feature\Transfers;
 
 use App\Domains\Account\Models\Account;
+use App\Domains\Account\Models\BalanceCheck;
 use App\Domains\Brand\Models\Brand;
 use App\Domains\Category\Models\Category;
 use App\Domains\Transaction\Models\Transaction;
@@ -174,6 +175,53 @@ class TransferNeedsYouTest extends TestCase
         $this->actingAs($this->user)->getJson('/api/v1/home')
             ->assertJsonPath('data.needs_you.transfers', ['count' => 0, 'items' => []])
             ->assertJsonPath('data.needs_you.waiting_legs', ['count' => 0, 'items' => []]);
+    }
+
+    /**
+     * B3: "CREDIT CARD PAYMENT for 4xxxxxxxxxxx5521 via MOBAPP of AED 1,200.00 was debited from 03/05/2026 09:15."
+     * names no account it left from, so the out leg is made with none; its destination (the card number, 5521,
+     * invented) is Travel card, linked as the in leg. It's already a linked leg, not a waiting one, so no_account
+     * must count it (once, not alongside waiting_legs); choosing From in the sheet fixes it.
+     */
+    public function test_a_pasted_card_payment_leaves_its_paying_leg_on_no_account_until_chosen(): void
+    {
+        BalanceCheck::query()->create([
+            'account_id' => $this->card->id,
+            'at' => '2026-04-30 23:59:59',
+            'balance' => 2900,
+            'source' => BalanceCheck::TYPED,
+        ]);
+        $out = Transaction::query()->create([
+            'amount' => 1200,
+            'account_id' => null,
+            'direction' => Transaction::OUT,
+            'kind' => Transaction::TRANSFER,
+            'created_at' => '2026-05-03 09:15:00',
+        ]);
+        $in = $this->leg($this->card, Transaction::IN, 1200, '2026-05-03 09:15:00');
+        $transfer = Transfer::query()->create(['out_transaction_id' => $out->id, 'in_transaction_id' => $in->id]);
+
+        $this->actingAs($this->user)->getJson('/api/v1/home')
+            ->assertJsonPath('data.needs_you.no_account', 1)
+            ->assertJsonPath('data.needs_you.waiting_legs.count', 0);
+
+        $this->actingAs($this->user)->putJson("/api/v1/transfers/{$transfer->id}", [
+            'from_account_id' => $this->everyday->id,
+            'to_account_id' => $this->card->id,
+            'amount' => 1200,
+            'created_at' => '2026-05-03',
+        ])->assertOk();
+
+        $this->assertSame($this->everyday->id, $out->fresh()->account_id);
+
+        $this->actingAs($this->user)->getJson('/api/v1/home')->assertJsonPath('data.needs_you.no_account', 0);
+
+        $accounts = collect($this->actingAs($this->user)->getJson('/api/v1/accounts')->json('groups'))
+            ->flatMap(fn (array $group) => $group['accounts']);
+
+        // json_decode drops the trailing zero of a whole float, so compare as numbers
+        $this->assertEquals(-1200.0, $accounts->firstWhere('id', $this->everyday->id)['shown']);
+        $this->assertEquals(1700.0, $accounts->firstWhere('id', $this->card->id)['shown']);
     }
 
     private function leg(Account $account, string $direction, float $amount, string $at): Transaction

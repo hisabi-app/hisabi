@@ -148,6 +148,24 @@ it('keeps a side you don’t track as it is', async () => {
     expect(mockedUpdate.mock.calls[0][1]).toEqual(expect.objectContaining({ from_account_id: 3, to_account_id: null }));
 });
 
+// B3: a pasted card payment can leave its paying leg on no account; the leg is there (out_transaction_id is
+// set), so From must still be picked, unlike a side the transfer never tracked
+it('shows the From picker, required, when its out leg has no account yet (B3)', async () => {
+    mockedUpdate.mockResolvedValue({ transactions: [] });
+    const { onChanged } = open(leg({ from: null }, { account: null }));
+
+    expect(screen.getByLabelText('From')).toHaveTextContent('Choose an account');
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+
+    fireEvent.keyDown(screen.getByLabelText('From'), { key: 'Enter' });
+    fireEvent.click(screen.getByRole('option', { name: 'Everyday' }));
+    expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    await waitFor(() => expect(onChanged).toHaveBeenCalled());
+    expect(mockedUpdate).toHaveBeenCalledWith(12, expect.objectContaining({ from_account_id: 3, to_account_id: 5 }));
+});
+
 it('unlinks, keeping both as two separate transactions', async () => {
     mockedUnlink.mockResolvedValue({ transactions: [] });
     const { onChanged } = open(leg());

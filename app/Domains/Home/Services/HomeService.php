@@ -17,6 +17,7 @@ use App\Domains\Category\Models\Category;
 use App\Models\User;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Support\Collection as SupportCollection;
 
 class HomeService
@@ -123,7 +124,8 @@ class HomeService
     /**
      * What's waiting for the user, as Needs you lists it: brands without a category, current budgets over or
      * ahead of pace, SMS that made no transaction, transactions whose brand was deleted, and once an open account
-     * exists, card and account numbers SMS name that no account has, transactions on no account, pairs that look
+     * exists, card and account numbers SMS name that no account has, transactions on no account (a linked
+     * transfer leg included: a pasted card payment can leave its paying side on no account), pairs that look
      * like a transfer and transfer legs still waiting for their other side (TransferMatcher).
      * $budgets are the current ones (BudgetService::getCurrent()).
      */
@@ -164,9 +166,20 @@ class HomeService
             'no_brand' => Transaction::query()->whereNull('brand_id')->where('kind', Transaction::STANDARD)->count(),
             // Numbers in SMS no account has: choosing an account adds the number to it and moves their transactions
             'new_numbers' => $hasOpenAccount ? $this->accountService->newNumbers() : $none,
-            // Once accounts exist, net worth counts only what's on one
+            // Once accounts exist, net worth counts only what's on one. A standard row, or a transfer leg already
+            // linked (a one-sided payment can leave its paying side here); a leg still waiting for its other side
+            // has no transfers row yet and is asked about through waiting_legs instead, not counted twice
             'no_account' => $hasOpenAccount
-                ? Transaction::query()->whereNull('account_id')->where('kind', Transaction::STANDARD)->count()
+                ? Transaction::query()
+                    ->whereNull('account_id')
+                    ->where(fn (Builder $query) => $query
+                        ->where('kind', Transaction::STANDARD)
+                        ->orWhereExists(fn (QueryBuilder $transfers) => $transfers
+                            ->selectRaw('1')
+                            ->from('transfers')
+                            ->whereColumn('transfers.out_transaction_id', 'transactions.id')
+                            ->orWhereColumn('transfers.in_transaction_id', 'transactions.id')))
+                    ->count()
                 : 0,
             // "Looks like a transfer": {out, in} pairs of transactions (GetHomeQueryResponse sends them as resources)
             'transfers' => $hasOpenAccount ? $this->transferMatcher->suggestions() : $none,

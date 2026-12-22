@@ -71,6 +71,16 @@ it('calls a side you don’t track by that, whichever side it is', () => {
     );
 });
 
+// B3: a pasted card payment can leave its paying leg on no account; it's still linked, so it's not untracked
+it('reads a leg with no account yet as “No account”, not untracked (B3)', () => {
+    expect(transferTitle(leg({}, { from: null }))).toBe('No account → Travel card');
+    expect(legTitle(leg({ id: 992, direction: 'in', account: card }, { from: null }))).toBe('Payment from No account');
+    expect(transferSummary(leg({}, { from: null }), today)).toBe('2,900.00 from No account to Travel card · 1 Dec');
+    expect(deleteHint(leg({}, { from: null }))).toBe(
+        'Both sides are removed: the money out of No account and into Travel card. This can’t be undone.',
+    );
+});
+
 it('titles a waiting leg by the side it has, and asks where it went or came from', () => {
     expect(transferTitle(waitingOut)).toBe('From Everyday');
     expect(transferTitle(waitingIn)).toBe('To Rainy day');
@@ -89,7 +99,7 @@ it('reads a leg from its own account’s side on that account’s page', () => {
     expect(legTitle(leg({ id: 992, direction: 'in', account: card }))).toBe('Payment from Everyday');
     expect(legTitle(leg({ id: 992, direction: 'in', account: rainyDay }, { label: 'Transfer', to: rainyDay }))).toBe('From Everyday');
     expect(legTitle(leg({ id: 992, direction: 'in' }, { label: 'Loan payment' }))).toBe('Payment from Everyday');
-    expect(legTitle(leg({}, { to: null, untracked: true, label: 'Transfer' }))).toBe('To an account you don’t track');
+    expect(legTitle(leg({}, { to: null, in_transaction_id: null, untracked: true, label: 'Transfer' }))).toBe('To an account you don’t track');
     expect(legTitle(waitingOut)).toBe('Transfer');
 });
 
