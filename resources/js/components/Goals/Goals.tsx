@@ -97,8 +97,12 @@ function GoalRow({ goal, className = '', onOpen, onEdit, onDelete }: GoalRowProp
             <span className="flex items-center gap-3">
                 <Tile color={goal.color} icon={goal.icon ?? 'wallet'} />
                 <span className="grid min-w-0 gap-0.5">
-                    {/* The whole row opens the goal; the menu sits above it */}
-                    <button type="button" onClick={onOpen} className="truncate text-left font-semibold after:absolute after:inset-0 focus-visible:outline-none">
+                    {/* The whole row (bar included) opens the goal; the menu and the pace tick sit above it */}
+                    <button
+                        type="button"
+                        onClick={onOpen}
+                        className="truncate text-left font-semibold after:absolute after:inset-0 after:z-[1] focus-visible:outline-none focus-visible:after:ring-[3px] focus-visible:after:ring-ring/50 focus-visible:after:ring-inset"
+                    >
                         {goal.name}
                     </button>
                     <span className="text-xs">
@@ -111,7 +115,11 @@ function GoalRow({ goal, className = '', onOpen, onEdit, onDelete }: GoalRowProp
             <span className="relative order-last col-span-3 h-2 rounded-full bg-track md:order-none md:col-span-1" aria-hidden="true">
                 <span className="grow-x absolute inset-y-0 left-0 rounded-full" style={{ width: `${goalPercentage(goal)}%`, background: color }} />
                 {showPace && (
-                    <span className="absolute -top-1 h-4 w-0.5 -translate-x-1/2 rounded-full bg-foreground" style={{ left: `${pacePercentage(goal)}%` }} title="Where a steady pace would be today" />
+                    <span
+                        className="absolute -top-1 z-[2] h-4 w-0.5 -translate-x-1/2 rounded-full bg-foreground"
+                        style={{ left: `${pacePercentage(goal)}%` }}
+                        title="Where a steady pace would be today"
+                    />
                 )}
             </span>
 
@@ -122,7 +130,12 @@ function GoalRow({ goal, className = '', onOpen, onEdit, onDelete }: GoalRowProp
 
             <DropdownMenu>
                 <DropdownMenuTrigger asChild>
-                    <Button variant="ghost" size="icon" className="relative z-10 -ml-3 size-8 text-muted-foreground md:-ml-5" aria-label={`More actions for ${goal.name}`}>
+                    <Button
+                        variant="ghost"
+                        size="icon"
+                        className="relative z-10 -ml-3 size-8 text-muted-foreground md:-ml-5"
+                        aria-label={`More actions for ${goal.name}`}
+                    >
                         <DotsThreeIcon size={18} weight="bold" aria-hidden="true" />
                     </Button>
                 </DropdownMenuTrigger>
