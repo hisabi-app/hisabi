@@ -434,7 +434,7 @@ function AccountPage({ accountId }: { accountId: number }) {
 
 export default function Show({ auth, accountId }: { auth: any; accountId: number }) {
     return (
-        <Authenticated auth={auth}>
+        <Authenticated auth={auth} accountId={Number(accountId)}>
             {/* Moving from one account to another starts the page over */}
             <AccountPage key={accountId} accountId={Number(accountId)} />
         </Authenticated>

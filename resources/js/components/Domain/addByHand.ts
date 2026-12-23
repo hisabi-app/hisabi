@@ -1,4 +1,5 @@
-import type { AccountSummary } from '@/components/Accounts/types';
+import { isDebtKind } from '@/components/Accounts/kinds';
+import type { AccountKind, AccountSummary } from '@/components/Accounts/types';
 import type { Direction } from '@/components/Home/types';
 
 export interface PickerBrand {
@@ -170,6 +171,28 @@ export const brandsFirst = <T extends PickerBrand>(brands: T[], direction: Direc
 // The account Add by hand starts on: the one last used there while it's still open, else none
 export const defaultAccountId = (accounts: { id: number }[], lastAccountId?: number | null): number | null =>
     lastAccountId != null && accounts.some((account) => account.id === lastAccountId) ? lastAccountId : null;
+
+export interface StartingAccounts {
+    accountId: number | null;
+    fromId?: number;
+    toId?: number;
+}
+
+// Where a fresh form starts. On an open account's own page: Expense and Income on it, and a transfer from it, or into it
+// for a card or a loan, so paying it is the natural default (from the account last used). Elsewhere, the account last used.
+export const startingAccounts = (
+    accounts: { id: number; kind: AccountKind }[],
+    lastAccountId?: number | null,
+    pageAccountId?: number | null,
+): StartingAccounts => {
+    const lastUsed = defaultAccountId(accounts, lastAccountId);
+    const own = accounts.find((account) => account.id === pageAccountId);
+
+    if (!own) return { accountId: lastUsed, fromId: lastUsed ?? undefined };
+    if (isDebtKind(own.kind)) return { accountId: own.id, fromId: lastUsed !== null && lastUsed !== own.id ? lastUsed : undefined, toId: own.id };
+
+    return { accountId: own.id, fromId: own.id };
+};
 
 // What the edit form can pick: the open accounts, and the transaction's own when it's closed
 export const accountChoices = (open: AccountSummary[], current?: AccountSummary | null): AccountSummary[] =>

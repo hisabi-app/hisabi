@@ -163,6 +163,13 @@ it('leaves the account out entirely without accounts', async () => {
     expect(mockedCreate.mock.calls[0][0]).toEqual(expect.objectContaining({ amount: 45.5, direction: 'out', accountId: undefined }));
 });
 
+it('starts on the page’s own account when asked from it', () => {
+    render(<CreateTransaction brands={brands} showCreate start={{ accountId: 3 }} onClose={jest.fn()} onCreate={jest.fn()} />);
+
+    expect(screen.getByRole('radio', { name: 'Expense' })).toHaveAttribute('aria-checked', 'true');
+    expect(screen.getByLabelText('Account')).toHaveTextContent('Everyday');
+});
+
 const pick = (label: string, name: string) => {
     fireEvent.keyDown(screen.getByLabelText(label), { key: 'Enter' });
     fireEvent.click(screen.getByRole('option', { name }));
@@ -356,4 +363,31 @@ it('leaves Received to be typed when a side has no rate, and waits for it', () =
 
     fireEvent.change(screen.getByLabelText('Received (AED)'), { target: { value: '1195' } });
     expect(screen.getByRole('button', { name: 'Add' })).toBeEnabled();
+});
+
+it('starts as a transfer from the page’s account when asked', () => {
+    render(<CreateTransaction brands={brands} showCreate start={{ mode: 'transfer', accountId: 3 }} onClose={jest.fn()} onCreate={jest.fn()} />);
+
+    expect(screen.getByRole('radio', { name: 'Transfer' })).toHaveAttribute('aria-checked', 'true');
+    expect(screen.getByLabelText('From')).toHaveTextContent('Everyday');
+    expect(screen.getByLabelText('To')).toHaveTextContent('Choose an account');
+});
+
+it('starts a transfer into a card from its page, so paying it is the default', () => {
+    mockNav = { accounts, last_account_id: 3 };
+    render(<CreateTransaction brands={brands} showCreate start={{ mode: 'transfer', accountId: 7 }} onClose={jest.fn()} onCreate={jest.fn()} />);
+
+    expect(screen.getByLabelText('From')).toHaveTextContent('Everyday');
+    expect(screen.getByLabelText('To')).toHaveTextContent('Travel card');
+});
+
+it('turns a draft closed by accident into a transfer when that’s what was asked, keeping what was typed', () => {
+    const { rerender } = render(<CreateTransaction brands={brands} showCreate onClose={jest.fn()} onCreate={jest.fn()} />);
+    fireEvent.change(screen.getByLabelText('Amount (AED)'), { target: { value: '80' } });
+
+    rerender(<CreateTransaction brands={brands} showCreate={false} onClose={jest.fn()} onCreate={jest.fn()} />);
+    rerender(<CreateTransaction brands={brands} showCreate start={{ mode: 'transfer' }} onClose={jest.fn()} onCreate={jest.fn()} />);
+
+    expect(screen.getByRole('radio', { name: 'Transfer' })).toHaveAttribute('aria-checked', 'true');
+    expect(screen.getByLabelText('Amount (AED)')).toHaveValue(80);
 });
