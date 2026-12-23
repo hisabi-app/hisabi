@@ -37,9 +37,9 @@ trait DescribesAccounts
         ];
     }
 
-    // "Everyday (current)", "Visa (credit card)": an account in a summary
+    // "Everyday (current)", "Visa (credit card)", "Rent deposit (other asset)": an account in a summary
     protected function accountName(Account $account): string
     {
-        return "{$account->name} (" . str_replace('_', ' ', $account->kind) . ')';
+        return "{$account->name} (" . (Account::KIND_WORDS[$account->kind] ?? str_replace('_', ' ', $account->kind)) . ')';
     }
 }

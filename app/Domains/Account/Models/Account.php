@@ -26,14 +26,18 @@ class Account extends Model
     public const CREDIT_CARD = 'credit_card';
     public const INVESTMENT = 'investment';
     public const PROPERTY = 'property';
+    // Money that's yours but isn't cash or an investment: fees paid ahead, a deposit, money lent to someone. It counts in
+    // net worth only, never in cash, savings or investments, and money moved into it is never "saved" (Ledger)
+    public const OTHER = 'other';
     public const LOAN = 'loan';
 
-    public const KINDS = [self::CURRENT, self::SAVINGS, self::CASH, self::CREDIT_CARD, self::INVESTMENT, self::PROPERTY, self::LOAN];
+    public const KINDS = [self::CURRENT, self::SAVINGS, self::CASH, self::CREDIT_CARD, self::INVESTMENT, self::PROPERTY, self::OTHER, self::LOAN];
 
     public const DEBTS = [self::CREDIT_CARD, self::LOAN];
 
-    // Their checks are valuations: a change between two is market movement, never a gap
-    public const VALUED_BY_HAND = [self::INVESTMENT, self::PROPERTY, self::LOAN];
+    // Their checks are valuations, typed by hand (no bank writes their balance in an SMS): a change between two is the
+    // value moving, a market's or what's left of fees paid ahead, never a gap. Every kind not COMPARED
+    public const VALUED_BY_HAND = [self::INVESTMENT, self::PROPERTY, self::OTHER, self::LOAN];
 
     // Their checks are compared with their transactions: a difference is a gap (Ledger::gaps())
     public const COMPARED = [self::CURRENT, self::SAVINGS, self::CASH, self::CREDIT_CARD];
@@ -41,12 +45,13 @@ class Account extends Model
     // A card's payment shows as due this many days before its due date
     public const DUE_SOON_DAYS = 5;
 
-    // Each group's kinds, in the order accounts are listed
+    // Each group's kinds, in the order accounts are listed: what's held, then what's owed (loans)
     public const GROUPS = [
         'cash' => [self::CURRENT, self::SAVINGS, self::CASH],
         'cards' => [self::CREDIT_CARD],
         'investments' => [self::INVESTMENT],
         'property' => [self::PROPERTY],
+        'other' => [self::OTHER],
         'loans' => [self::LOAN],
     ];
 
@@ -55,7 +60,20 @@ class Account extends Model
         'cards' => 'Cards',
         'investments' => 'Investments',
         'property' => 'Property',
+        'other' => 'Other assets',
         'loans' => 'Loans',
+    ];
+
+    // A kind in words, where its key won't do ("Everyday (current)", "Rent deposit (other asset)")
+    public const KIND_WORDS = [
+        self::CURRENT => 'current',
+        self::SAVINGS => 'savings',
+        self::CASH => 'cash',
+        self::CREDIT_CARD => 'credit card',
+        self::INVESTMENT => 'investment',
+        self::PROPERTY => 'property',
+        self::OTHER => 'other asset',
+        self::LOAN => 'loan',
     ];
 
     protected $fillable = [

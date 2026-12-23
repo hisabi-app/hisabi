@@ -36,7 +36,7 @@ class UpdateAccount extends AccountTool
         return [
             ...$this->whichSchema($schema),
             'name' => $schema->string()->description('A new name, 60 characters at most.'),
-            'kind' => $schema->string()->enum(Account::KINDS)->description('A new kind.'),
+            'kind' => $schema->string()->enum(Account::KINDS)->description('A new kind: other for an asset that isn\'t cash or an investment (fees paid ahead, a deposit, money lent), counted in net worth only.'),
             'add_numbers' => $schema->array()->items($schema->string())->description('Card or account numbers to add, as its SMS show them, like ["4821"].'),
             'remove_numbers' => $schema->array()->items($schema->string())->description('Numbers to take off it.'),
             'credit_limit' => $schema->number()->description('A card\'s credit limit; null clears it.'),

@@ -166,6 +166,33 @@ it('opens on a click with every open account by group, each row on to its page; 
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
 });
 
+it('lists other assets under their own label, after property and before loans, as held', () => {
+    const home: NavAccount = { id: 11, name: 'Home', kind: 'property', group: 'property', shown: 900000, is_debt: false, attention: false };
+    const fees: NavAccount = {
+        id: 12,
+        name: 'School fees paid ahead',
+        kind: 'other',
+        group: 'other',
+        shown: 12000,
+        is_debt: false,
+        attention: false,
+    };
+    const loan: NavAccount = { id: 13, name: 'Home loan', kind: 'loan', group: 'loans', shown: 600000, is_debt: true, attention: false };
+    render(<Sidebar nav={nav([everyday, home, fees, loan], 324410.4)} />);
+
+    fireEvent.click(item());
+
+    expect(
+        within(panel())
+            .getAllByRole('group')
+            .map((group) => group.querySelector('p')?.textContent),
+    ).toEqual(['Cash and bank', 'Property', 'Other assets', 'Loans']);
+    const row = within(within(panel()).getByRole('group', { name: 'Other assets' })).getByRole('link', { name: /School fees paid ahead/ });
+    expect(row).toHaveAttribute('href', '/accounts/12');
+    expect(row).toHaveTextContent('12,000');
+    expect(row).not.toHaveTextContent('−');
+});
+
 it('closes when a row is chosen, on Escape and on a click outside', async () => {
     render(<Sidebar nav={nav([everyday, travelCard], 9170.4)} />);
 

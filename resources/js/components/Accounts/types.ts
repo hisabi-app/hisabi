@@ -1,8 +1,8 @@
 import type { Transaction } from '@/components/Home/types';
 
-export type AccountKind = 'current' | 'savings' | 'cash' | 'credit_card' | 'investment' | 'property' | 'loan';
+export type AccountKind = 'current' | 'savings' | 'cash' | 'credit_card' | 'investment' | 'property' | 'other' | 'loan';
 
-export type AccountGroupKey = 'cash' | 'cards' | 'investments' | 'property' | 'loans';
+export type AccountGroupKey = 'cash' | 'cards' | 'investments' | 'property' | 'other' | 'loans';
 
 // What a transaction says about its account, and what an account picker lists
 export interface AccountSummary {
@@ -23,7 +23,7 @@ export interface Account {
     numbers: string[];
     // Credit cards and loans
     is_debt: boolean;
-    // Investments, property and loans: their checks are valuations
+    // Investments, property, other assets and loans: their checks are valuations
     valued_by_hand: boolean;
     // What it adds to net worth (debts negative)
     balance: number;

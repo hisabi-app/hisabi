@@ -16,8 +16,9 @@ use Laravel\Mcp\Server\Tools\Annotations\IsDestructive;
 #[Name('create_account')]
 #[Title('Add an account')]
 #[Description(
-    'Adds an account, the way the Accounts page does: a name, its kind (current, savings, cash, credit_card, investment, property or loan; '
-    . 'cards and loans are debts), the card and account numbers its SMS carry (3 to 6 digits as the SMS shows them, each on one account '
+    'Adds an account, the way the Accounts page does: a name, its kind (current, savings, cash, credit_card, investment, property, other or loan; '
+    . 'cards and loans are debts; other is an asset that isn\'t cash or an investment, like school fees paid ahead, a deposit or money lent, '
+    . 'which counts in net worth only, never in cash, savings or investments), the card and account numbers its SMS carry (3 to 6 digits as the SMS shows them, each on one account '
     . 'only: new SMS naming one land on this account), a card\'s limit, statement and due days, whether to leave it out of net worth, and '
     . 'optionally its balance on a day as the bank shows it (what it holds, or what\'s owed on a card or loan), where its balance starts. '
     . 'Transactions already in Hisabi stay where they are. The change is logged and can be undone with undo_change.'
@@ -29,7 +30,7 @@ class CreateAccount extends AccountTool
     {
         return [
             'name' => $schema->string()->description('The account\'s name, like "Everyday" or "Visa". 60 characters at most.')->required(),
-            'kind' => $schema->string()->enum(Account::KINDS)->description('What kind of account it is.')->required(),
+            'kind' => $schema->string()->enum(Account::KINDS)->description('What kind of account it is: other for an asset that isn\'t cash or an investment (fees paid ahead, a deposit, money lent).')->required(),
             'numbers' => $schema->array()->items($schema->string())->description('Card and account numbers as its SMS show them, like ["4821"]: 3 to 6 digits each.'),
             'credit_limit' => $schema->number()->description('A card\'s credit limit.'),
             'statement_day' => $schema->integer()->min(1)->max(31)->description('A card\'s statement day of the month.'),
