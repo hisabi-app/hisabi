@@ -8,12 +8,15 @@ use App\Domains\Account\Services\AccountService;
 use App\Domains\Brand\Models\Brand;
 use App\Domains\Budget\Models\Budget;
 use App\Domains\Category\Models\Category;
+use App\Domains\Currency\Jobs\FetchExchangeRates;
 use App\Domains\Home\Services\HomeService;
 use App\Domains\Transaction\Models\Transaction;
 use App\Models\User;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
 use Inertia\Testing\AssertableInertia;
 use Tests\TestCase;
 
@@ -106,7 +109,31 @@ class NavigationPropsTest extends TestCase
 
     public function test_with_no_accounts_the_list_is_empty(): void
     {
-        $this->assertNav(fn (AssertableInertia $page) => $page->where('nav.accounts', []));
+        $this->assertNav(fn (AssertableInertia $page) => $page->where('nav.accounts', [])->where('nav.net_worth', 0));
+    }
+
+    public function test_the_net_worth_is_the_accounts_pages_figure(): void
+    {
+        Http::preventStrayRequests();
+        Bus::fake([FetchExchangeRates::class]);
+        config(['hisabi.currency' => 'AED']);
+
+        $this->accountWithBalance('Everyday', Account::CURRENT, 2500.4);
+        // A debt counts against it
+        $card = $this->accountWithBalance('Travel card', Account::CREDIT_CARD, 0);
+        Transaction::factory()->create(['account_id' => $card->id, 'direction' => Transaction::OUT, 'amount' => 120.15, 'created_at' => '2026-11-10 10:00:00']);
+        // Dollars at today's rate (the peg)
+        $this->accountWithBalance('Index fund', Account::INVESTMENT, 1000, 'USD');
+        // Left out of totals, with no rate at all, and closed: none of them count
+        $this->accountWithBalance('Rainy day', Account::SAVINGS, 5000)->update(['exclude_from_totals' => true]);
+        $this->accountWithBalance('Kuwait cash', Account::CASH, 100, 'KWD');
+        $this->accountWithBalance('Old', Account::CURRENT, 900)->update(['closed_on' => '2026-10-01']);
+
+        $user = User::factory()->create();
+        $netWorth = $this->actingAs($user)->getJson('/api/v1/accounts')->assertOk()->json('net_worth');
+
+        $this->assertSame(2500.4 - 120.15 + 3672.5, $netWorth);
+        $this->get('/budgets')->assertOk()->assertInertia(fn (AssertableInertia $page) => $page->where('nav.net_worth', $netWorth));
     }
 
     public function test_the_accounts_take_a_fixed_number_of_queries_however_many_there_are(): void
@@ -120,26 +147,39 @@ class NavigationPropsTest extends TestCase
             DB::flushQueryLog();
             app(AccountService::class)->navigation();
             $accounts = count(DB::getQueryLog());
+
+            DB::flushQueryLog();
+            app(AccountService::class)->sidebar();
+            $withNetWorth = count(DB::getQueryLog());
             DB::disableQueryLog();
 
-            return [$all, $accounts];
+            return [$all, $accounts, $withNetWorth];
         };
 
         $this->accountWithActivity(Account::CURRENT);
-        [$withOne, $accountsWithOne] = $queries();
-        // Three for the balances, three for what needs a look (gaps with the bank, cards due soon)
-        $this->assertSame(6, $accountsWithOne);
+        [$withOne, $accountsWithOne, $withNetWorth] = $queries();
+        // Three for the balances, three for what needs a look (gaps with the bank, cards due soon); the net worth
+        // adds up the same balances, so none more
+        $this->assertSame([6, 6], [$accountsWithOne, $withNetWorth]);
 
         foreach ([Account::SAVINGS, Account::CREDIT_CARD, Account::CREDIT_CARD, Account::LOAN, Account::INVESTMENT, Account::PROPERTY, Account::CASH] as $kind) {
             $this->accountWithActivity($kind);
         }
 
-        $this->assertSame([$withOne, 6], $queries());
+        $this->assertSame([$withOne, 6, 6], $queries());
     }
 
     public function test_guests_get_no_navigation(): void
     {
         $this->get('/login')->assertInertia(fn (AssertableInertia $page) => $page->where('nav', null));
+    }
+
+    private function accountWithBalance(string $name, string $kind, float $balance, string $currency = 'AED'): Account
+    {
+        $account = Account::factory()->create(['name' => $name, 'kind' => $kind, 'currency' => $currency]);
+        BalanceCheck::create(['account_id' => $account->id, 'at' => '2026-11-01 23:59:59', 'balance' => $balance, 'source' => BalanceCheck::TYPED]);
+
+        return $account;
     }
 
     private function accountWithActivity(string $kind): void
