@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Head } from '@inertiajs/react';
 import { CaretDownIcon, PlusIcon } from '@phosphor-icons/react';
 
@@ -6,10 +6,12 @@ import Authenticated from '@/Layouts/Authenticated';
 import AccountRow from '@/components/Accounts/AccountRow';
 import AccountSheet from '@/components/Accounts/AccountSheet';
 import BalanceChart from '@/components/Accounts/BalanceChart';
+import NetWorthBars from '@/components/Accounts/NetWorthBars';
 import RangeControl from '@/components/Accounts/RangeControl';
 import { countOf, signedAmount } from '@/components/Accounts/format';
+import { netWorthSplit } from '@/components/Accounts/netWorthSplit';
 import { accountsChanged } from '@/components/Accounts/refresh';
-import type { AccountGroup, AccountsIndex, BalancePoint, NetWorthPeriod } from '@/components/Accounts/types';
+import type { AccountGroup, AccountGroupKey, AccountsIndex, BalancePoint, NetWorthPeriod } from '@/components/Accounts/types';
 import CountUp from '@/components/Wallet/CountUp';
 import EmptyState from '@/components/Wallet/EmptyState';
 import PageHeader from '@/components/Wallet/PageHeader';
@@ -29,6 +31,12 @@ const PERIODS: { value: NetWorthPeriod; label: string }[] = [
 // Cards and loans are what's owed
 const DEBT_GROUPS = ['cards', 'loans'];
 
+// How long a group stays highlighted after a part of the net worth bars brings it into view
+const HIGHLIGHT_MS = 1600;
+
+// The group's panel, which the net worth bars point at
+const groupId = (key: AccountGroupKey) => `accounts-${key}`;
+
 function AddAccountButton({ onClick }: { onClick: () => void }) {
     return (
         <Button onClick={onClick}>
@@ -38,9 +46,17 @@ function AddAccountButton({ onClick }: { onClick: () => void }) {
     );
 }
 
-// Net worth now, and how it moved month by month
-function NetWorth({ data, version, index }: { data: AccountsIndex; version: number; index: number }) {
+interface NetWorthProps {
+    data: AccountsIndex;
+    version: number;
+    index: number;
+    onPick: (group: AccountGroupKey) => void;
+}
+
+// Net worth now, how it adds up, and how it moved month by month
+function NetWorth({ data, version, index, onPick }: NetWorthProps) {
     const [period, setPeriod] = useState<NetWorthPeriod>('1y');
+    const split = useMemo(() => netWorthSplit(data), [data]);
     const [points, setPoints] = useState<BalancePoint[] | null>(null);
     const [shownPeriod, setShownPeriod] = useState<NetWorthPeriod>('1y');
 
@@ -72,6 +88,11 @@ function NetWorth({ data, version, index }: { data: AccountsIndex; version: numb
                 </p>
                 {hasChart && <RangeControl options={PERIODS} value={period} onChange={setPeriod} label="Net worth over" />}
             </div>
+            {split && (
+                <div className="mt-4">
+                    <NetWorthBars split={split} onPick={onPick} />
+                </div>
+            )}
             <div className={cn(hasChart || points === null ? 'mt-4' : 'hidden')}>
                 {points === null ? (
                     <Skeleton className="h-36 w-full" />
@@ -85,13 +106,21 @@ function NetWorth({ data, version, index }: { data: AccountsIndex; version: numb
     );
 }
 
-function GroupPanel({ group, index }: { group: AccountGroup; index: number }) {
+function GroupPanel({ group, index, highlighted }: { group: AccountGroup; index: number; highlighted: boolean }) {
     const owed = DEBT_GROUPS.includes(group.key);
 
     return (
         <Panel
+            id={groupId(group.key)}
+            tabIndex={-1}
             title={group.label}
             index={index}
+            className={cn(
+                'scroll-mt-6 scroll-mb-28 outline-none transition-shadow ease-out-quint md:scroll-mb-6',
+                // In quickly, out slowly
+                highlighted ? 'ring-2 ring-ring/50 duration-300' : 'duration-700',
+                'motion-reduce:duration-150',
+            )}
             aside={
                 <p className="text-[15px] font-semibold font-rounded tabular">
                     {signedAmount(group.total, 2)}
@@ -138,6 +167,8 @@ export default function Index({ auth }: { auth: any }) {
     // Bumped when transactions or accounts change, so the chart reloads with the list
     const [version, setVersion] = useState(0);
     const [adding, setAdding] = useState(false);
+    // The group a part of the net worth bars pointed at, highlighted for a moment; a new nonce asks again
+    const [pointed, setPointed] = useState<{ key: AccountGroupKey; nonce: number } | null>(null);
 
     const load = useCallback(() => {
         getAccounts()
@@ -149,6 +180,25 @@ export default function Index({ auth }: { auth: any }) {
     }, []);
 
     useEffect(load, [load]);
+
+    // A part of the net worth bars: bring its group's accounts into view and highlight them for a moment
+    const pointAt = useCallback((key: AccountGroupKey) => {
+        const panel = document.getElementById(groupId(key));
+        const still = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+        panel?.scrollIntoView?.({ behavior: still ? 'auto' : 'smooth', block: 'nearest' });
+        panel?.focus({ preventScroll: true });
+        setPointed((current) => ({ key, nonce: (current?.nonce ?? 0) + 1 }));
+    }, []);
+
+    useEffect(() => {
+        if (!pointed) return;
+
+        const timer = window.setTimeout(() => setPointed(null), HIGHLIGHT_MS);
+
+        return () => window.clearTimeout(timer);
+    }, [pointed]);
+
     useDataChanged(() => {
         load();
         setVersion((current) => current + 1);
@@ -194,12 +244,12 @@ export default function Index({ auth }: { auth: any }) {
             <>
                 <PageHeader eyebrow="Accounts" title="Net worth" actions={<AddAccountButton onClick={add} />} />
 
-                <NetWorth data={data} version={version} index={1} />
+                <NetWorth data={data} version={version} index={1} onPick={pointAt} />
 
                 {data.groups.length > 0 && (
                     <div className="grid items-start gap-3.5 md:grid-cols-2">
                         {data.groups.map((group, i) => (
-                            <GroupPanel key={group.key} group={group} index={i + 2} />
+                            <GroupPanel key={group.key} group={group} index={i + 2} highlighted={pointed?.key === group.key} />
                         ))}
                     </div>
                 )}
