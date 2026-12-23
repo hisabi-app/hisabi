@@ -140,6 +140,27 @@ class KioskAskTest extends TestCase
             && ! str_contains($prompt->agent->instructions(), '7070'));
     }
 
+    public function test_an_other_asset_is_on_the_accounts_card_with_its_own_icon(): void
+    {
+        $everyday = Account::factory()->create(['name' => 'Everyday', 'kind' => Account::CURRENT]);
+        BalanceCheck::create(['account_id' => $everyday->id, 'at' => '2026-11-01 23:59:59', 'balance' => 2500, 'source' => BalanceCheck::TYPED]);
+        $deposit = Account::factory()->create(['name' => 'Rent deposit', 'kind' => Account::OTHER]);
+        BalanceCheck::create(['account_id' => $deposit->id, 'at' => '2026-11-01 23:59:59', 'balance' => 5000, 'source' => BalanceCheck::TYPED]);
+
+        FinanceAssistant::fake([
+            ['title' => 'Your accounts', 'say' => 'The rent deposit holds 5,000 and Everyday 2,500.', 'cards' => ['c3']],
+        ])->preventStrayPrompts();
+
+        $this->actingAs($this->user)
+            ->postJson('/api/v1/kiosk/ask', ['question' => 'How are my accounts?'])
+            ->assertOk()
+            ->assertJsonPath('data.cards.0.label', 'Accounts')
+            ->assertJsonPath('data.cards.0.rows', [
+                ['name' => 'Rent deposit', 'total' => 5000, 'color' => 'gray', 'icon' => 'hand-coins'],
+                ['name' => 'Everyday', 'total' => 2500, 'color' => 'gray', 'icon' => 'bank'],
+            ]);
+    }
+
     public function test_no_accounts_are_staged_until_one_counts(): void
     {
         Account::factory()->create(['name' => 'Left out', 'exclude_from_totals' => true]);

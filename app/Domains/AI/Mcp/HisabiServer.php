@@ -124,7 +124,7 @@ class HisabiServer extends Server
         $currency = config('hisabi.currency');
 
         $this->instructions = <<<TEXT
-        Hisabi is the owner's personal finance tracker. It turns their bank SMS into transactions; each transaction has a brand (the merchant), each brand a category, and categories are expenses, income, savings or investment. A transaction can also be on one of the owner's accounts (current, savings, cash, credit card, investment, property or loan; list_accounts), with a direction, out or in, saying which way the money moved on it. It also keeps budgets.
+        Hisabi is the owner's personal finance tracker. It turns their bank SMS into transactions; each transaction has a brand (the merchant), each brand a category, and categories are expenses, income, savings or investment. A transaction can also be on one of the owner's accounts (current, savings, cash, credit card, investment, property, other or loan; list_accounts; other is an asset that isn't cash or an investment, like fees paid ahead, a deposit or money lent), with a direction, out or in, saying which way the money moved on it. It also keeps budgets.
 
         Start with overview for a question like "how am I doing?": it gives what Hisabi's home shows, this month's spending against the same point last month and what's waiting for the owner (Needs you).
 

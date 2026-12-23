@@ -30,6 +30,7 @@ const PLACEHOLDERS: Record<AccountKind, string> = {
     credit_card: 'e.g. Travel card',
     investment: 'e.g. Index funds',
     property: 'e.g. Home',
+    other: 'e.g. Rent deposit',
     loan: 'e.g. Home finance',
 };
 

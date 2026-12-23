@@ -62,6 +62,30 @@ it('asks for the kind first, then only that kind’s fields', () => {
     expect(screen.getByText('Owed on')).toBeVisible();
 });
 
+it('offers an other asset with its hint, asks for its value as you know it, and adds it with no numbers', async () => {
+    mockedCreate.mockResolvedValue({ account: { ...saved, kind: 'other', numbers: [] }, past: { count: 0, elsewhere: 0 } });
+    render(<AccountSheet open account={null} onClose={jest.fn()} onSaved={jest.fn()} />);
+
+    const other = screen.getByRole('button', { name: /Other asset/ });
+    expect(other).toHaveTextContent('Paid ahead, deposits, money lent');
+    fireEvent.click(other);
+
+    expect(screen.getByLabelText('Name')).toHaveAttribute('placeholder', 'e.g. Rent deposit');
+    expect(screen.queryByLabelText('Card and account numbers in SMS')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Due day')).not.toBeInTheDocument();
+    expect(screen.getByText('Value on')).toBeVisible();
+    expect(screen.getByText(/As you know it/)).toBeVisible();
+
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Rent deposit' } });
+    fireEvent.change(screen.getByLabelText('Value (AED)'), { target: { value: '5000' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add account' }));
+
+    await waitFor(() => expect(mockedCreate).toHaveBeenCalled());
+    expect(mockedCreate.mock.calls[0][0]).toEqual(
+        expect.objectContaining({ name: 'Rent deposit', kind: 'other', numbers: [], balance: 5000, due_day: null }),
+    );
+});
+
 it('turns typed numbers into chips, and says when one isn’t a number an SMS shows', () => {
     startCard();
 

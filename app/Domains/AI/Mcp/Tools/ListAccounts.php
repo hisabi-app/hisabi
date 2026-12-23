@@ -16,8 +16,9 @@ use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 #[Name('list_accounts')]
 #[Title('List accounts')]
 #[Description(
-    'Every account the owner keeps in Hisabi (current, savings, cash, credit card, investment, property or loan), open ones first: '
-    . 'its id (for the account tools, and the account of a transaction), name, kind, group, currency, balance now as its bank shows it '
+    'Every account the owner keeps in Hisabi (current, savings, cash, credit card, investment, property, other or loan), open ones first: '
+    . 'its id (for the account tools, and the account of a transaction), name, kind, group (Cash and bank, Cards, Investments, Property, '
+    . 'Other assets or Loans; other assets are fees paid ahead, deposits or money lent, counted in net worth only), currency, balance now as its bank shows it '
     . '(what it holds, or for a card or a loan what\'s owed: is_debt says which), in its own currency, and balance_main, the same in the '
     . 'owner\'s main currency (the answer\'s currency) at today\'s rate (null while its currency has no rate, when it\'s left out of net '
     . 'worth), the card and account numbers its SMS carry, the card\'s '

@@ -1,4 +1,14 @@
-import { BankIcon, CreditCardIcon, HouseLineIcon, MoneyIcon, PercentIcon, TrendUpIcon, VaultIcon, type Icon } from '@phosphor-icons/react';
+import {
+    BankIcon,
+    CreditCardIcon,
+    HandCoinsIcon,
+    HouseLineIcon,
+    MoneyIcon,
+    PercentIcon,
+    TrendUpIcon,
+    VaultIcon,
+    type Icon,
+} from '@phosphor-icons/react';
 
 import type { AccountGroupKey, AccountKind } from './types';
 
@@ -10,7 +20,7 @@ export interface KindLook {
     icon: Icon;
 }
 
-// In the Accounts page's order: cash and bank, cards, investments, property, loans
+// In the Accounts page's order: cash and bank, cards, investments, property, other assets, loans
 export const KINDS: KindLook[] = [
     { kind: 'current', label: 'Current', hint: 'Salary in, spending out', icon: BankIcon },
     { kind: 'savings', label: 'Savings', hint: 'Money put aside', icon: VaultIcon },
@@ -19,6 +29,8 @@ export const KINDS: KindLook[] = [
     { kind: 'credit_card', label: 'Credit card', hint: 'Spending you pay back', icon: CreditCardIcon },
     { kind: 'investment', label: 'Investment', hint: 'Stocks, funds, crypto', icon: TrendUpIcon },
     { kind: 'property', label: 'Property', hint: 'A home or land', icon: HouseLineIcon },
+    // Yours, but not cash or an investment: counted in net worth only
+    { kind: 'other', label: 'Other asset', hint: 'Paid ahead, deposits, money lent', icon: HandCoinsIcon },
     { kind: 'loan', label: 'Loan', hint: 'A mortgage or car loan', icon: PercentIcon },
 ];
 
@@ -28,6 +40,7 @@ export const GROUPS: { key: AccountGroupKey; label: string }[] = [
     { key: 'cards', label: 'Cards' },
     { key: 'investments', label: 'Investments' },
     { key: 'property', label: 'Property' },
+    { key: 'other', label: 'Other assets' },
     { key: 'loans', label: 'Loans' },
 ];
 
@@ -43,7 +56,7 @@ export const hasDueDay = (kind: AccountKind) => kind === 'credit_card' || kind =
 // What its balance is called: owed for debts, a value for what's valued by hand
 export const balanceWord = (kind: AccountKind): 'Balance' | 'Owed' | 'Value' => {
     if (isDebtKind(kind)) return 'Owed';
-    if (kind === 'investment' || kind === 'property') return 'Value';
+    if (kind === 'investment' || kind === 'property' || kind === 'other') return 'Value';
 
     return 'Balance';
 };

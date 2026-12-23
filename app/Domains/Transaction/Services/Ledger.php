@@ -61,8 +61,8 @@ class Ledger
     ];
 
     /**
-     * The accounts each balance adds up once accounts exist, by kind (every kind for net worth). Only accounts not
-     * left out of totals, and not closed by then, count.
+     * The accounts each balance adds up once accounts exist, by kind (every kind for net worth, so property and other
+     * assets count there and nowhere else). Only accounts not left out of totals, and not closed by then, count.
      */
     public const ACCOUNT_BALANCES = [
         'net_worth' => null,

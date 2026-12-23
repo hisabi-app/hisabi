@@ -28,6 +28,7 @@ const LABELS: Record<AccountGroupKey, string> = {
     cards: 'Cards',
     investments: 'Investments',
     property: 'Property',
+    other: 'Other assets',
     loans: 'Loans',
 };
 
@@ -39,7 +40,9 @@ const account = (name: string, group: AccountGroupKey, shown: number): Account =
     return {
         id: nextId++,
         name,
-        kind: ({ cash: 'current', cards: 'credit_card', investments: 'investment', property: 'property', loans: 'loan' } as const)[group],
+        kind: ({ cash: 'current', cards: 'credit_card', investments: 'investment', property: 'property', other: 'other', loans: 'loan' } as const)[
+            group
+        ],
         group,
         currency: 'AED',
         numbers: [],
@@ -161,6 +164,37 @@ it('scrolls to a group’s accounts when its part of a bar is tapped', async () 
     expect(scrollIntoView.mock.contexts[0]).toBe(document.getElementById('accounts-investments'));
     expect(document.getElementById('accounts-investments')).toHaveClass('ring-2');
     expect(document.getElementById('accounts-cash')).not.toHaveClass('ring-2');
+});
+
+it('lists other assets in their own group after property and before loans, with their part of the bars', async () => {
+    mockedAccounts.mockResolvedValue(
+        index(
+            321000,
+            account('Everyday', 'cash', 4000),
+            account('Home', 'property', 900000),
+            account('School fees paid ahead', 'other', 12000),
+            account('Rent deposit', 'other', 5000),
+            account('Home loan', 'loans', 600000),
+        ),
+    );
+    const { container } = render(<Index auth={{}} />);
+    const sum = await screen.findByRole('group', { name: 'How your net worth adds up' });
+
+    expect([...container.querySelectorAll('[data-group]')].map((segment) => segment.getAttribute('data-group'))).toEqual([
+        'cash',
+        'property',
+        'other',
+        'loans',
+    ]);
+    expect(container.querySelector('[data-group="other"]')).toHaveClass('bg-cat-teal');
+    expect(within(sum).getByRole('button', { name: 'Other assets 17,000' })).toBeVisible();
+
+    const panels = [...container.querySelectorAll<HTMLElement>('[id^="accounts-"]')].map((panel) => panel.id);
+    expect(panels).toEqual(['accounts-cash', 'accounts-property', 'accounts-other', 'accounts-loans']);
+    const other = document.getElementById('accounts-other')!;
+    expect(within(other).getByText('Other assets')).toBeVisible();
+    expect(within(other).getByText('School fees paid ahead')).toBeVisible();
+    expect(within(other).getByText('Rent deposit')).toBeVisible();
 });
 
 it('shows only the headline when there’s one part to split', async () => {

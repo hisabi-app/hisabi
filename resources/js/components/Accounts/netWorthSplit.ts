@@ -32,6 +32,8 @@ export const GROUP_COLORS: Record<AccountGroupKey, string> = {
     cards: 'bg-cat-purple',
     investments: 'bg-cat-green',
     property: 'bg-cat-indigo',
+    // The palette's quiet teal, which no category takes
+    other: 'bg-cat-teal',
     loans: 'bg-cat-gray',
 };
 

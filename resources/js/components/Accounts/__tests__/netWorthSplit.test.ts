@@ -9,6 +9,7 @@ const GROUPS: Record<AccountGroupKey, string> = {
     cards: 'Cards',
     investments: 'Investments',
     property: 'Property',
+    other: 'Other assets',
     loans: 'Loans',
 };
 
@@ -17,6 +18,7 @@ const KIND: Record<AccountGroupKey, Account['kind']> = {
     cards: 'credit_card',
     investments: 'investment',
     property: 'property',
+    other: 'other',
     loans: 'loan',
 };
 
@@ -93,6 +95,22 @@ describe('netWorthSplit', () => {
         expect(split!.owe!.total).toBe(644000);
         expect(split!.net).toBe(370000);
         expect(split!.scale).toBe(1014000);
+    });
+
+    it('counts other assets as held, a part of their own after property and before what loans owe', () => {
+        const split = netWorthSplit(
+            index(account('cash', 4000), account('property', 900000), account('other', 12000), account('other', 5000), account('loans', 600000)),
+            'AED',
+        );
+
+        expect(parts(split!.have)).toEqual([
+            ['cash', 4000],
+            ['property', 900000],
+            ['other', 17000],
+        ]);
+        expect(split!.have!.segments.find((segment) => segment.group === 'other')!.label).toBe('Other assets');
+        expect(parts(split!.owe)).toEqual([['loans', 600000]]);
+        expect(split!.net).toBe(321000);
     });
 
     it('goes by the sign of each balance: an overdrawn account is owed, a card in credit is held', () => {

@@ -6,6 +6,7 @@ use App\Domains\Account\Models\Account;
 use App\Domains\Account\Models\BalanceCheck;
 use App\Domains\AI\Mcp\HisabiServer;
 use App\Domains\AI\Mcp\Tools\AddBalanceCheck;
+use App\Domains\AI\Mcp\Tools\Balance;
 use App\Domains\AI\Mcp\Tools\CloseAccount;
 use App\Domains\AI\Mcp\Tools\ConfirmDelete;
 use App\Domains\AI\Mcp\Tools\CreateAccount;
@@ -197,6 +198,33 @@ class AccountToolsTest extends TestCase
         $this->assertNotNull($account->fresh());
     }
 
+    public function test_it_adds_an_other_asset_listed_under_other_assets_and_counted_in_net_worth_only(): void
+    {
+        $before = $this->snapshot();
+
+        $response = HisabiServer::tool(CreateAccount::class, ['name' => 'Rent deposit', 'kind' => 'other', 'balance' => 5000, 'on' => '2026-12-18'])
+            ->assertOk()
+            ->assertStructuredContentPaths([
+                'account.kind' => 'other',
+                'account.group' => 'Other assets',
+                'account.balance' => 5000,
+                'account.is_debt' => false,
+                'change.summary' => 'Added the account Rent deposit (other asset)',
+            ]);
+
+        // After Everyday and Visa: other assets come after the cards
+        HisabiServer::tool(ListAccounts::class, [])
+            ->assertOk()
+            ->assertStructuredContentPaths(['accounts.2.name' => 'Rent deposit', 'accounts.2.kind' => 'other', 'accounts.2.group' => 'Other assets']);
+        // 4,955 on Everyday and the 5,000 deposit, less 120 owed on Visa; cash is Everyday alone
+        HisabiServer::tool(Balance::class, ['kind' => 'net_worth'])->assertOk()->assertStructuredContentPaths(['from' => 'accounts', 'balance' => 9835]);
+        HisabiServer::tool(Balance::class, ['kind' => 'cash'])->assertOk()->assertStructuredContentPaths(['from' => 'accounts', 'balance' => 4955]);
+        HisabiServer::tool(Balance::class, ['kind' => 'savings'])->assertOk()->assertStructuredContentPaths(['from' => 'accounts', 'balance' => 0]);
+
+        HisabiServer::tool(UndoChange::class, ['group' => $this->value($response, 'change.group')])->assertOk();
+        $this->assertEquals($before, $this->snapshot());
+    }
+
     // update_account
 
     // B6: a card's SMS checks are read against its credit_limit (meta.available kept, the limit it was read with);
@@ -226,6 +254,23 @@ class AccountToolsTest extends TestCase
         $this->assertEquals($before, $this->snapshot());
         $this->assertSame(100.0, $check->fresh()->balance);
         $this->assertSame(20000.0, $this->visa->fresh()->credit_limit);
+    }
+
+    public function test_an_account_kept_as_property_becomes_an_other_asset_and_undo_puts_it_back(): void
+    {
+        $fees = Account::factory()->create(['name' => 'School fees paid ahead', 'kind' => Account::PROPERTY]);
+        BalanceCheck::create(['account_id' => $fees->id, 'at' => '2026-12-01 23:59:59', 'balance' => 12000, 'source' => BalanceCheck::TYPED]);
+        $before = $this->snapshot();
+
+        $response = HisabiServer::tool(UpdateAccount::class, ['account' => 'School fees paid ahead', 'kind' => 'other'])
+            ->assertOk()
+            ->assertStructuredContentPaths(['account.kind' => 'other', 'account.group' => 'Other assets', 'account.balance' => 12000]);
+
+        $this->assertSame(Account::OTHER, $fees->fresh()->kind);
+
+        HisabiServer::tool(UndoChange::class, ['group' => $this->value($response, 'change.group')])->assertOk();
+        $this->assertEquals($before, $this->snapshot());
+        $this->assertSame(Account::PROPERTY, $fees->fresh()->kind);
     }
 
     public function test_it_renames_an_account_and_adds_and_removes_numbers_never_replacing_them(): void

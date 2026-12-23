@@ -47,6 +47,8 @@ class AssistantService
         Account::CREDIT_CARD => 'credit-card',
         Account::INVESTMENT => 'trend-up',
         Account::PROPERTY => 'house',
+        // Not a category icon: Utils/categoryIcons.tsx maps it for the kiosk only, the app's own kind icon
+        Account::OTHER => 'hand-coins',
         Account::LOAN => 'currency-dollar',
     ];
 

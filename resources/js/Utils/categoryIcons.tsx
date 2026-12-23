@@ -42,6 +42,7 @@ import {
     CreditCard,
     Bank,
     Coins,
+    HandCoins,
     CurrencyDollar,
     TrendUp,
     ChartLine,
@@ -91,6 +92,8 @@ export const categoryIconMap: Record<string, React.ElementType> = {
     'credit-card': CreditCard,
     bank: Bank,
     coins: Coins,
+    // An Other asset account's bar on the kiosk (AssistantService::ACCOUNT_ICONS); not offered to categories
+    'hand-coins': HandCoins,
     'currency-dollar': CurrencyDollar,
     'trend-up': TrendUp,
     'chart-line': ChartLine,
@@ -307,4 +310,3 @@ export const availableIcons: IconOption[] = [
 export const getCategoryIcon = (iconName: string): React.ElementType => {
     return categoryIconMap[iconName] || Wallet;
 };
-
