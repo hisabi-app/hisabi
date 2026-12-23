@@ -6,6 +6,8 @@ import Authenticated from '@/Layouts/Authenticated';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import Budgets from '@/components/Domain/Budgets';
+import DetailSheet from '@/components/Home/DetailSheet';
+import type { Detail } from '@/components/Home/types';
 import { HistoryRangePicker } from '@/components/Domain/BudgetHistory';
 import { useBudgetsHistory } from '@/hooks/useBudgetsHistory';
 import { useDataChanged } from '@/hooks/useDataChanged';
@@ -44,6 +46,8 @@ export default function Index({ auth, hasHistory }: { auth: any; hasHistory: boo
     const [goalForm, setGoalForm] = useState<{ goal: Goal | null } | null>(null);
     // A goal can add up accounts instead of categories
     const { accounts } = useOpenAccounts();
+    // A budget's transactions this period, the same sheet the home opens
+    const [detail, setDetail] = useState<Detail>(null);
 
     const loadGoals = useCallback(() => {
         getGoals()
@@ -56,8 +60,17 @@ export default function Index({ auth, hasHistory }: { auth: any; hasHistory: boo
 
     useEffect(() => markSeen('budgets'), []);
     useEffect(loadGoals, [loadGoals]);
-    // A new transaction can move a goal
-    useDataChanged(loadGoals);
+
+    const refresh = () => {
+        history.reload();
+        setRefreshKey((key) => key + 1);
+    };
+
+    // A new or changed transaction can move a budget or a goal
+    useDataChanged(() => {
+        refresh();
+        loadGoals();
+    });
 
     const closeCreate = () => {
         setShowCreate(false);
@@ -65,11 +78,6 @@ export default function Index({ auth, hasHistory }: { auth: any; hasHistory: boo
 
         window.history.replaceState({}, '', window.location.pathname);
         setPrefill(null);
-    };
-
-    const refresh = () => {
-        history.reload();
-        setRefreshKey((key) => key + 1);
     };
 
     const onCreated = () => {
@@ -84,42 +92,46 @@ export default function Index({ auth, hasHistory }: { auth: any; hasHistory: boo
 
     const actions = (
         <>
-                {view === 'history' && history.state.data && <HistoryRangePicker meta={history.state.data.meta} onChange={history.load} />}
-                {hasHistory && (
-                    <div role="group" aria-label="Budgets view" className="inline-flex h-9 items-center rounded-full bg-card p-[3px] shadow-card ring-1 ring-border ring-inset">
-                        {VIEWS.map(({ value, label }) => (
-                            <button
-                                key={value}
-                                type="button"
-                                aria-pressed={view === value}
-                                onClick={() => selectView(value)}
-                                className={`h-full rounded-full px-3.5 text-[13px] font-semibold transition-colors duration-200 focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none ${
-                                    view === value ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:text-foreground'
-                                }`}
-                            >
-                                {label}
-                            </button>
-                        ))}
-                    </div>
-                )}
-                <DropdownMenu>
-                    <DropdownMenuTrigger asChild>
-                        <Button aria-label="New budget or goal">
-                            <PlusIcon weight="bold" aria-hidden="true" />
-                            <span className="hidden sm:inline">New</span>
-                        </Button>
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end">
-                        <DropdownMenuItem onSelect={() => setShowCreate(true)}>
-                            <WalletIcon aria-hidden="true" />
-                            Budget
-                        </DropdownMenuItem>
-                        <DropdownMenuItem onSelect={() => setGoalForm({ goal: null })}>
-                            <FlagIcon aria-hidden="true" />
-                            Goal
-                        </DropdownMenuItem>
-                    </DropdownMenuContent>
-                </DropdownMenu>
+            {view === 'history' && history.state.data && <HistoryRangePicker meta={history.state.data.meta} onChange={history.load} />}
+            {hasHistory && (
+                <div
+                    role="group"
+                    aria-label="Budgets view"
+                    className="inline-flex h-9 items-center rounded-full bg-card p-[3px] shadow-card ring-1 ring-border ring-inset"
+                >
+                    {VIEWS.map(({ value, label }) => (
+                        <button
+                            key={value}
+                            type="button"
+                            aria-pressed={view === value}
+                            onClick={() => selectView(value)}
+                            className={`h-full rounded-full px-3.5 text-[13px] font-semibold transition-colors duration-200 focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none ${
+                                view === value ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:text-foreground'
+                            }`}
+                        >
+                            {label}
+                        </button>
+                    ))}
+                </div>
+            )}
+            <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                    <Button aria-label="New budget or goal">
+                        <PlusIcon weight="bold" aria-hidden="true" />
+                        <span className="hidden sm:inline">New</span>
+                    </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                    <DropdownMenuItem onSelect={() => setShowCreate(true)}>
+                        <WalletIcon aria-hidden="true" />
+                        Budget
+                    </DropdownMenuItem>
+                    <DropdownMenuItem onSelect={() => setGoalForm({ goal: null })}>
+                        <FlagIcon aria-hidden="true" />
+                        Goal
+                    </DropdownMenuItem>
+                </DropdownMenuContent>
+            </DropdownMenu>
         </>
     );
 
@@ -128,6 +140,14 @@ export default function Index({ auth, hasHistory }: { auth: any; hasHistory: boo
             <Head title="Budgets" />
 
             <Create open={showCreate} onClose={closeCreate} onCreated={onCreated} initial={prefill} />
+            <DetailSheet
+                detail={detail}
+                brands={[]}
+                onClose={() => {
+                    setDetail(null);
+                    refresh();
+                }}
+            />
             <GoalForm
                 open={goalForm !== null}
                 goal={goalForm?.goal ?? null}
@@ -141,7 +161,14 @@ export default function Index({ auth, hasHistory }: { auth: any; hasHistory: boo
 
             <div className="mx-auto grid w-full max-w-[1100px] gap-3.5 px-4 pt-6 md:px-6 md:pt-7">
                 <PageHeader title="Budgets" actions={actions} />
-                <Budgets view={view} history={history.state} onChange={refresh} refreshKey={refreshKey} hideEmpty={goals.length > 0} />
+                <Budgets
+                    view={view}
+                    history={history.state}
+                    onChange={refresh}
+                    refreshKey={refreshKey}
+                    hideEmpty={goals.length > 0}
+                    onOpen={(id) => setDetail({ kind: 'budget', id })}
+                />
                 {view === 'now' && (
                     <GoalsPanel goals={goals} error={goalsError} onRetry={loadGoals} onEdit={(goal) => setGoalForm({ goal })} onChange={loadGoals} />
                 )}

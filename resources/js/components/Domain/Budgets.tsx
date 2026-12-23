@@ -87,9 +87,11 @@ interface BudgetsProps {
     refreshKey: number;
     // With goals below, no budgets is nothing to point out
     hideEmpty?: boolean;
+    // Opens the budget's transactions this period
+    onOpen: (id: number) => void;
 }
 
-export default function Budgets({ view, history, onChange, refreshKey, hideEmpty = false }: BudgetsProps) {
+export default function Budgets({ view, history, onChange, refreshKey, hideEmpty = false, onOpen }: BudgetsProps) {
     const [budgets, setBudgets] = useState<BudgetView[]>([]);
     const [loading, setLoading] = useState(true);
     const [deleting, setDeleting] = useState<BudgetView | null>(null);
@@ -153,7 +155,13 @@ export default function Budgets({ view, history, onChange, refreshKey, hideEmpty
                         </h2>
                         <Card className="rise gap-0 overflow-hidden py-0">
                             {section.items.map((budget, index) => (
-                                <BudgetRow key={budget.id} budget={budget} onDelete={() => setDeleting(budget)} className={index > 0 ? 'border-t' : ''} />
+                                <BudgetRow
+                                    key={budget.id}
+                                    budget={budget}
+                                    onOpen={() => onOpen(budget.id)}
+                                    onDelete={() => setDeleting(budget)}
+                                    className={index > 0 ? 'border-t' : ''}
+                                />
                             ))}
                         </Card>
                     </section>
@@ -162,17 +170,31 @@ export default function Budgets({ view, history, onChange, refreshKey, hideEmpty
     );
 }
 
-function BudgetRow({ budget, onDelete, className = '' }: { budget: BudgetView; onDelete: () => void; className?: string }) {
+interface BudgetRowProps {
+    budget: BudgetView;
+    onOpen: () => void;
+    onDelete: () => void;
+    className?: string;
+}
+
+function BudgetRow({ budget, onOpen, onDelete, className = '' }: BudgetRowProps) {
     const style = STATUS_STYLES[budget.status];
 
     return (
         <div
-            className={`grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-x-6 gap-y-3 py-4 pr-3 pl-5 md:grid-cols-[220px_minmax(0,1fr)_150px_auto] md:gap-x-8 ${className}`}
+            className={`relative grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-x-6 gap-y-3 py-4 pr-3 pl-5 transition-colors duration-150 hover:bg-secondary/60 md:grid-cols-[220px_minmax(0,1fr)_150px_auto] md:gap-x-8 ${className}`}
         >
             <span className="flex items-center gap-3">
                 <Tile color={budget.color} icon={budget.icon ?? 'Wallet'} />
-                <span className="grid gap-0.5">
-                    <span className="font-semibold">{budget.name}</span>
+                <span className="grid min-w-0 gap-0.5">
+                    {/* The whole row (bar included) opens the budget's transactions; the menu and the Today tick sit above it */}
+                    <button
+                        type="button"
+                        onClick={onOpen}
+                        className="truncate text-left font-semibold after:absolute after:inset-0 after:z-[1] focus-visible:outline-none focus-visible:after:ring-[3px] focus-visible:after:ring-ring/50 focus-visible:after:ring-inset"
+                    >
+                        {budget.name}
+                    </button>
                     <span className={`text-xs ${style.text}`}>{budget.status === 'on_track' ? `Until ${budget.endLabel}` : style.label}</span>
                 </span>
             </span>
@@ -183,7 +205,7 @@ function BudgetRow({ budget, onDelete, className = '' }: { budget: BudgetView; o
                     style={{ width: `${Math.min(budget.spentPercentage, 100)}%`, background: style.bar ?? categoryColor(budget.color) }}
                 />
                 <span
-                    className="absolute -top-1 h-4 w-0.5 -translate-x-1/2 rounded-full bg-foreground"
+                    className="absolute -top-1 z-[2] h-4 w-0.5 -translate-x-1/2 rounded-full bg-foreground"
                     style={{ left: `${budget.elapsedPercentage}%` }}
                     title="Today"
                 />
@@ -202,7 +224,12 @@ function BudgetRow({ budget, onDelete, className = '' }: { budget: BudgetView; o
 
             <DropdownMenu>
                 <DropdownMenuTrigger asChild>
-                    <Button variant="ghost" size="icon" className="-ml-3 size-8 text-muted-foreground md:-ml-5" aria-label={`More actions for ${budget.name}`}>
+                    <Button
+                        variant="ghost"
+                        size="icon"
+                        className="relative z-10 -ml-3 size-8 text-muted-foreground md:-ml-5"
+                        aria-label={`More actions for ${budget.name}`}
+                    >
                         <DotsThreeIcon size={18} weight="bold" aria-hidden="true" />
                     </Button>
                 </DropdownMenuTrigger>
