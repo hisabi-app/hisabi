@@ -5,11 +5,22 @@ const ADD = 'hisabi:add';
 
 export type AddKind = 'sms' | 'manual';
 
+// Where Add by hand starts: as a transfer rather than an expense, and on the page's own account
+export interface AddOptions {
+    mode?: 'transfer';
+    accountId?: number | null;
+}
+
+export interface AddRequest extends AddOptions {
+    kind: AddKind;
+}
+
 // Tell open pages that transactions changed (added from the sidebar, parsed from an SMS…)
 export const notifyDataChanged = () => window.dispatchEvent(new CustomEvent(CHANGED));
 
-// Ask the layout to open the SMS parser or the "add by hand" form
-export const requestAdd = (kind: AddKind) => window.dispatchEvent(new CustomEvent(ADD, { detail: kind }));
+// Ask the layout to open the SMS parser or the "add by hand" form, optionally as a transfer or on an account
+export const requestAdd = (kind: AddKind, options: AddOptions = {}) =>
+    window.dispatchEvent(new CustomEvent<AddRequest>(ADD, { detail: { kind, ...options } }));
 
 function useWindowEvent<T>(name: string, callback: (detail: T) => void) {
     const latest = useRef(callback);
@@ -28,6 +39,6 @@ export function useDataChanged(callback: () => void) {
     useWindowEvent(CHANGED, callback);
 }
 
-export function useAddRequests(callback: (kind: AddKind) => void) {
+export function useAddRequests(callback: (request: AddRequest) => void) {
     useWindowEvent(ADD, callback);
 }

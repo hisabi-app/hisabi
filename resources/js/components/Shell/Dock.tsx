@@ -1,10 +1,11 @@
 import { useState } from 'react';
 import { Link } from '@inertiajs/react';
-import { ChatCircleTextIcon, DotsThreeIcon, MonitorIcon, PencilSimpleIcon, PlusIcon, SignOutIcon } from '@phosphor-icons/react';
+import { DotsThreeIcon, MonitorIcon, PlusIcon, SignOutIcon } from '@phosphor-icons/react';
 
 import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet';
 import { cn } from '@/lib/utils';
-import type { AddKind } from '@/hooks/useDataChanged';
+import type { AddRequest } from '@/hooks/useDataChanged';
+import { addEntries } from './addEntries';
 import { ACCOUNTS_ITEM, isCurrent, isVisible, MAIN_ITEMS, MANAGE_ITEMS, type Navigation, type NavItem } from './navigation';
 
 const SHORT_LABELS: Record<string, string> = { transactions: 'Activity' };
@@ -47,8 +48,15 @@ function SheetLink({ item, nav, onNavigate }: { item: NavItem; nav: Navigation; 
     );
 }
 
+interface DockProps {
+    nav: Navigation;
+    // The page's own account: Add by hand and Transfer start on it
+    accountId?: number | null;
+    onAdd: (request: AddRequest) => void;
+}
+
 // The phone navigation: a floating dock with Add in the middle
-export default function Dock({ nav, onAdd }: { nav: Navigation; onAdd: (kind: AddKind) => void }) {
+export default function Dock({ nav, accountId, onAdd }: DockProps) {
     const [sheet, setSheet] = useState<'add' | 'more' | null>(null);
     const main = MAIN_ITEMS.filter((item) => isVisible(item, nav));
     const [home, transactions, ...rest] = main;
@@ -57,9 +65,9 @@ export default function Dock({ nav, onAdd }: { nav: Navigation; onAdd: (kind: Ad
     // An account with something to look at nudges More, like a brand without a category does
     const waiting = nav.counts.brands > 0 || (nav.accounts ?? []).some((account) => account.attention);
 
-    const add = (kind: AddKind) => {
+    const add = (request: AddRequest) => {
         setSheet(null);
-        onAdd(kind);
+        onAdd(request);
     };
 
     return (
@@ -95,14 +103,17 @@ export default function Dock({ nav, onAdd }: { nav: Navigation; onAdd: (kind: Ad
                     {sheet === 'add' && (
                         <>
                             <SheetTitle className="px-3 pb-2 text-lg font-bold">Add</SheetTitle>
-                            <button type="button" onClick={() => add('sms')} className="flex items-center gap-3 rounded-xl px-3 py-3 text-left font-medium hover:bg-secondary">
-                                <ChatCircleTextIcon size={20} className="text-muted-foreground" aria-hidden="true" />
-                                Paste a bank SMS
-                            </button>
-                            <button type="button" onClick={() => add('manual')} className="flex items-center gap-3 rounded-xl px-3 py-3 text-left font-medium hover:bg-secondary">
-                                <PencilSimpleIcon size={20} className="text-muted-foreground" aria-hidden="true" />
-                                Add by hand
-                            </button>
+                            {addEntries(nav.accounts ?? [], accountId).map(({ key, label, icon: Icon, request }) => (
+                                <button
+                                    key={key}
+                                    type="button"
+                                    onClick={() => add(request)}
+                                    className="flex items-center gap-3 rounded-xl px-3 py-3 text-left font-medium hover:bg-secondary"
+                                >
+                                    <Icon size={20} className="text-muted-foreground" aria-hidden="true" />
+                                    {label}
+                                </button>
+                            ))}
                         </>
                     )}
                     {sheet === 'more' && (
@@ -115,7 +126,12 @@ export default function Dock({ nav, onAdd }: { nav: Navigation; onAdd: (kind: Ad
                                 <MonitorIcon size={20} className="text-muted-foreground" aria-hidden="true" />
                                 Kiosk
                             </a>
-                            <Link href="/logout" method="post" as="button" className="flex items-center gap-3 rounded-xl px-3 py-3 text-left font-medium hover:bg-secondary">
+                            <Link
+                                href="/logout"
+                                method="post"
+                                as="button"
+                                className="flex items-center gap-3 rounded-xl px-3 py-3 text-left font-medium hover:bg-secondary"
+                            >
                                 <SignOutIcon size={20} className="text-muted-foreground" aria-hidden="true" />
                                 Log out
                             </Link>

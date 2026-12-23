@@ -11,6 +11,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { createTransaction } from '@/Api';
 import { createTransfer, transferError } from '@/Api/transfers';
+import type { AddOptions } from '@/hooks/useDataChanged';
 import { mainCurrency } from '@/components/Wallet/format';
 import {
     addTypeOptions,
@@ -18,6 +19,7 @@ import {
     canTransfer,
     defaultAccountId,
     naturalDirection,
+    startingAccounts,
     toChoices,
     transferPayload,
     transferReady,
@@ -30,6 +32,8 @@ import { useReceived } from './useReceived';
 interface CreateProps {
     brands: PickerBrand[];
     showCreate: boolean;
+    // What the add request asked for: a transfer, and the page's own account
+    start?: AddOptions;
     onClose: () => void;
     onCreate: (transaction: unknown) => void;
 }
@@ -42,7 +46,7 @@ const now = () => format(new Date(), 'HH:mm:ss');
 export const brandLabel = (item: PickerBrand | null) => (item ? `${item.name} (${item.category?.name ?? 'N/A'})` : '');
 
 // Add by hand: Expense or Income (the amount, day, brand and the account it's on), or a Transfer between two accounts
-export default function Create({ brands, showCreate, onClose, onCreate }: CreateProps) {
+export default function Create({ brands, showCreate, start, onClose, onCreate }: CreateProps) {
     const { accounts, lastAccountId } = useOpenAccounts();
     const [wasOpen, setWasOpen] = useState(false);
     const [type, setType] = useState<AddType>('out');
@@ -68,18 +72,21 @@ export default function Create({ brands, showCreate, onClose, onCreate }: Create
     // Between two currencies, what arrived: today's rate until typed
     const received = useReceived(accounts, fromId, toId, amount);
 
-    // Opening a fresh form starts on Expense and the account last used; a draft closed by accident keeps what it had
+    // Opening a fresh form starts on Expense (or Transfer, when asked) and the page's account, else the one last used;
+    // a draft closed by accident keeps what it had, turning to a transfer when that's what was asked
     if (showCreate !== wasOpen) {
         setWasOpen(showCreate);
         if (showCreate && !brand && amount === '') {
-            const lastUsed = defaultAccountId(accounts, lastAccountId);
-            setType('out');
+            const starting = startingAccounts(accounts, lastAccountId, start?.accountId);
+            setType(start?.mode ?? 'out');
             setDirectionChosen(false);
-            setAccountId(lastUsed);
-            setFromId(lastUsed ?? undefined);
-            setToId(undefined);
+            setAccountId(starting.accountId);
+            setFromId(starting.fromId);
+            setToId(starting.toId);
             received.reset();
             setError(null);
+        } else if (showCreate && start?.mode) {
+            setType(start.mode);
         }
     }
 

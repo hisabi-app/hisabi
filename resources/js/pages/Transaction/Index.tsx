@@ -20,7 +20,6 @@ import TransferSheet from '@/components/Transfers/TransferSheet';
 import TransferTile from '@/components/Transfers/TransferTile';
 import type { TransferLeg } from '@/components/Transfers/types';
 import EmptyState from '@/components/Wallet/EmptyState';
-import AddButton from '@/components/Shell/AddButton';
 import PageHeader from '@/components/Wallet/PageHeader';
 import { amount, money } from '@/components/Wallet/format';
 import { Button } from '@/components/ui/button';
@@ -280,7 +279,7 @@ export default function Index({ auth }: { auth: any }) {
             />
 
             <div className="mx-auto grid w-full max-w-[1100px] gap-3.5 px-4 pt-6 md:px-6 md:pt-7">
-                <PageHeader title="Transactions" actions={<AddButton />} />
+                <PageHeader title="Transactions" />
 
                 <div className="rise flex flex-wrap items-center gap-2" style={{ '--i': 1 } as React.CSSProperties}>
                     <div className="relative w-full sm:w-64">

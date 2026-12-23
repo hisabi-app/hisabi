@@ -11,6 +11,7 @@ import {
     needsReceived,
     receivedAt,
     shownReceived,
+    startingAccounts,
     toChoices,
     transferPayload,
     transferReady,
@@ -189,4 +190,27 @@ it('sends today with its time, another day without, and what was received only w
         created_at: '2026-12-01',
         note: 'Rent',
     });
+});
+
+const everyday = { id: 3, kind: 'current' as const };
+const travelCard = { id: 7, kind: 'credit_card' as const };
+const carLoan = { id: 9, kind: 'loan' as const };
+const openAccounts = [everyday, travelCard, carLoan];
+
+it('starts on the account last used away from an account’s page', () => {
+    expect(startingAccounts(openAccounts, 3)).toEqual({ accountId: 3, fromId: 3 });
+    expect(startingAccounts(openAccounts, null)).toEqual({ accountId: null, fromId: undefined });
+    // A closed account's page has nothing to start on
+    expect(startingAccounts(openAccounts, 3, 42)).toEqual({ accountId: 3, fromId: 3 });
+});
+
+it('starts on the page’s account, a transfer going from it', () => {
+    expect(startingAccounts(openAccounts, 7, 3)).toEqual({ accountId: 3, fromId: 3 });
+});
+
+it('starts a transfer into a card or a loan, from the account last used', () => {
+    expect(startingAccounts(openAccounts, 3, 7)).toEqual({ accountId: 7, fromId: 3, toId: 7 });
+    expect(startingAccounts(openAccounts, 3, 9)).toEqual({ accountId: 9, fromId: 3, toId: 9 });
+    // Never from the card itself
+    expect(startingAccounts(openAccounts, 7, 7)).toEqual({ accountId: 7, fromId: undefined, toId: 7 });
 });

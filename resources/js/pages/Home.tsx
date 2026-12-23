@@ -24,7 +24,6 @@ import TransferSheet from '@/components/Transfers/TransferSheet';
 import TransferSuggestions from '@/components/Transfers/TransferSuggestions';
 import type { TransferLeg, TransferPair } from '@/components/Transfers/types';
 import EmptyState from '@/components/Wallet/EmptyState';
-import AddButton from '@/components/Shell/AddButton';
 import PageHeader from '@/components/Wallet/PageHeader';
 import Tile from '@/components/Wallet/Tile';
 import { amount } from '@/components/Wallet/format';
@@ -186,7 +185,7 @@ export default function Home({ auth }: { auth: any }) {
 
         content = (
             <>
-                <PageHeader eyebrow="This month" title={monthName(new Date())} actions={<AddButton />} />
+                <PageHeader eyebrow="This month" title={monthName(new Date())} />
 
                 <NeedsYou items={needsYou} index={1} />
 
