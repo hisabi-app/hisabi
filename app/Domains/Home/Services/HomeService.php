@@ -57,12 +57,13 @@ class HomeService
 
     /**
      * What the sidebar and dock need on every page: the stage, the counts of things waiting, the open accounts
-     * with their balances (three queries for those, however many accounts), and the account Add by hand starts
-     * on ($user's last one, while it's open).
+     * with their balances and what they add up to (six queries for those, however many accounts), and the account
+     * Add by hand starts on ($user's last one, while it's open).
      */
     public function getNavigation(?User $user = null): array
     {
-        $accounts = $this->accountService->navigation();
+        $sidebar = $this->accountService->sidebar();
+        $accounts = $sidebar['accounts'];
         $lastAccountId = $user?->lastAccountId();
 
         return [
@@ -74,6 +75,8 @@ class HomeService
                 'brands' => $this->uncategorizedBrands()->count(),
             ],
             'accounts' => $accounts,
+            // The Accounts page's net worth, from the same balances, in the main currency
+            'net_worth' => $sidebar['net_worth'],
             // Open accounts only are listed, so a closed or deleted one gives none
             'last_account_id' => $lastAccountId !== null && in_array($lastAccountId, array_column($accounts, 'id'), true) ? $lastAccountId : null,
         ];

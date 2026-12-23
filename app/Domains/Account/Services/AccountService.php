@@ -79,7 +79,7 @@ class AccountService
         }
 
         return [
-            'net_worth' => round($open->filter($counted)->sum(fn (Account $account) => $account->balanceMain() ?? 0.0), 3) + 0.0,
+            'net_worth' => $this->netWorthOf($open),
             'groups' => $groups,
             'closed' => $accounts->filter(fn (Account $account) => $account->isClosed())->values(),
             // The open accounts' latest gaps and cards due soon, by account id
@@ -97,25 +97,53 @@ class AccountService
      */
     public function navigation(): array
     {
+        return $this->sidebar()['accounts'];
+    }
+
+    /**
+     * navigation()'s accounts with the net worth they add up to, the Accounts page's figure (overview()'s net_worth),
+     * from the same balances: no query more.
+     *
+     * @return array{accounts: array<int, array{id: int, name: string, kind: string, group: string, shown: float, is_debt: bool, attention: bool, currency: string, rate: ?float, balance_main: ?float}>, net_worth: float}
+     */
+    public function sidebar(): array
+    {
         $accounts = $this->sorted($this->ledger->withBalances(Account::query()->open()));
         $attention = $this->attention($accounts);
 
-        return $accounts
-            ->map(fn (Account $account) => [
-                'id' => $account->id,
-                'name' => $account->name,
-                'kind' => $account->kind,
-                'group' => $account->group(),
-                'shown' => $account->shown(),
-                'is_debt' => $account->isDebt(),
-                // In Needs you's off_by or due_soon
-                'attention' => isset($attention['off_by'][$account->id]) || isset($attention['due'][$account->id]),
-                'currency' => $account->currency,
-                'rate' => $account->rate(),
-                'balance_main' => $account->shownMain(),
-            ])
-            ->values()
-            ->all();
+        return [
+            'accounts' => $accounts
+                ->map(fn (Account $account) => [
+                    'id' => $account->id,
+                    'name' => $account->name,
+                    'kind' => $account->kind,
+                    'group' => $account->group(),
+                    'shown' => $account->shown(),
+                    'is_debt' => $account->isDebt(),
+                    // In Needs you's off_by or due_soon
+                    'attention' => isset($attention['off_by'][$account->id]) || isset($attention['due'][$account->id]),
+                    'currency' => $account->currency,
+                    'rate' => $account->rate(),
+                    'balance_main' => $account->shownMain(),
+                ])
+                ->values()
+                ->all(),
+            'net_worth' => $this->netWorthOf($accounts),
+        ];
+    }
+
+    /**
+     * What the open accounts $open add up to in the main currency: those counted in totals, each at today's rate (one
+     * with no rate at all left out, never counted one for one), debts negative. The Accounts page and the sidebar
+     * both read it here, so they can't disagree.
+     *
+     * @param  Collection<int, Account>  $open
+     */
+    private function netWorthOf(Collection $open): float
+    {
+        return round($open
+            ->reject(fn (Account $account) => $account->exclude_from_totals)
+            ->sum(fn (Account $account) => $account->balanceMain() ?? 0.0), 3) + 0.0;
     }
 
     /**

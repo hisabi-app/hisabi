@@ -37,6 +37,8 @@ export interface Navigation {
     counts: { budgets: number; brands: number };
     // Open accounts in the Accounts page's order; missing from older servers
     accounts?: NavAccount[];
+    // What they add up to, the Accounts page's net worth, in the app's currency; missing from older servers
+    net_worth?: number | null;
     // The account last picked in Add by hand, while it's still open
     last_account_id?: number | null;
 }
@@ -68,7 +70,7 @@ export const MAIN_ITEMS: NavItem[] = [
     { key: 'insights', label: 'Insights', href: '/insights', route: 'insights', icon: ChartLineUpIcon, visible: (nav) => nav.stage === 'full' },
 ];
 
-// Phones reach the Accounts page from the dock's More sheet; laptops have the sidebar's Accounts group instead
+// Phones reach the Accounts page from the dock's More sheet; on laptops it's the sidebar's Accounts item, with the list on hover
 export const ACCOUNTS_ITEM: NavItem = { key: 'accounts', label: 'Accounts', href: '/accounts', route: 'accounts', icon: BankIcon };
 
 export const MANAGE_ITEMS: NavItem[] = [

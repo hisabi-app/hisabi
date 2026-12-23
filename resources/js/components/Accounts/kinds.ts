@@ -1,6 +1,6 @@
 import { BankIcon, CreditCardIcon, HouseLineIcon, MoneyIcon, PercentIcon, TrendUpIcon, VaultIcon, type Icon } from '@phosphor-icons/react';
 
-import type { AccountKind } from './types';
+import type { AccountGroupKey, AccountKind } from './types';
 
 export interface KindLook {
     kind: AccountKind;
@@ -20,6 +20,15 @@ export const KINDS: KindLook[] = [
     { kind: 'investment', label: 'Investment', hint: 'Stocks, funds, crypto', icon: TrendUpIcon },
     { kind: 'property', label: 'Property', hint: 'A home or land', icon: HouseLineIcon },
     { kind: 'loan', label: 'Loan', hint: 'A mortgage or car loan', icon: PercentIcon },
+];
+
+// The Accounts page's groups, in its order (the server's Account::GROUP_LABELS)
+export const GROUPS: { key: AccountGroupKey; label: string }[] = [
+    { key: 'cash', label: 'Cash and bank' },
+    { key: 'cards', label: 'Cards' },
+    { key: 'investments', label: 'Investments' },
+    { key: 'property', label: 'Property' },
+    { key: 'loans', label: 'Loans' },
 ];
 
 export const kindLook = (kind: AccountKind | string): KindLook => KINDS.find((look) => look.kind === kind) ?? KINDS[0];
