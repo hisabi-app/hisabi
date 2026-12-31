@@ -26,7 +26,8 @@ class GetGlassesWidgetQueryHandler
             spent: $this->money((float) $summary['spent']) . ' spent',
             pace: $this->pace((float) $summary['spent'], (float) $summary['spent_last_month_to_date']),
             // Names and amounts sit in two text boxes side by side, the only way their columns line up
-            budgetNames: $budgets ? implode("\n", array_column($budgets, 'name')) : 'No budgets yet',
+            // 'No budgets yet' only when there are none at all; a saving-only month just shows nothing here
+            budgetNames: $budgets ? implode("\n", array_column($budgets, 'name')) : ($summary['budgets'] ? '' : 'No budgets yet'),
             budgetStatus: implode("\n", array_map(fn (array $budget) => $this->budgetStatus($budget), $budgets)),
             latest: $summary['latest'] ? $this->latest($summary['latest']) : ''
         );
@@ -34,9 +35,14 @@ class GetGlassesWidgetQueryHandler
 
     private function pace(float $spent, float $spentLastMonthToDate): string
     {
+        // Nothing to compare with, e.g. the first month of using the app; the kiosk shows no comparison either
+        if ($spentLastMonthToDate <= 0) {
+            return '';
+        }
+
         $difference = $spent - $spentLastMonthToDate;
 
-        if (abs($difference) < 1) {
+        if (round($difference) == 0) {
             return 'The same as this time last month';
         }
 

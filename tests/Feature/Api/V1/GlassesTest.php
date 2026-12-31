@@ -133,11 +133,35 @@ class GlassesTest extends TestCase
             ->assertOk()
             ->assertExactJson([
                 'spent' => 'AED 0 spent',
-                'pace' => 'The same as this time last month',
+                // Nothing to compare with (0 vs 0), same as the kiosk showing no comparison
+                'pace' => '',
                 'budgetNames' => 'No budgets yet',
                 'budgetStatus' => '',
                 'latest' => '',
             ]);
+    }
+
+    public function test_the_widget_pace_with_nothing_last_month_to_compare(): void
+    {
+        $category = Category::factory()->create();
+        $brand = Brand::factory()->create(['category_id' => $category->id]);
+        Transaction::factory()->create(['brand_id' => $brand->id, 'amount' => 300, 'created_at' => '2026-11-10 09:00:00']);
+
+        // Spending this month but none in October: nothing to compare with, so no pace line (not "more than last month")
+        $this->getJson('/api/v1/glasses/widget?token=' . urlencode($this->token))
+            ->assertOk()
+            ->assertJsonPath('pace', '');
+    }
+
+    public function test_the_widget_budget_names_with_only_a_saving_budget(): void
+    {
+        $category = Category::factory()->create();
+        $this->budget('Emergency fund', 5000, $category, saving: true);
+
+        // A saving budget isn't listed here (the kiosk draws it as a ring instead), but it isn't "no budgets" either
+        $this->getJson('/api/v1/glasses/widget?token=' . urlencode($this->token))
+            ->assertOk()
+            ->assertJsonPath('budgetNames', '');
     }
 
     private function budget(string $name, float $amount, Category $category, bool $saving = false): void
