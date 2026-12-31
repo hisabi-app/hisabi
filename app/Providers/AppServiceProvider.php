@@ -23,6 +23,7 @@ use App\Contracts\SmsTemplateDetector as SmsTemplateDetectorContract;
 use App\Contracts\SmsTransactionProcessor as SmsTransactionProcessorContract;
 use Inertia\Inertia;
 use Laravel\Mcp\Server\Registrar as McpRegistrar;
+use Laravel\Sanctum\Sanctum;
 use Laravel\Passport\Client;
 use Laravel\Passport\Http\Controllers\ApproveAuthorizationController as PassportApproveAuthorizationController;
 use Laravel\Passport\Passport;
@@ -54,6 +55,18 @@ class AppServiceProvider extends ServiceProvider
 
         // Set before Passport loads its routes: AI apps sign in through the browser, never with a device code
         Passport::$deviceCodeGrantEnabled = false;
+
+        // The glasses' Dashboard widget is fetched by the Even Realities app, which can send query
+        // parameters but no headers: that route alone also takes its token from ?token=
+        Sanctum::getAccessTokenFromRequestUsing(function (Request $request): ?string {
+            $token = $request->bearerToken();
+
+            if (! $token && $request->routeIs('glasses.widget') && is_string($request->query('token'))) {
+                $token = $request->query('token');
+            }
+
+            return $token;
+        });
     }
 
     /**
