@@ -39,6 +39,8 @@ class NetWorthTrendMetricTest extends MetricsTestCase
 
     public function test_calculates_running_net_worth(): void
     {
+        // A fixed day: past the end of last month (the 31st after a 30-day month, or 29–31 March) subMonth() lands back in this month
+        $this->travelTo(Carbon::parse('2026-11-13 12:00:00'));
         $this->actingAs($this->user);
 
         $lastMonth = Carbon::now()->subMonth()->startOfMonth()->addDays(5);
